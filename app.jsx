@@ -1,0 +1,855 @@
+import { useState, useRef, useEffect } from "react";
+import { createRoot } from "react-dom/client";
+import {
+  Feather,
+  FileText,
+  FolderOpen,
+  BookOpen,
+  History,
+  CircleHelp,
+  CloudCheck,
+  CloudOff,
+  ArrowLeftRight,
+  PanelLeft,
+  Download,
+  UserPlus,
+  Minus,
+  Plus,
+  MessageSquarePlus,
+  PenLine,
+  Search,
+  X,
+  Eye,
+  Check,
+  ChevronDown,
+  MessageSquare,
+  FileUp,
+  PanelRight,
+  FileDiff,
+  GitCompareArrows,
+  ShieldCheck,
+  MousePointer2,
+  NotebookText,
+} from "lucide-react";
+import {
+  Context,
+  useDesk,
+  Avatar,
+  Menu,
+  Icon,
+  Diff,
+  headingFor,
+  word,
+  openChange,
+  response,
+  link,
+} from "./ui.jsx";
+import Review from "./panel.jsx";
+import Dialogs from "./dialogs.jsx";
+import { readDocx } from "./docx.js";
+import Access from "./access.jsx";
+import WordHeader from "./word-pane.jsx";
+import "@fontsource/source-serif-4/latin-400.css";
+import "@fontsource/source-serif-4/latin-600.css";
+import "@fontsource/source-serif-4/latin-700.css";
+import "./style.css";
+import "./upgrade.css";
+
+const params = new URLSearchParams(location.search);
+const key = "quill.user" + (word ? ".word" : "");
+const initialName =
+  params.get("as") || sessionStorage.getItem(key) || (word ? "Word Reviewer" : "Alex Morgan");
+const url = (id) => "?id=" + encodeURIComponent(id);
+
+function App({ role = "owner", protectedMode = false, name: login, manageAccess }) {
+  const current = useRef(null),
+    bridge = useRef(null),
+    timer = useRef(null),
+    uploader = useRef(null);
+  const [doc, setDoc] = useState(null),
+    [name, setName] = useState(login || initialName);
+  const [id, setId] = useState(params.get("id") || "sample");
+  const [online, setOnline] = useState(false),
+    [people, setPeople] = useState([]);
+  const [modal, show] = useState(null),
+    [notice, setNotice] = useState(""),
+    [error, setError] = useState("");
+  const [tab, setTab] = useState("Suggestions"),
+    [filter, filterBy] = useState("All priorities");
+  const [selected, select] = useState(null),
+    [visible, toggle] = useState(innerWidth > 1130);
+  const [markup, setMarkup] = useState("All markup"),
+    [zoom, setZoom] = useState(100),
+    [drawer, setDrawer] = useState(false);
+  const [connected, setConnected] = useState(false);
+  const [wordSelection, setWordSelection] = useState(null);
+  const [range, setRange] = useState(null);
+  const [source, setSource] = useState(null);
+  const [highlightId, setHighlightId] = useState("");
+  const author = useRef(name);
+  const [search, find] = useState(null);
+  const close = () => show(null);
+  function toast(message) {
+    clearTimeout(timer.current);
+    setNotice(message);
+    timer.current = setTimeout(() => setNotice(""), 3800);
+  }
+  function receive(next) {
+    const first = next.id !== current.current?.id;
+    if (!first && next.revision <= current.current.revision) return;
+    current.current = next;
+    setSource(null);
+    setDoc(next);
+    document.title = next.title + " · Quill";
+    if (first) {
+      setRange(null);
+      setWordSelection(null);
+      setSource(null);
+      setHighlightId("");
+      setId(next.id);
+      const c = next.changes.find((c) => c.status === "proposed") || next.changes.find(openChange);
+      select(c?.clauseId || next.clauses[0].id);
+      setTab(c?.status === "tracked" ? "Changes" : "Suggestions");
+      filterBy("All priorities");
+      find(null);
+      setMarkup("All markup");
+      document.querySelector(".stage")?.scrollTo(0, 0);
+      if (!word)
+        history.replaceState(
+          null,
+          "",
+          url(next.id) + (params.has("as") ? "&as=" + encodeURIComponent(author.current) : ""),
+        );
+    }
+  }
+  const refresh = async (requested) => {
+    const next = await response("/api/doc" + url(requested));
+    if (!current.current || current.current.id === requested) receive(next);
+  };
+  useEffect(() => {
+    const listener = (e) => {
+      if (!word && (e.metaKey || e.ctrlKey) && e.key === "f" && !document.querySelector("dialog")) {
+        e.preventDefault();
+        toggle(true);
+        find("");
+      }
+      if (e.key === "Escape" && !document.querySelector("dialog")) {
+        find(null);
+        setDrawer(false);
+      }
+    };
+    window.addEventListener("keydown", listener);
+    const desktop = matchMedia("(min-width: 1131px)");
+    const resize = () => {
+      toggle(desktop.matches);
+      setDrawer(false);
+    };
+    desktop.addEventListener("change", resize);
+    return () => {
+      window.removeEventListener("keydown", listener);
+      desktop.removeEventListener("change", resize);
+    };
+  }, []);
+  useEffect(() => {
+    if (word) return;
+    const readRange = () => {
+      const selection = window.getSelection();
+      if (!selection?.rangeCount || selection.isCollapsed) return;
+      const active = selection.getRangeAt(0);
+      const el = active.startContainer.parentElement?.closest("[id^='clause-']");
+      if (!el || !el.contains(active.endContainer)) return;
+      const clauseId = el.id.slice(7),
+        d = current.current;
+      const p = d.clauses.find((c) => c.id === clauseId);
+      if (!p) return;
+      const before = document.createRange();
+      before.selectNodeContents(el);
+      before.setEnd(active.startContainer, active.startOffset);
+      const plain = (r) => {
+        const fragment = r.cloneContents();
+        fragment.querySelectorAll("ins,button,.srOnly").forEach((e) => e.remove());
+        return fragment.textContent;
+      };
+      const start = plain(before).length,
+        quote = plain(active);
+      if (
+        !quote.trim() ||
+        p.text.slice(start, start + quote.length) !== quote ||
+        active.startContainer.parentElement?.closest("ins")
+      ) {
+        setRange(null);
+        return;
+      }
+      setRange({ clauseId, start, end: start + quote.length, quote, revision: d.revision });
+      select(clauseId);
+    };
+    document.addEventListener("selectionchange", readRange);
+    return () => document.removeEventListener("selectionchange", readRange);
+  }, []);
+  useEffect(() => {
+    author.current = name;
+    if (!word && params.has("as") && !protectedMode) history.replaceState(null, "", link({ id }, name));
+    sessionStorage.setItem(key, name);
+    refresh(id).catch((e) => setError(e.message));
+    const stream = new EventSource("/api/events" + url(id) + "&name=" + encodeURIComponent(name));
+    stream.onopen = () => setOnline(true);
+    stream.onerror = () => setOnline(false);
+    stream.addEventListener("presence", (e) => setPeople(JSON.parse(e.data)));
+    stream.addEventListener("update", (e) => {
+      if (Number(e.data) > current.current?.revision) refresh(id).catch((e) => toast(e.message));
+    });
+    return () => stream.close();
+  }, [id, name]);
+  async function send(action) {
+    const doc = current.current;
+    try {
+      const next = await response("/api/action" + url(doc.id), {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          action: { expectedRevision: doc.revision, ...action },
+          author: author.current,
+        }),
+      });
+      if (doc.id === current.current.id) receive(next);
+      return next;
+    } catch (e) {
+      toast(e.message);
+      refresh(doc.id).catch(() => {});
+      throw e;
+    }
+  }
+  async function act(action, msg) {
+    try {
+      const d = await send(action);
+      close();
+      if (msg) toast(msg);
+      return d;
+    } catch {
+      return null;
+    }
+  }
+  function focus(clauseId, { scroll = true, panel = true, evidence = null, issueId = "" } = {}) {
+    setSource(evidence ? { clauseId, ...evidence } : null);
+    setHighlightId(issueId);
+    if (clauseId !== selected) setRange(null);
+    select(clauseId);
+    if (word) bridge.current?.focus(clauseId, evidence)?.catch?.((e) => toast(e.message));
+    if (scroll) {
+      const el = document.getElementById("clause-" + clauseId);
+      el?.scrollIntoView({ behavior: "smooth", block: "center" });
+    }
+    if (panel)
+      requestAnimationFrame(() =>
+        document.getElementById("card-" + clauseId)?.scrollIntoView({ behavior: "smooth", block: "nearest" }),
+      );
+  }
+  function reveal(item) {
+    const c = doc.clauses.find((c) => c.id === item.clauseId);
+    const e = item.evidence || item;
+    if (!c) return toast("Source no longer available. Rerun review.");
+    if (e.quote && c.text.slice(e.start, e.end) !== e.quote)
+      return toast("Source has changed. Rerun review.");
+    close();
+    focus(c.id, { evidence: e.quote ? e : null, issueId: item.changeId || item.id || "" });
+    if (innerWidth <= 835) setDrawer(false);
+  }
+  const selection = word ? wordSelection : range;
+  async function captureSelection() {
+    if (word && bridge.current?.captureSelection) return bridge.current.captureSelection();
+    return selection?.revision === doc.revision ? selection : null;
+  }
+  function jump(clauseId, scroll = true) {
+    const c = doc.changes.find((c) => openChange(c) && c.clauseId === clauseId);
+    if (c) {
+      setTab(c.status === "tracked" ? "Changes" : "Suggestions");
+      filterBy("All priorities");
+    } else if (doc.comments.some((c) => c.clauseId === clauseId)) setTab("Comments");
+    focus(clauseId, { scroll });
+    if (innerWidth <= 1130) toggle(false);
+  }
+  function thread(clauseId) {
+    setTab("Comments");
+    setDrawer(true);
+    focus(clauseId, { scroll: false });
+  }
+  function propose(clauseId) {
+    const c = doc.changes.find((c) => c.clauseId === clauseId && openChange(c));
+    if (c?.conflict || c?.escalated) return show({ type: "issue", id: c.id });
+    if (doc.clauses.find((p) => p.id === clauseId)?.nativeOnly)
+      return toast("This paragraph requires Microsoft Word.");
+    if (c?.status === "tracked") {
+      jump(clauseId);
+      setDrawer(true);
+      toast("Accept or reject this change before editing.");
+      return;
+    }
+    show({ type: "edit", clauseId, change: c });
+  }
+  async function openDoc(docId) {
+    if (bridge.current) return toast("Disconnect Word before switching documents.");
+    try {
+      receive(await response("/api/doc" + url(docId)));
+      close();
+    } catch (e) {
+      toast(e.message);
+    }
+  }
+  if (!doc)
+    return (
+      <main className="loading">
+        <Feather /> {error || "Opening Quill…"}
+        {error && <a href="/">Open sample</a>}
+      </main>
+    );
+  const selectedClause = doc.clauses.find((c) => c.id === selected) || doc.clauses[0];
+  const ctx = {
+    doc,
+    act,
+    name,
+    setName,
+    people,
+    online,
+    modal,
+    show,
+    close,
+    toast,
+    selected: selectedClause.id,
+    selectedClause,
+    tab,
+    setTab,
+    filter,
+    filterBy,
+    focus,
+    jump,
+    thread,
+    propose,
+    openDoc,
+    role,
+    protectedMode,
+    manageAccess,
+    send,
+    wordSelection,
+    setWordSelection,
+    setConnected,
+    selection,
+    captureSelection,
+    reveal,
+    source,
+    highlightId,
+    markup,
+    setMarkup,
+    zoom,
+    setZoom,
+    visible,
+    toggle,
+    drawer,
+    setDrawer,
+    search,
+    find,
+    upload: () => uploader.current.click(),
+    connected,
+  };
+  return (
+    <Context.Provider value={ctx}>
+      <input
+        type="file"
+        hidden
+        ref={uploader}
+        accept=".docx"
+        onChange={async (e) => {
+          const f = e.target.files[0];
+          e.target.value = "";
+          if (!f) return;
+          try {
+            const data = await readDocx(await f.arrayBuffer(), f.name);
+            const next = await act({ type: "import", doc: data }, "Document opened");
+            if (next) show({ type: "settings" });
+          } catch (e) {
+            toast(e.message);
+          }
+        }}
+      />
+      {word ? (
+        <div className="pane">
+          <WordHeader bridge={bridge} />
+          <Review />
+        </div>
+      ) : (
+        <div className="desk">
+          <Rail />
+          <Header />
+          <main>
+            {visible && (
+              <>
+                <Outline />
+                <Split side="outline" />
+              </>
+            )}
+            <Manuscript />
+            {drawer && (
+              <button className="scrim" onClick={() => setDrawer(false)} aria-label="Close review" />
+            )}
+            <Split side="panel" />
+            <div className={"reviewWrap " + (drawer ? "open" : "")}>
+              <Review />
+            </div>
+          </main>
+        </div>
+      )}
+      {modal && <Dialogs key={modal.type} />}
+      {notice && !modal && (
+        <div className="toast" role="status">
+          {notice}
+        </div>
+      )}
+      {modal && notice && <Notice message={notice} />}
+    </Context.Provider>
+  );
+}
+import { createPortal } from "react-dom";
+function Notice({ message }) {
+  const [el, set] = useState(null);
+  useEffect(() => set(document.querySelector("dialog")), []);
+  return (
+    el &&
+    createPortal(
+      <div className="toast" role="status">
+        {message}
+      </div>,
+      el,
+    )
+  );
+}
+function Split({ side }) {
+  const outline = side === "outline";
+  const [value, set] = useState(null);
+  const lo = outline ? 170 : 340,
+    hi = outline ? 320 : 505;
+  const move = (el, n) => {
+    const width = Math.max(lo, Math.min(hi, n));
+    el.closest(".desk").style.setProperty("--" + side, width + "px");
+    set(width);
+  };
+  const drag = useRef(null);
+  return (
+    <div
+      className={"split " + side + "Grip"}
+      tabIndex={0}
+      role="separator"
+      aria-orientation="vertical"
+      aria-label={"Resize " + side}
+      aria-valuemin={lo}
+      aria-valuemax={hi}
+      aria-valuenow={value ?? (outline ? 222 : 374)}
+      onPointerDown={(e) => {
+        const el = e.currentTarget;
+        el.setPointerCapture(e.pointerId);
+        drag.current = {
+          x: e.clientX,
+          width: (outline ? el.previousElementSibling : el.nextElementSibling).offsetWidth,
+        };
+      }}
+      onPointerMove={(e) => {
+        if (drag.current)
+          move(e.currentTarget, drag.current.width + (e.clientX - drag.current.x) * (outline ? 1 : -1));
+      }}
+      onLostPointerCapture={() => (drag.current = null)}
+      onDoubleClick={(e) => {
+        e.currentTarget.closest(".desk").style.removeProperty("--" + side);
+        set(null);
+      }}
+      onKeyDown={(e) => {
+        if (["ArrowRight", "ArrowLeft"].includes(e.key)) {
+          e.preventDefault();
+          const el = e.currentTarget;
+          move(
+            el,
+            (outline ? el.previousElementSibling : el.nextElementSibling).offsetWidth +
+              (e.key === "ArrowRight" ? 12 : -12) * (outline ? 1 : -1),
+          );
+        }
+      }}
+    />
+  );
+}
+function Rail() {
+  const { show, name } = useDesk();
+  return (
+    <nav className="rail">
+      <button className="brand" title="Quill · Documents" onClick={() => show({ type: "files" })}>
+        <Feather size={29} />
+      </button>
+      {[
+        [FolderOpen, "Documents", "files"],
+        [FileText, "Review document", "desk"],
+        [BookOpen, "Playbook", "settings"],
+        [NotebookText, "Review brief", "brief"],
+        [GitCompareArrows, "Negotiation rounds", "rounds"],
+        [FileDiff, "Compare versions", "compare"],
+        [History, "Version history", "history"],
+      ].map(([icon, label, type]) => (
+        <Icon
+          key={type}
+          icon={icon}
+          label={label}
+          size={21}
+          className={type === "desk" ? "active" : ""}
+          onClick={() =>
+            type === "desk"
+              ? document.querySelector(".stage").scrollTo({ top: 0, behavior: "smooth" })
+              : show({ type })
+          }
+        />
+      ))}
+      <div className="push" />
+      <button title="Microsoft Word add-in" onClick={() => show({ type: "word" })}>
+        <span className="wordLogo">W</span>
+      </button>
+      <Icon icon={CircleHelp} size={21} label="Help" onClick={() => show({ type: "help" })} />
+      <button title="Reviewer profile" onClick={() => show({ type: "share" })}>
+        <Avatar name={name} />
+      </button>
+    </nav>
+  );
+}
+function Header() {
+  const { show, doc, people, name, online, role, protectedMode, manageAccess, setDrawer, toggle, upload } =
+    useDesk();
+  return (
+    <header>
+      <Menu
+        align="left"
+        title="Switch document"
+        label={
+          <>
+            <FileText className="fileMark" size={21} />
+            <strong>{doc.title}</strong>
+          </>
+        }
+      >
+        <button onClick={() => show({ type: "files" })}>
+          <FolderOpen /> All documents
+        </button>
+        <button disabled={role === "viewer"} onClick={upload}>
+          <FileUp /> Open DOCX
+        </button>
+        <button onClick={() => show({ type: "word" })}>
+          <span className="wordLogo">W</span> Word add-in
+        </button>
+        <button onClick={() => show({ type: "history" })}>
+          <History /> Version history
+        </button>
+        <button onClick={() => show({ type: "rounds" })}>
+          <GitCompareArrows />
+          Review returned changes
+        </button>
+        <button onClick={() => show({ type: "brief" })}>
+          <NotebookText />
+          Brief & clause Q&A
+        </button>
+        {role === "owner" && (
+          <button onClick={() => show({ type: "rename" })}>
+            <PenLine />
+            Name this matter
+          </button>
+        )}
+        <button onClick={() => manageAccess?.()}>
+          <ShieldCheck />
+          Workspace access
+        </button>
+        <button onClick={() => show({ type: "help" })}>
+          <CircleHelp /> Quick guide
+        </button>
+      </Menu>
+      <button className="version" onClick={() => show({ type: "history" })}>
+        v{doc.revision}
+        <ChevronDown size={12} />
+      </button>
+      <span className={"saved row " + (online ? "" : "offline")}>
+        {online ? <CloudCheck size={17} /> : <CloudOff size={17} />}
+        {online ? "Saved" : "Offline"}
+      </span>
+      <div className="push" />
+      <button className="account" onClick={() => manageAccess?.()} title="Workspace access">
+        <ShieldCheck />
+        {protectedMode ? role : "Local demo"}
+      </button>
+      <button className="avatars" title="Reviewers" onClick={() => show({ type: "share" })}>
+        {[...new Set([name, ...people])].slice(0, 3).map((n) => (
+          <Avatar name={n} key={n} />
+        ))}
+      </button>
+      <button className="outline share" title="Share review" onClick={() => show({ type: "share" })}>
+        <UserPlus />
+        <span>Share</span>
+      </button>
+      <span className="divide" />
+      <button className="outline compare" title="Compare versions" onClick={() => show({ type: "compare" })}>
+        <ArrowLeftRight />
+        <span>Compare</span>
+      </button>
+      <button
+        className="primary"
+        aria-label="Export"
+        title="Preview recipient copy"
+        disabled={role === "viewer"}
+        onClick={() => show({ type: "export" })}
+      >
+        <Download />
+        <span>Export</span>
+      </button>
+      <Icon
+        icon={PanelRight}
+        className="mobile"
+        label="Open review"
+        onClick={() => {
+          toggle(false);
+          setDrawer(true);
+        }}
+      />
+    </header>
+  );
+}
+function Outline() {
+  const { doc, selected, jump, toggle, search, find, show, upload, role } = useDesk();
+  const active = headingFor(doc, selected).id;
+  const headings = doc.clauses.filter((c) => c.kind === "heading");
+  const list = search
+    ? doc.clauses.filter((c) => c.text.toLowerCase().includes(search.toLowerCase()))
+    : headings.length
+      ? headings
+      : doc.clauses;
+  return (
+    <>
+      <button className="outlineScrim" aria-label="Close outline" onClick={() => toggle(false)} />
+      <aside className="outlinePanel">
+        <div className="line">
+          <h3>Outline</h3>
+          <Icon icon={PanelLeft} label="Hide outline" onClick={() => toggle(false)} />
+        </div>
+        <label className="searchBar">
+          <Search size={16} />
+          <input
+            autoFocus={search !== null}
+            key={search === null ? "idle" : "active"}
+            placeholder="Find in document"
+            value={search || ""}
+            onChange={(e) => find(e.target.value)}
+          />
+          {search ? (
+            <Icon icon={X} label="Clear search" onClick={() => find(null)} />
+          ) : (
+            <kbd>{/Mac/.test(navigator.platform) ? "⌘" : "Ctrl"} F</kbd>
+          )}
+        </label>
+        <div className="sections">
+          {!list.length && <p>No matches</p>}
+          {list.map((h, i) => {
+            const pos = doc.clauses.indexOf(h);
+            const dest =
+              h.kind === "heading" && !search && doc.clauses[pos + 1]?.kind === "p"
+                ? doc.clauses[pos + 1].id
+                : h.id;
+            const c = doc.changes.find((c) => openChange(c) && c.clauseId === dest);
+            const parts = h.text.match(/^(\d+(?:\.\d+)*)\.\s+(.*)$/);
+            return (
+              <button
+                key={h.id}
+                className={(search ? h.id === selected : active === h.id) ? "selected" : ""}
+                onClick={() => jump(dest)}
+              >
+                <span>{parts?.[1] || pos + 1}</span>
+                <div>{parts?.[2] || h.text || "Deleted text"}</div>
+                {c && (
+                  <i
+                    className={"dot " + (c.status === "tracked" ? "blue" : c.priority)}
+                    title={c.status === "tracked" ? "Tracked" : c.priority + " priority"}
+                  />
+                )}
+              </button>
+            );
+          })}
+        </div>
+        <div className="outlineBottom">
+          <button onClick={() => show({ type: "brief" })}>
+            <NotebookText />
+            Brief & clause Q&A
+          </button>
+          <button onClick={() => show({ type: "rounds" })}>
+            <GitCompareArrows />
+            Returned drafts
+          </button>
+          <button disabled={role === "viewer"} onClick={upload}>
+            <FileUp />
+            Open DOCX
+          </button>
+          <button onClick={() => show({ type: "word" })}>
+            <span className="wordLogo">W</span>Word add-in
+          </button>
+        </div>
+      </aside>
+    </>
+  );
+}
+function Manuscript() {
+  const {
+    doc,
+    zoom,
+    setZoom,
+    markup,
+    setMarkup,
+    toggle,
+    visible,
+    show,
+    selected,
+    propose,
+    jump,
+    thread,
+    search,
+    selection,
+    source,
+    role,
+    setDrawer,
+  } = useDesk();
+  const changes = new Map(doc.changes.filter(openChange).map((c) => [c.clauseId, c]));
+  const comments = new Set(doc.comments.filter((c) => !c.resolved).map((c) => c.clauseId));
+  return (
+    <section className="workspace">
+      <div className="tools">
+        <Icon
+          icon={PanelLeft}
+          className={"icon outlineToggle " + (visible ? "hide" : "")}
+          label="Show outline"
+          onClick={() => toggle(true)}
+        />
+        <div className="row zoom">
+          <Icon icon={Minus} label="Zoom out" disabled={zoom <= 70} onClick={() => setZoom(zoom - 10)} />
+          <button onClick={() => setZoom(100)} title="Reset zoom">
+            {zoom}%
+          </button>
+          <Icon icon={Plus} label="Zoom in" disabled={zoom >= 160} onClick={() => setZoom(zoom + 10)} />
+        </div>
+        <span className="divide" />
+        <Menu
+          align="left"
+          title="Display markup"
+          label={
+            <>
+              <Eye />
+              {markup}
+            </>
+          }
+        >
+          {["All markup", "Tracked only", "Clean draft", "Accepted text"].map((m) => (
+            <button key={m} onClick={() => setMarkup(m)}>
+              {m}
+              {m === markup && <Check />}
+            </button>
+          ))}
+        </Menu>
+        <div className="push" />
+        {selection?.revision === doc.revision && (
+          <button
+            className="checkSelected"
+            disabled={role === "viewer"}
+            title="Check selection"
+            onClick={() => show({ type: "settings", selection })}
+          >
+            <MousePointer2 />
+            Check selection
+          </button>
+        )}
+        <button
+          disabled={role === "viewer"}
+          title="Suggest edit to selected paragraph"
+          onClick={() => propose(selected)}
+        >
+          <PenLine />
+          <span>Suggest edit</span>
+        </button>
+        <span className="divide" />
+        <Icon
+          icon={MessageSquarePlus}
+          label="Add comment"
+          disabled={role === "viewer"}
+          size={18}
+          onClick={() => show({ type: "comment", clauseId: selected })}
+        />
+      </div>
+      <div className="stage">
+        <article className="paper" style={{ "--zoom": zoom / 100 }}>
+          {doc.clauses.map((c) => {
+            const change = changes.get(c.id),
+              active = selected === c.id;
+            const highlight = search && c.text.toLowerCase().includes(search.toLowerCase());
+            const render =
+              change &&
+              (markup === "All markup" || (markup === "Tracked only" && change.status === "tracked"));
+            const plain = change?.status === "tracked" && markup === "Clean draft" ? change.after : c.text;
+            const Tag = c.kind === "title" ? "h1" : c.kind === "heading" ? "h2" : "p";
+            return (
+              <Tag
+                key={c.id}
+                id={"clause-" + c.id}
+                tabIndex={0}
+                className={
+                  (active ? "focus " : "") + (highlight ? "match " : "") + (render ? change.status : "")
+                }
+                onClick={() => jump(c.id, false)}
+                onKeyDown={(e) => {
+                  if (e.key === "Enter") jump(c.id, false);
+                }}
+                onDoubleClick={() => role !== "viewer" && propose(c.id)}
+              >
+                {source?.clauseId === c.id && c.text.slice(source.start, source.end) === source.quote ? (
+                  <>
+                    {c.text.slice(0, source.start)}
+                    <mark>{source.quote}</mark>
+                    {c.text.slice(source.end)}
+                  </>
+                ) : render ? (
+                  <Diff {...change} />
+                ) : c.id === "intro" && doc.id && plain.includes("Northstar Labs, Inc.") ? (
+                  plain
+                    .split(/(Northstar Labs, Inc\.|Meridian Studio LLC)/)
+                    .map((s, i) => (i % 2 ? <b key={i}>{s}</b> : s))
+                ) : (
+                  plain || <em>Empty paragraph</em>
+                )}
+                {comments.has(c.id) ? (
+                  <button
+                    className="marginNote"
+                    title="Read comments"
+                    onClick={(e) => {
+                      e.stopPropagation();
+                      thread(c.id);
+                    }}
+                  >
+                    <MessageSquare size={16} />
+                  </button>
+                ) : (
+                  render && (
+                    <button
+                      className="marginNote edit"
+                      title="Review wording"
+                      onClick={(e) => {
+                        e.stopPropagation();
+                        jump(c.id, false);
+                        setDrawer(true);
+                      }}
+                    >
+                      <PenLine size={14} />
+                    </button>
+                  )
+                )}
+              </Tag>
+            );
+          })}
+          <div className="endMark">◆</div>
+        </article>
+      </div>
+    </section>
+  );
+}
+createRoot(document.getElementById("root")).render(<Access>{(props) => <App {...props} />}</Access>);

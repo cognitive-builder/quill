@@ -1,0 +1,54 @@
+# Quill · local workspace access
+
+Run commands in the extracted Quill folder with Node.js 22 or newer. Keep a single server process per data folder. The bundled browser UI and HTTP server need no npm install.
+
+## Choose a mode
+
+- **Local demo:** `node server.js` opens a sample with no sign-in. Display names (including `?as=` links) are labels, not identities. Reviews are plain JSON under `quill-demo-v2/`. Use fictional data only.
+- **Protected workspace:** stop the demo, choose a login and display name, and initialize once:
+
+  ```sh
+  node server.js --init alex "Alex Morgan"
+  ```
+
+  Enter a unique passphrase of 12–256 characters at the hidden prompts. Initialization creates the first owner and prints the path to a new encryption key. **Back up the key separately from the data.** Initialization exits without opening a port. For automation, supply one passphrase line on standard input, not the command line.
+
+  Start the protected workspace each time with:
+
+  ```sh
+  node server.js --protected
+  ```
+
+  Open **http://localhost:4173/** and sign in. A link alone never grants access. The data folder defaults to `quill-protected-v2/`. Starting without `--protected` opens the separate demo, not these files. No demo or v1 data is migrated.
+
+## Accounts, privacy and activity
+
+Use **Workspace access** in the document menu or select the role badge. Under **People**, enter a unique username and display name, passphrase and role. Give credentials directly to the account holder. Do not put them in links. Owners can change or disable other accounts; this ends those sessions. There is no recovery service, passphrase reset or identity provider. Preserve the owner credentials; a second trusted owner can create replacement accounts.
+
+| Role     | Access                                                                                                                                         |
+| -------- | ---------------------------------------------------------------------------------------------------------------------------------------------- |
+| Viewer   | Read all workspace matters, internal threads, versions and saved policies. No document writes.                                                 |
+| Reviewer | Also comment, reply, resolve, propose, run reviews, decide, undo, escalate, sync Word, import, create samples, send rounds and review returns. |
+| Owner    | Also approve escalations, save policies, rename matters and manage accounts, retention and activity.                                           |
+
+Everyone is internal to this workspace. “Private” means internal to the matter, not hidden from other workspace accounts. Internal notes are not meant for export. Read access does not prevent copying. Imported files and Word can supply their own revision or comment labels; these are not verified identities. Live workspace actions and presence use the signed-in account.
+
+For a separate trust boundary, set `QUILL_DATA` to a different empty folder before initialization and use that setting on every start. Use distinct keys, accounts and, if running simultaneously, different `PORT` values. There are no per-matter access lists. These are local workspaces, not a hosted or network collaboration service.
+
+**Activity** shows the latest 1,000 events, newest first, including sign-ins, document/version reads, changes, access administration and deletion. It records usernames, timestamps, action summaries and applicable review IDs, not document text or passwords. It is a local operational log, not an immutable or comprehensive compliance record. Client-side exports are not observed. Document and activity writes are separate; a crash or storage failure can leave them out of sync.
+
+## Retention and storage
+
+Under **Retention**, set `0` (default) to keep reviews until deleted, or 1–3650 days since the last saved change. Expiry runs on save of the setting, at startup and every minute while running. Reading does not extend retention. You can also delete an individual review immediately. This removes the whole review including history, saved policies and rounds. Deleting the default sample resets it. Reload any other open copies. Accounts and the rolling activity log are separate. This does not erase backups, exported files, Word documents, downloaded or already displayed content, or guarantee physical secure erasure.
+
+Protected documents and account/activity data use AES‑256‑GCM with a fresh nonce per write and authenticated workspace ID and filename. Filenames, sizes, modification times and the random workspace ID are visible. Passphrases are salted and hashed with scrypt (`N=32768, r=8, p=3`). The random 32-byte workspace key defaults to `~/.quill-keys/<workspace-id>.key`. To choose a separate destination, set `QUILL_KEY_FILE` to a new file outside the data and web folders before initialization and on every start. Do not confuse this with a TLS certificate key.
+
+Back up the complete stopped workspace (including `workspace.id`) and separately protect its matching key. To restore, point `QUILL_DATA` and `QUILL_KEY_FILE` at the restored folder and key and start with `--protected`. Do not reinitialize. Losing the key makes the encrypted data unreadable. Anyone with both the key and data, or control of the running OS user, can read them. Use a trusted local device, restricted filesystem permissions and encrypted disk. Never publish the data or key with the app.
+
+## Sessions and Word
+
+Sessions use random, server-held tokens in HttpOnly cookies and end after eight hours, sign-out, role changes or server restart. Sign out on shared computers. Same-origin tabs share a sign-in; use separate browser profiles or a private window to demonstrate two accounts. Sessions do not silently transfer between HTTP, HTTPS and Word's embedded browser. Sign out in each environment. Cookies are not isolated by port: only run alongside trusted local services. The HTTP listener is loopback only, not TLS. Do not expose, proxy or tunnel it.
+
+For Word, use `node server.js --protected --word` with the trusted certificate setup in `WORD.md`. `QUILL_CERT` and `QUILL_KEY` can supply TLS PEM file paths without the optional development certificate package. `QUILL_HTTPS_PORT` defaults to `3000`; changing it also requires matching manifest URLs. The task pane uses Office.js from Microsoft. Sign in inside the pane. HTTPS uses a Secure, partitioned, SameSite=None cookie for embedded hosts. Some hosts block embedded cookies; try a supported desktop host or use the standalone browser UI if sign-in does not persist.
+
+Run `node --test access.test.js` for the local HTTP, session, storage and role tests using temporary data and ephemeral ports.

@@ -1,0 +1,320 @@
+import fs from "node:fs";
+import os from "node:os";
+import path from "node:path";
+import {
+  createCipheriv,
+  createDecipheriv,
+  randomBytes,
+  randomUUID,
+  scrypt,
+  timingSafeEqual,
+} from "node:crypto";
+import { promisify } from "node:util";
+
+const derive = promisify(scrypt);
+const hours = 3600_000;
+const lifetime = 8 * hours;
+const allowed = new Set([
+  "comment",
+  "reply",
+  "resolve",
+  "propose",
+  "run",
+  "decide",
+  "undo",
+  "escalate",
+  "native",
+  "import",
+  "sample",
+  "round",
+  "return",
+  "returnDecision",
+]);
+
+export function check(ok, message, status = 400) {
+  if (!ok) throw Object.assign(new Error(message), { status });
+}
+
+function write(file, bytes) {
+  const tmp = file + "." + randomUUID() + ".tmp";
+  try {
+    fs.writeFileSync(tmp, bytes, { mode: 0o600, flag: "wx" });
+    fs.renameSync(tmp, file);
+  } finally {
+    fs.rmSync(tmp, { force: true });
+  }
+}
+
+function inside(folder, target) {
+  const relative = path.relative(folder, target);
+  return (
+    relative === "" ||
+    (!relative.startsWith(".." + path.sep) && relative !== ".." && !path.isAbsolute(relative))
+  );
+}
+
+// The public workspace ID identifies the key, not an account or a session.
+function keyPath(folder, id, keyFile) {
+  const file = keyFile || path.join(os.homedir(), ".quill-keys", id + ".key");
+  fs.mkdirSync(path.dirname(file), { recursive: true, mode: 0o700 });
+  const parent = fs.realpathSync(path.dirname(file));
+  check(
+    !inside(folder, parent) && !inside(path.resolve("dist"), parent),
+    "Keep QUILL_KEY_FILE outside the workspace and dist.",
+  );
+  check(!fs.existsSync(file) || !fs.lstatSync(file).isSymbolicLink(), "Use a regular key file.");
+  return file;
+}
+
+function identity({ username, name, role }) {
+  return { username, name, role };
+}
+
+function validatePassword(password) {
+  check(
+    typeof password === "string" && password.trim().length >= 12 && password.length <= 256,
+    "Use a passphrase of 12–256 characters.",
+  );
+}
+
+async function hash(password, salt) {
+  return derive(password, Buffer.from(salt, "hex"), 32, { N: 32768, r: 8, p: 3, maxmem: 64 * 1024 ** 2 });
+}
+
+async function account({ username, name, password, role }) {
+  check(
+    typeof username === "string" && /^[a-z0-9][a-z0-9_.-]{1,39}$/i.test(username),
+    "Use 2–40 letters, numbers, dots, hyphens or underscores for the username.",
+  );
+  check(
+    typeof name === "string" && name.trim() && name.length <= 80 && !/[\u0000-\u001f]/.test(name),
+    "Enter a display name up to 80 characters.",
+  );
+  check(["owner", "reviewer", "viewer"].includes(role), "Select a valid role.");
+  validatePassword(password);
+  const salt = randomBytes(16).toString("hex");
+  return {
+    username: username.toLowerCase(),
+    name: name.trim(),
+    role,
+    salt,
+    digest: (await hash(password, salt)).toString("hex"),
+  };
+}
+
+// One instance per local server. No keys, account records or sessions are shared between workspaces.
+export class Workspace {
+  sessions = new Map();
+  failures = [];
+  computing = 0;
+  onRevoke = () => {};
+
+  static async init(options, owner) {
+    const user = await account({ ...owner, role: "owner" });
+    const workspace = new Workspace({ ...options, protectedMode: true }, user);
+    return workspace;
+  }
+
+  constructor({ folder, protectedMode = false, keyFile, now = Date.now }, initialOwner) {
+    this.now = now;
+    this.protectedMode = protectedMode;
+    fs.mkdirSync(folder, { recursive: true, mode: 0o700 });
+    this.folder = fs.realpathSync(folder);
+    check(!inside(path.resolve("dist"), this.folder), "Keep workspace data outside dist.");
+    const marker = path.join(this.folder, "workspace.id");
+    if (!protectedMode) {
+      check(
+        !fs.existsSync(marker) && !fs.existsSync(path.join(this.folder, "access.enc")),
+        "Protected workspace. Restart with --protected.",
+      );
+      return;
+    }
+    if (initialOwner) {
+      check(!fs.readdirSync(this.folder).length, "Initialize in an empty workspace folder.");
+      this.id = randomUUID();
+      const file = keyPath(this.folder, this.id, keyFile);
+      this.key = randomBytes(32);
+      fs.writeFileSync(file, this.key, { flag: "wx", mode: 0o600 });
+      fs.writeFileSync(marker, this.id, { flag: "wx", mode: 0o600 });
+      this.meta = { users: [initialOwner], days: 0, activity: [] };
+      this.log(initialOwner, "Initialized workspace");
+      this.keyFile = file;
+    } else {
+      check(fs.existsSync(marker), 'Run node server.js --init username "Full Name" first.');
+      this.id = fs.readFileSync(marker, "utf8");
+      check(/^[a-f0-9-]{36}$/.test(this.id), "Invalid workspace ID.");
+      this.key = fs.readFileSync(keyPath(this.folder, this.id, keyFile));
+      this.meta = this.read("access.enc");
+    }
+  }
+
+  read(name) {
+    const data = fs.readFileSync(path.join(this.folder, name));
+    if (!this.protectedMode) return JSON.parse(data);
+    const decipher = createDecipheriv("aes-256-gcm", this.key, data.subarray(0, 12));
+    decipher.setAAD(Buffer.from(this.id + "/" + name));
+    decipher.setAuthTag(data.subarray(12, 28));
+    return JSON.parse(Buffer.concat([decipher.update(data.subarray(28)), decipher.final()]));
+  }
+
+  write(name, value) {
+    const file = path.join(this.folder, name);
+    const data = JSON.stringify(value);
+    if (!this.protectedMode) return write(file, data);
+    const iv = randomBytes(12);
+    const cipher = createCipheriv("aes-256-gcm", this.key, iv);
+    cipher.setAAD(Buffer.from(this.id + "/" + name));
+    const payload = Buffer.concat([cipher.update(data), cipher.final()]);
+    write(file, Buffer.concat([iv, cipher.getAuthTag(), payload]));
+  }
+
+  docFile(id) {
+    check(typeof id === "string" && /^[a-z0-9-]{1,60}$/.test(id), "Document not found", 404);
+    return this.protectedMode ? `doc-${id}.enc` : `${id}.json`;
+  }
+
+  has(id) {
+    return fs.existsSync(path.join(this.folder, this.docFile(id)));
+  }
+
+  load(id) {
+    check(this.has(id), "Document not found", 404);
+    return this.read(this.docFile(id));
+  }
+
+  *documents() {
+    const pattern = this.protectedMode ? /^doc-([a-z0-9-]{1,60})\.enc$/ : /^([a-z0-9-]{1,60})\.json$/;
+    for (const file of fs.readdirSync(this.folder)) {
+      const match = file.match(pattern);
+      if (match) yield this.load(match[1]);
+    }
+  }
+
+  log(actor, event, documentId, patch) {
+    if (!this.protectedMode) return;
+    const entry = {
+      at: new Date(this.now()).toISOString(),
+      actor: actor?.username || "System",
+      event,
+      documentId,
+    };
+    const meta = { ...this.meta, ...patch, activity: [entry, ...this.meta.activity.slice(0, 999)] };
+    this.write("access.enc", meta);
+    this.meta = meta;
+  }
+
+  cookieName(req) {
+    return `quill_${this.id}_${req.socket.encrypted ? "tls" : "local"}`;
+  }
+
+  token(req) {
+    const prefix = this.cookieName(req) + "=";
+    return req.headers.cookie
+      ?.split(/;\s*/)
+      .find((c) => c.startsWith(prefix))
+      ?.slice(prefix.length);
+  }
+
+  cookie(req, res, value) {
+    const flags = req.socket.encrypted ? "Secure; SameSite=None; Partitioned" : "SameSite=Strict";
+    res.setHeader(
+      "Set-Cookie",
+      `${this.cookieName(req)}=${value}; Path=/api; Max-Age=${value ? lifetime / 1000 : 0}; HttpOnly; ${flags}`,
+    );
+  }
+
+  revoke(token) {
+    if (this.sessions.delete(token)) this.onRevoke(token);
+  }
+
+  session(req) {
+    if (!this.protectedMode) return { protectedMode: false, role: "owner", name: null };
+    const token = this.token(req);
+    const session = this.sessions.get(token);
+    if (session && session.expires <= this.now()) this.revoke(token);
+    const user = this.meta.users.find((u) => u.username === this.sessions.get(token)?.username);
+    return { protectedMode: true, ...(user && identity(user)) };
+  }
+
+  require(req, owner = false) {
+    const user = this.session(req);
+    check(user.role, "Sign in to this workspace.", 401);
+    check(!owner || user.role === "owner", "Only owners can manage this workspace.", 403);
+    return user;
+  }
+
+  authorize(actor, type) {
+    if (actor.role === "owner" || (actor.role === "reviewer" && allowed.has(type))) return;
+    this.log(actor, "Denied document change");
+    check(false, "Your role does not allow this change.", 403);
+  }
+
+  async login(req, res, { username, password }) {
+    this.failures = this.failures.filter((at) => at > this.now() - 60_000);
+    check(this.failures.length < 10 && this.computing < 3, "Too many attempts. Try again in a minute.", 429);
+    check(
+      typeof username === "string" && typeof password === "string" && password.length <= 256,
+      "Enter your username and passphrase.",
+    );
+    const user = this.meta.users.find((u) => u.username === username.trim().toLowerCase());
+    const candidate = user || this.meta.users[0];
+    this.computing++;
+    let digest;
+    try {
+      digest = await hash(password, candidate.salt);
+    } finally {
+      this.computing--;
+    }
+    if (
+      !timingSafeEqual(digest, Buffer.from(candidate.digest, "hex")) ||
+      !this.meta.users.includes(user) ||
+      user.role === "disabled"
+    ) {
+      this.failures.push(this.now());
+      this.log(null, "Failed sign-in");
+      check(false, "Incorrect username or passphrase.", 401);
+    }
+    this.log(user, "Signed in");
+    this.revoke(this.token(req));
+    const token = randomBytes(32).toString("hex");
+    this.sessions.set(token, { username: user.username, expires: this.now() + lifetime });
+    this.cookie(req, res, token);
+    return { protectedMode: true, ...identity(user) };
+  }
+
+  logout(req, res) {
+    const user = this.session(req);
+    this.revoke(this.token(req));
+    this.cookie(req, res, "");
+    if (user.role) this.log(user, "Signed out");
+    return { protectedMode: true };
+  }
+
+  details(actor) {
+    const { days, users, activity } = this.meta;
+    return actor.role === "owner" ? { days, users: users.map(identity), activity } : { days };
+  }
+
+  async add(req, body) {
+    this.require(req, true);
+    const user = await account(body);
+    const owner = this.require(req, true);
+    const { users } = this.meta;
+    check(
+      !users.some((u) => u.username === user.username || u.name.toLowerCase() === user.name.toLowerCase()),
+      "That username or display name is already in use.",
+      409,
+    );
+    this.log(owner, `Added ${user.username} as ${user.role}`, null, { users: [...users, user] });
+  }
+
+  setRole(owner, { username, role }) {
+    check(["owner", "reviewer", "viewer", "disabled"].includes(role), "Select a valid role.");
+    const { users } = this.meta;
+    const target = users.find((u) => u.username === username);
+    check(target && username !== owner.username, "Select another account.");
+    const next = users.map((u) => (u === target ? { ...u, role } : u));
+    this.log(owner, `Changed ${username} to ${role}`, null, { users: next });
+    for (const [token, session] of this.sessions) if (session.username === username) this.revoke(token);
+  }
+}

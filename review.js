@@ -1,0 +1,615 @@
+export const defaults = {
+  party: "Client",
+  style: "Market",
+  jurisdiction: "New York",
+  scope: "",
+  selection: null,
+  overrides: {},
+  instructions: "",
+  contextName: "",
+  context: "",
+  autoComment: false,
+};
+
+export function sample() {
+  const title = "Master Services Agreement";
+  const clauses = [
+    { id: "title", kind: "title", text: title },
+    {
+      id: "intro",
+      kind: "p",
+      text: "This Master Services Agreement (the “Agreement”) is entered into as of June 1, 2026 (the “Effective Date”), by and between Northstar Labs, Inc. (“Client”) and Meridian Studio LLC (“Provider”).",
+    },
+  ];
+  [
+    [
+      "Scope of Services",
+      "Provider shall perform the services described in one or more statements of work (each, a “Statement of Work”) executed by the parties. Each Statement of Work shall specify the deliverables, timeline, and applicable fees.",
+    ],
+    [
+      "Fees and Payment",
+      "Client shall pay all undisputed invoices within fifteen (15) days of receipt. All payments shall be made in U.S. dollars by electronic transfer to an account designated by Provider.",
+    ],
+    [
+      "Term and Renewal",
+      "This Agreement shall commence on the Effective Date and continue for one (1) year. It shall automatically renew for successive one-year terms unless either party provides written notice of non-renewal at least ninety (90) days before the end of the current term.",
+    ],
+    [
+      "Confidentiality",
+      "Each party shall protect the confidential information of the other with reasonable care and shall not disclose it to any third party. These obligations shall survive termination for a period of one (1) year.",
+    ],
+    [
+      "Intellectual Property",
+      "All rights, title, and interest in the deliverables shall remain with Provider. Each party retains all rights in materials it owned prior to this Agreement.",
+    ],
+    [
+      "Limitation of Liability",
+      "Each party’s aggregate liability under this Agreement shall not exceed the fees paid in the three (3) months preceding the event giving rise to the claim. Neither party shall be liable for indirect or consequential damages.",
+    ],
+    [
+      "Indemnification",
+      "Client shall defend and indemnify Provider against third-party claims resulting from Client’s breach of this Agreement. The indemnified party shall promptly notify the indemnifying party of any such claim.",
+    ],
+    [
+      "Termination",
+      "Either party may terminate this Agreement for material breach if the breaching party fails to cure such breach within sixty (60) days after written notice. Client shall pay fees accrued through the effective date of termination.",
+    ],
+    [
+      "Governing Law",
+      "This Agreement shall be governed by the laws of the State of New York without regard to its conflict of laws principles.",
+    ],
+    [
+      "General Provisions",
+      "This Agreement, together with all Statements of Work, constitutes the entire agreement between the parties. Any amendment must be in writing and signed by both parties.",
+    ],
+    ["Signatures", "Northstar Labs, Inc.                                Meridian Studio LLC"],
+  ].forEach(([heading, text], i) =>
+    clauses.push(
+      { id: `h${i + 1}`, kind: "heading", text: `${i + 1}. ${heading}` },
+      { id: `p${i + 1}`, kind: "p", text },
+    ),
+  );
+  const now = Date.now();
+  const comments = [
+    [
+      "p2",
+      "Maya Chen",
+      "Our finance team processes payments on a monthly cycle. Can we align this with net 30?",
+      54,
+    ],
+    ["p5", "Alex Morgan", "Please confirm that the assignment covers final deliverables only.", 23],
+  ].map(([clauseId, author, text, min], i) => ({
+    id: `note${i}`,
+    clauseId,
+    text,
+    author,
+    createdAt: new Date(now - min * 60000).toISOString(),
+    resolved: false,
+    replies: [],
+  }));
+  const before = clauses.find((c) => c.id === "p4").text;
+  const changes = [
+    {
+      id: "conf",
+      clauseId: "p4",
+      before,
+      after: before.replace("one (1) year", "three (3) years"),
+      author: "Maya Chen",
+      status: "tracked",
+      title: "Extend confidentiality period",
+      reason: "Protect shared business information beyond the initial term.",
+      priority: "Medium",
+      createdAt: new Date(now - 1200000).toISOString(),
+    },
+  ];
+  return { title, clauses, comments, changes };
+}
+
+export const ruleNames = {
+  payment: "Payment terms",
+  renewal: "Renewal notice",
+  confidentiality: "Confidentiality period",
+  ownership: "Deliverable ownership",
+  liability: "Liability cap",
+  indemnity: "Indemnity",
+  cure: "Cure period",
+  law: "Governing law",
+  amendments: "Written amendments",
+};
+
+// Whole lines only. A quoted example or a negated request in prose isn't a directive.
+// Direct instructions precede context; report conflicting or duplicate lines as ignored.
+function readBrief({ instructions = "", context = "" }) {
+  const recognized = [],
+    ignored = [],
+    edits = new Map();
+  let days;
+  for (const raw of `${instructions}\n${context}`.split(/[\r\n]+/)) {
+    const line = raw.trim();
+    if (!line) continue;
+    const net =
+      line.length <= 80 &&
+      line.match(
+        /^(?:net(?:\s*[-‐‑–—:])?|payment(?:\s+(?:within|terms?))?\b(?:\s*:)?)\s*([1-9]\d{0,2})(?:\s+days?)?\.?$/i,
+      );
+    const parts = line.split("=>").map((s) => s.trim());
+    const [from, to] = parts;
+    if (net && !days) days = Number(net[1]);
+    else if (
+      parts.length === 2 &&
+      from &&
+      to &&
+      from !== to &&
+      from.length <= 180 &&
+      to.length <= 500 &&
+      !edits.has(from)
+    )
+      edits.set(from, to);
+    else {
+      ignored.push(line);
+      continue;
+    }
+    recognized.push(line);
+  }
+  return { recognized, ignored, days, edits };
+}
+
+export function parseInstructions(settings = {}) {
+  const { recognized, ignored } = readBrief(settings);
+  return { recognized, ignored };
+}
+
+const small =
+  "zero one two three four five six seven eight nine ten eleven twelve thirteen fourteen fifteen sixteen seventeen eighteen nineteen".split(
+    " ",
+  );
+const tens = ["", "", "twenty", "thirty", "forty", "fifty", "sixty", "seventy", "eighty", "ninety"];
+function spell(n) {
+  return small[n] ?? tens[Math.floor(n / 10)] + (n % 10 ? "-" + small[n % 10] : "");
+}
+const numbers = new Map(Array.from({ length: 100 }, (_, i) => [spell(i), i]));
+const written = [...numbers.keys()].join("|").replaceAll("-", "[-‐‑–\\s]");
+const duration = new RegExp(
+  `\\b(?:(${written})(?:\\s*\\(\\s*(\\d+)\\s*\\))?|(\\d+))([\\s‐‑–-]+)((?:(?:calendar|business|working)[\\s‐‑–-]+)?)(day|month|year)s?\\b`,
+  "gi",
+);
+
+// Keep JS/Word UTF-16 offsets into the original paragraph, including punctuation,
+// NBSPs and repeated phrases. Never search for the captured text again.
+function span(start, quote) {
+  return { start, end: start + quote.length, quote };
+}
+function statements(text) {
+  const rows = [];
+  for (const m of text.matchAll(/(?:[^.!?;。！？；\r\n]|\.(?=\d))+/g)) {
+    const body = m[0].trim();
+    if (!body) continue;
+    const evidence = span(m.index + m[0].indexOf(body), body);
+    const amounts = [];
+    for (const q of body.matchAll(duration)) {
+      if (amounts.length === 3) break; // at most one term plus two competing deadlines
+      const [quote, word, duplicate, digits, gap, qualifier, unit] = q;
+      const value = word ? numbers.get(word.toLowerCase().replace(/[‐‑–\s]/, "-")) : Number(digits);
+      const valid = value > 0 && value <= 9999 && (!duplicate || value === Number(duplicate));
+      amounts.push({
+        evidence: span(evidence.start + q.index, quote),
+        value,
+        valid,
+        unit: unit.toLowerCase(),
+        gap,
+        qualifier,
+        left: body.slice(0, q.index).trimEnd().replace(/\s+/g, " "),
+        right: body
+          .slice(q.index + quote.length)
+          .trimStart()
+          .replace(/\s+/g, " "),
+      });
+    }
+    const prior = rows.at(-1);
+    // A semicolon or hard line break can introduce a qualification rather
+    // than a new obligation. Don't discard that qualification on splitting.
+    if (prior && /^(?:or|unless|except|provided|subject\s+to|otherwise|alternatively)\b/i.test(body))
+      prior.qualified = true;
+    rows.push({
+      body,
+      evidence,
+      amounts,
+      previous: prior?.body ?? "",
+      question: /[?？]/.test(text[m.index + m[0].length]),
+    });
+  }
+  return rows;
+}
+
+const conditional =
+  /\b(?:if|unless|except|provided|subject\s+to|depending|otherwise|alternatively|where|when|as\s+applicable|may|might|could|should|optional|example|illustration|waived|never|neither|without|not|no)\b|n['’]t\b/i;
+function uncertain(body) {
+  return conditional.test(body) || /[?？]|\bor\b/i.test(body);
+}
+function ambiguous(
+  row,
+  issue = "The wording is conditional, negated or outside the supported pattern. Check it manually.",
+) {
+  return { evidence: row.evidence, issue };
+}
+
+// A topic is only a reason to look. Require a direct grammatical link to the
+// duration, not merely a keyword and a number somewhere in the same paragraph.
+function quantity(unit, topic, binds, allow = (s) => s) {
+  return (row) => {
+    const { body, previous } = row;
+    if (!topic(body, previous)) return;
+    const amounts = row.amounts.slice();
+    if (unit === "day" && amounts[0]?.unit === "year" && /^terms?\b/i.test(amounts[0].right)) amounts.shift();
+    if (amounts.length > 1 || /\b(?:\d+|[a-z]+)\s*(?:to|[-–—/])\s*\d+\b/i.test(body))
+      return ambiguous(row, "Multiple possible periods. Confirm which deadline controls.");
+    const q = amounts[0];
+    if (!q || q.unit !== unit || !q.valid || !binds(q, previous) || uncertain(allow(body)))
+      return ambiguous(row);
+    return q;
+  };
+}
+
+const payer =
+  /\b(?:client|customer|buyer|purchaser|licensee) (?:shall|must|will|agrees to|is required to) (?:pay|settle|remit)(?: (?:(?:all|the|each|any|valid|undisputed|outstanding|applicable) )*(?:invoices?|fees|amounts|payments?))?$/i;
+const payable =
+  /\b(?:invoices?|fees|payments?) (?:(?:are|is) (?:due(?: and payable)?|payable)|(?:shall|will|must) be (?:paid|made|settled|due|payable|remitted))$/i;
+const payment = quantity(
+  "day",
+  (s) =>
+    /\b(?:pay|payments?|payable|invoices?\s+(?:must|shall|will|are|is|due)|(?:settle|remit)\s+(?:(?:all|the|undisputed)\s+)*invoices?|fees\s+(?:must|shall|will|are|is))\b/i.test(
+      s,
+    ) && /\b(?:days?|within|net|due|later than)\b/i.test(s),
+  ({ left, right }) => {
+    const marker = /(?: +| *[,：:–—-] *)(?:within|in|no later than|not later than)[:：]?$/i.exec(left);
+    if (!marker || /\b(?:by (?:the )?provider|prior to|before)\b/i.test(right) || /\bdisputed\b/i.test(left))
+      return false;
+    const action = left.slice(0, marker.index);
+    return payer.test(action) || payable.test(action);
+  },
+  (s) => s.replace(/\b(?:no|not)\s+later\s+than\b/i, ""),
+);
+const renewal = quantity(
+  "day",
+  (s) => /\brenew(?:al|s|ed|ing)?\b/i.test(s) && /\b(?:notice|opt[s]? out|days?)\b/i.test(s),
+  ({ left, right }) =>
+    /\b(?:notice(?: of non[-‐‑ ]?renewal)?(?: must be given)?|opts? out|give|provides?|requires?)(?:\s+(?:at least|a minimum of|no less than|of))?$/i.test(
+      left,
+    ) &&
+    /^(?:[’']?\s*(?:prior |advance |written )*notice\b|(?:before|prior to)\b)/i.test(right) &&
+    /\b(?:notice|opts? out)\b/i.test(left + " " + right),
+  (s) =>
+    s
+      .replace(/\bunless (?=(?:either party|client|provider) (?:opts? out|provides?|gives?))/i, "")
+      .replace(/\bno less than\b/i, ""),
+);
+const confidentiality = quantity(
+  "year",
+  (s, prev) =>
+    /\byears?\b/i.test(s) &&
+    (/\bconfidential(?:ity)?\b/i.test(s) ||
+      (/^(?:these|such) obligations\b/i.test(s) && /\bconfidential(?:ity)?\b/i.test(prev))),
+  ({ left }) =>
+    /\b(?:confidentiality(?: obligations)?|confidential information|(?:these|such) obligations)\s+(?:(?:shall|must|will)\s+)?(?:survives?(?: termination| expiry)?|continues?|remains? (?:protected|confidential))\s+for(?: a period of)?$/i.test(
+      left,
+    ),
+);
+const liability = quantity(
+  "month",
+  (s) => /\bliability\b/i.test(s) && /\b(?:fees|months?|cap(?:ped)?|limited|exceed)\b/i.test(s),
+  ({ left, right }) => {
+    const cap =
+      /\bliability(?: under this agreement)? (?:shall not exceed|will not exceed|is (?:limited to|capped at))\b(?: the)?\s*(.*)$/i.exec(
+        left,
+      );
+    if (!cap) return false;
+    const base = cap[1].replace(/(?:the )?(?:prior|preceding|previous|last)$/i, "").trim();
+    return (
+      /^fees(?: (?:paid(?: or payable)?|payable))?(?: (?:in|over|for|during))?(?: the)?$/i.test(base) ||
+      (!base && /^of fees\b/i.test(right))
+    );
+  },
+  (s) => s.replace(/\bnot exceed\b/i, "").replace(/\bpaid or payable\b/i, ""),
+);
+const cure = quantity(
+  "day",
+  (s) => /\bcure[ds]?\b/i.test(s) && /\b(?:days?|within|period)\b/i.test(s),
+  ({ left }) =>
+    /\b(?:cure period (?:is|of)|(?:must|shall|will) (?:be cured|cure(?: (?:the |a |such |any )?(?:material )?(?:breach|defects?))?) within|fails to cure (?:such |the )?breach within)$/i.test(
+      left,
+    ),
+  (s) =>
+    s.replace(
+      /\bmay terminate this agreement for material breach if the breaching party fails to cure\b/i,
+      "",
+    ),
+);
+
+// The first capture is the complete replaceable phrase. It is also the span
+// shown to the reviewer when entering a literal playbook exception.
+function phrase(topic, pattern, allow = (s) => s) {
+  return (row) => {
+    if (!topic.test(row.body)) return;
+    const m = pattern.exec(row.body);
+    if (!m || uncertain(allow(row.body))) return ambiguous(row);
+    return { evidence: span(row.evidence.start + m.index + m[0].lastIndexOf(m[1]), m[1]) };
+  };
+}
+const ownership = phrase(
+  /\b(?:rights?|title|interest|ownership)\b.*\bdeliverables\b/i,
+  /\b(?:rights|interest|ownership) in the deliverables (shall (?:remain with provider|transfer to client(?: upon (?:creation|full payment))?))$/i,
+);
+const indemnity = phrase(
+  /\bindemnif(?:y|ies)\b/i,
+  /^((?:client shall defend and indemnify provider|each party shall defend and indemnify the other party)(?: against third[-‐‑ ]party claims resulting from (?:client['’]s|its own) breach(?: of this agreement)?)?)$/i,
+);
+const law = phrase(
+  /\b(?:governed by|governing law|laws of)\b/i,
+  /\bgoverned by (?:the )?laws of (?:the state of )?(New York|Delaware|California|Texas|Washington)(?: without regard to (?:its )?conflict of laws principles)?$/i,
+  (s) => s.replace(/\bwithout regard to\b/i, ""),
+);
+const amendments = phrase(
+  /\b(?:amendments?|modifications?|changes?)\b.*\b(?:writing|written)\b/i,
+  /^((?:(?:all|any|each|an?|the) )?(?:amendments?|modifications?|changes?)(?: to this agreement)? (?:(?:must|shall) be|(?:is|are) (?:required to be|valid only)) in writing(?: and (?:be )?signed by (?:both|the) parties)?)$/i,
+);
+
+function playbook({ party, style, jurisdiction }, days) {
+  const client = party === "Client";
+  const level = ["Light", "Market", "Firm"].indexOf(style);
+  const choose = (a, b) => (client ? a : b)[level];
+  const direction = client ? 1 : -1;
+  const timing = style === "Firm" ? "upon creation" : "upon full payment";
+  return {
+    payment: {
+      match: payment,
+      title: `${client ? "Extend" : "Shorten"} payment terms`,
+      priority: "High",
+      limit: days ?? choose([20, 30, 45], [15, 10, 7]),
+      direction,
+      subject: "to pay invoices",
+      reason: client
+        ? "Allow time for internal approvals and the client’s payment cycle."
+        : "Prompt payment protects the provider’s cash flow.",
+    },
+    renewal: {
+      match: renewal,
+      title: "Adjust renewal notice",
+      priority: "Medium",
+      limit: choose([60, 30, 15], [90, 90, 90]),
+      direction: -direction,
+      subject: "of advance notice to avoid renewal",
+      reason: client
+        ? "A long notice period can lock the client into an unwanted renewal."
+        : "Advance notice gives the provider time to plan staffing.",
+    },
+    confidentiality: {
+      match: confidentiality,
+      priority: "Medium",
+      limit: choose([2, 3, 5], [1, 1, 1]),
+      direction,
+      subject: "of confidentiality protection",
+      reason: client
+        ? "Sensitive information may remain valuable after termination."
+        : "Limit the burden of long-running confidentiality duties.",
+    },
+    ownership: {
+      match: ownership,
+      title: "Clarify deliverable ownership",
+      priority: "High",
+      rule: client ? `Transfer ownership to Client ${timing}.` : "Reserve ownership for Provider.",
+      replace: () => (client ? `shall transfer to Client ${timing}` : "shall remain with Provider"),
+      reason: client
+        ? "An express assignment secures the right to adapt the deliverables."
+        : "Retaining ownership protects the provider’s reusable work product.",
+    },
+    liability: {
+      match: liability,
+      title: "Revise the liability cap",
+      priority: "High",
+      limit: choose([6, 12, 18], [6, 3, 1]),
+      direction,
+      subject: "of fees as the liability cap",
+      reason: client
+        ? "A longer lookback increases potential recovery from the provider."
+        : "A shorter lookback limits the provider’s exposure.",
+    },
+    indemnity: {
+      match: indemnity,
+      title: client ? "Make indemnity mutual" : "Client indemnity",
+      priority: "Medium",
+      rule: client
+        ? "Indemnities should apply equally to both parties."
+        : "Maintain client indemnity protection.",
+      replace: (s) =>
+        client
+          ? s
+              .replace(
+                /^client shall defend and indemnify provider/i,
+                "Each party shall defend and indemnify the other party",
+              )
+              .replace(/client['’]s breach/i, "its own breach")
+          : s,
+      reason: client
+        ? "Reciprocal terms distribute the cost of third-party claims."
+        : "Preserve coverage for claims arising from the client’s breach.",
+    },
+    cure: {
+      match: cure,
+      title: "Adjust the cure period",
+      priority: "Low",
+      limit: choose([45, 30, 15], [60, 60, 90]),
+      direction: -direction,
+      subject: "to cure a breach",
+      reason: client
+        ? "A lengthy cure period delays remedies for serious breaches."
+        : "Allow sufficient time to correct service failures before termination.",
+    },
+    law: {
+      match: law,
+      title: "Align governing law",
+      priority: "High",
+      rule: `Use ${jurisdiction} governing law.`,
+      replace: () => jurisdiction,
+      reason: `The selected playbook calls for ${jurisdiction} law. Check local enforceability with counsel.`,
+    },
+    amendments: {
+      match: amendments,
+      priority: "Low",
+      rule: "Amendments must be documented in writing.",
+      replace: (s) => s,
+      reason: "A written record reduces disputes about later changes.",
+    },
+  };
+}
+
+function proposed(rule, match) {
+  const { quote } = match.evidence;
+  if (rule.replace) return rule.replace(quote);
+  const n = rule.limit;
+  if ((match.value - n) * rule.direction >= 0) return quote;
+  if (match.numeralOnly) return String(n);
+  const number = n < 100 ? `${spell(n)} (${n})` : n;
+  const adjective = /[-‐‑–]/.test(match.gap);
+  return `${number}${match.gap}${match.qualifier}${match.unit}${n === 1 || adjective ? "" : "s"}`;
+}
+
+const units = { payment: "day", renewal: "day", confidentiality: "year", liability: "month", cure: "day" };
+function result(ruleId, rule, override, clause, match, tracked) {
+  const { evidence = span(0, ""), issue } = match ?? {};
+  const before = clause?.text ?? "";
+  const replace = (value) => before.slice(0, evidence.start) + value + before.slice(evidence.end);
+  const { preferred, fallback, escalation } = override;
+  const actionable = match && !issue;
+  const after = actionable ? replace(preferred || proposed(rule, match)) : before;
+  const alternate = actionable && fallback ? replace(fallback) : null;
+  const name = ruleNames[ruleId] ?? rule.title;
+  const condition =
+    rule.rule ??
+    `${rule.direction > 0 ? "At least" : "No more than"} ${rule.limit} ${units[ruleId]}${rule.limit === 1 ? "" : "s"} ${rule.subject}.`;
+  let outcome = "Passed";
+  if (!match) outcome = "No supported match";
+  else if (issue) outcome = "Needs review";
+  else if (before !== after) outcome = tracked.has(clause.id) ? "Pending" : "Flagged";
+  return {
+    ruleId,
+    clauseId: clause?.id ?? null,
+    evidence,
+    before,
+    after,
+    outcome,
+    title: preferred ? name : (rule.title ?? name),
+    priority: rule.priority,
+    rule: preferred ? `${name}: use exactly “${preferred}”.` : condition,
+    reason: !match
+      ? "No supported language found in scope. Verify this provision manually."
+      : (issue ??
+        (preferred ? `The playbook specifies “${preferred}” in place of the matched wording.` : rule.reason)),
+    fallback: alternate === before || alternate === after ? null : alternate,
+    escalation: escalation || `Ask counsel to review deviations from the ${name.toLowerCase()} rule.`,
+  };
+}
+
+function inScope(selection, evidence) {
+  return !selection || (evidence.start >= selection.start && evidence.end <= selection.end);
+}
+
+// Evaluate the entire accepted statement even when only a duration was selected.
+// Cutting it first could hide a negation, alternative deadline or different actor.
+export function analyze(doc, settings = {}) {
+  const options = { ...defaults, ...settings };
+  const { scope, selection, overrides } = options;
+  const pool = doc.clauses.filter(
+    (c) => (!scope || scope === c.id) && (!selection || selection.clauseId === c.id),
+  );
+  if (selection) {
+    const { start, end, quote } = selection;
+    const text = pool[0]?.text;
+    if (
+      !text ||
+      !Number.isInteger(start) ||
+      !Number.isInteger(end) ||
+      start < 0 ||
+      end <= start ||
+      end > text.length ||
+      text.slice(start, end) !== quote
+    )
+      return [];
+  }
+  const tracked = new Set((doc.changes ?? []).filter((c) => c.status === "tracked").map((c) => c.clauseId));
+  const { days, edits } = readBrief(options);
+  const results = [];
+  for (const [from, to] of edits) {
+    const ruleId = `custom:${from}`;
+    const rule = {
+      title: "Custom wording",
+      priority: "High",
+      rule: `${from} => ${to}`,
+      reason: "Use the exact wording requested in the review instructions.",
+      replace: () => to,
+    };
+    const hits = [];
+    for (const c of pool) {
+      const start = selection?.start ?? 0;
+      const text = c.text.slice(start, selection?.end);
+      const i = text.indexOf(from);
+      if (i < 0) continue;
+      hits.push({ clause: c, evidence: span(start + i, from) });
+      if (text.indexOf(from, i + 1) >= 0 || hits.length > 1) {
+        hits[0].issue = "Multiple exact matches. Select one occurrence before replacing it.";
+        break;
+      }
+    }
+    results.push(result(ruleId, rule, {}, hits[0]?.clause, hits[0], tracked));
+  }
+  const clauses = pool.filter((c) => !c.kind || c.kind === "p").map((c) => ({ c, rows: statements(c.text) }));
+  for (const [ruleId, rule] of Object.entries(playbook(options, days))) {
+    const override = overrides?.[ruleId] ?? {};
+    if (override.enabled === false) continue;
+    const count = results.length;
+    for (const { c, rows } of clauses) {
+      const hits = [];
+      for (const row of rows) {
+        let hit = rule.match(row);
+        // A numeral selected in a fully supported duration is a safe,
+        // narrower edit. Never expand a selection, split a spelled pair
+        // or apply a phrase-length policy override to just a number.
+        if (
+          selection &&
+          hit?.unit &&
+          !hit.issue &&
+          !row.question &&
+          !row.qualified &&
+          !override.preferred &&
+          !override.fallback &&
+          /^[0-9]+$/.test(selection.quote) &&
+          hit.evidence.start === selection.start &&
+          hit.evidence.quote.startsWith(selection.quote + hit.gap) &&
+          Number(selection.quote) === hit.value &&
+          hit.value !== 1 &&
+          rule.limit !== 1
+        ) {
+          hit = { ...hit, numeralOnly: true, evidence: span(selection.start, selection.quote) };
+        }
+        if (!hit || !inScope(selection, hit.evidence)) continue;
+        if (row.question || row.qualified) hits.push(ambiguous(hit));
+        else if (ruleId === "liability" && /\bclient['’]s (?:aggregate |total )?liability\b/i.test(row.body))
+          hits.push(
+            ambiguous(hit, "This cap covers the client, not the provider. Confirm the intended exposure."),
+          );
+        else hits.push(hit);
+      }
+      if (!hits.length) continue;
+      const hit =
+        hits.length > 1
+          ? {
+              evidence: hits[0].evidence,
+              issue: "Several possible targets in this paragraph. Select one provision to review.",
+            }
+          : hits[0];
+      results.push(result(ruleId, rule, override, c, hit, tracked));
+    }
+    if (!scope && !selection && count === results.length)
+      results.push(result(ruleId, rule, override, null, null, tracked));
+  }
+  return results;
+}

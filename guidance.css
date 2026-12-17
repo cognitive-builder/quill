@@ -1,0 +1,239 @@
+/* Only the center scrolls; title and actions remain reachable in a Word pane. */
+dialog:has(.guide) {
+  width: min(580px, calc(100vw - 24px));
+  max-height: calc(100dvh - 24px);
+  overflow: hidden;
+}
+.dialogBody:has(> .guide) {
+  --pad: clamp(14px, 4vw, 24px);
+  padding: 0;
+  display: flex;
+  flex-direction: column;
+  max-height: min(850px, calc(100dvh - 28px));
+}
+.dialogBody:has(> .guide) .modalTitle {
+  padding: 15px var(--pad);
+  border-bottom: 1px solid var(--line);
+  margin: 0;
+}
+.guide {
+  display: flex;
+  flex-direction: column;
+  min-height: 0;
+  line-height: 1.5;
+  font-size: 13px;
+  overflow-wrap: anywhere;
+}
+.guideBody.form {
+  overflow: auto;
+  overscroll-behavior: contain;
+  padding: 20px var(--pad);
+  scroll-padding: 14px;
+}
+.guideBody > * {
+  flex-shrink: 0;
+}
+.guideFooter {
+  flex: none;
+  padding: 13px var(--pad);
+  border-top: 1px solid var(--line);
+  box-shadow: 0 -4px 14px #1a346307;
+}
+.guideFooter .primary {
+  flex: none;
+  min-height: 38px;
+}
+.guideFooter .guideWarning {
+  max-height: 14dvh;
+  overflow: auto;
+  margin-bottom: 7px;
+}
+.guide small {
+  color: #53637b;
+}
+.guide button:not(.primary) {
+  white-space: normal;
+  text-align: left;
+  overflow-wrap: anywhere;
+}
+.guide fieldset {
+  padding: 0;
+  margin: 0;
+  border: 0;
+}
+.guide legend {
+  font-weight: 630;
+  padding: 0;
+  margin-bottom: 9px;
+}
+.guideStack {
+  display: grid;
+  gap: 10px;
+}
+.guideModes,
+.guideParties,
+.guideBasics {
+  display: grid;
+  gap: 8px;
+  grid-template-columns: repeat(3, 1fr);
+}
+.guideParties {
+  grid-template-columns: 1fr 1fr;
+}
+.guideBasics {
+  grid-template-columns: 3fr 2fr;
+  align-items: end;
+  gap: 12px;
+}
+.guideBasics .choice {
+  margin-top: 7px;
+}
+.guideModes button,
+.guideParties button {
+  border: 1px solid #d7deeb;
+  border-radius: 10px;
+  justify-content: flex-start;
+  padding: 11px;
+  gap: 9px;
+}
+.guideModes svg {
+  color: #546987;
+}
+.guideParties button {
+  flex-direction: column;
+  align-items: stretch;
+  gap: 4px;
+}
+.guideParties b {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+}
+.guideModes button[aria-pressed="true"],
+.guideParties button[aria-pressed="true"] {
+  background: var(--wash);
+  border-color: var(--blue);
+  color: #2046b5;
+  box-shadow: 0 0 0 1px #315bdb14;
+}
+.guideModes button[aria-pressed="true"] svg {
+  color: inherit;
+}
+.guide details.guideNames {
+  padding: 0;
+  border: 0;
+}
+.guideNames summary {
+  color: #3558b2;
+  font-size: 12px;
+}
+.guide summary:focus-visible {
+  outline: 2px solid var(--blue);
+  outline-offset: 3px;
+}
+.guide .form label.guideCheck {
+  display: flex;
+  align-items: flex-start;
+  flex-direction: row;
+  cursor: pointer;
+}
+.guideCheck input[type="checkbox"] {
+  flex: none;
+  margin: 2px 2px 0 0;
+}
+.guideActions {
+  display: flex;
+  gap: 6px;
+  align-items: center;
+  flex-wrap: wrap;
+}
+.guide .guideActions .outline {
+  padding: 6px 10px;
+  font-size: 12px;
+  color: #3054b1;
+  border-radius: 16px;
+}
+.guideInset,
+.guidePreview {
+  background: #f5f7fb;
+  padding: 12px;
+  border-radius: 10px;
+}
+.guidePreview {
+  max-height: 180px;
+  overflow: auto;
+}
+.guidePreview b {
+  display: block;
+  color: #126348;
+}
+.guidePreview b + div,
+.guidePreview div + b {
+  margin-top: 5px;
+}
+.guide .guideWarning {
+  color: #973e14;
+}
+.guideSection summary svg {
+  color: var(--blue);
+  width: 16px;
+  height: 16px;
+  vertical-align: middle;
+  margin: 0 4px;
+}
+.guideQuote {
+  white-space: pre-wrap;
+  max-height: 220px;
+  overflow: auto;
+  margin: 0;
+  padding: 0 12px;
+  border-left: 2px solid #cedbf8;
+  color: #344261;
+  line-height: 1.65;
+}
+.guideSource .blueText {
+  justify-content: flex-start;
+  font-size: 12px;
+  padding-left: 0;
+}
+.guideSource + details {
+  margin-top: 8px;
+}
+.guide section + section {
+  border-top: 1px solid var(--line);
+  padding-top: 14px;
+}
+@media (max-width: 530px) {
+  .guideModes,
+  .guideBasics {
+    grid-template-columns: 1fr;
+  }
+  .guideModes button {
+    padding: 9px 11px;
+  }
+  .guide .form details:not(.guideNames) {
+    padding: 10px;
+  }
+  .guide .form .choice button {
+    flex: auto;
+    gap: 3px;
+  }
+  .guideBody.form {
+    padding-block: 14px;
+    gap: 14px;
+  }
+}
+@media (max-width: 360px) {
+  dialog:has(.guide) {
+    width: calc(100vw - 10px);
+  }
+  .dialogBody:has(> .guide) .modalTitle h2 {
+    font-size: 18px;
+  }
+  .guideParties button {
+    padding: 8px;
+  }
+  .guideFooter button.primary {
+    padding: 9px 11px;
+  }
+}

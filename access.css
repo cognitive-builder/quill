@@ -1,0 +1,57 @@
+.access-screen {
+  display: grid;
+  place-items: center;
+  height: 100dvh;
+  overflow: auto;
+  padding: clamp(12px, 4vw, 32px);
+  background: var(--hover);
+}
+.access-screen > form {
+  background: white;
+  border: 1px solid var(--line);
+  border-radius: 16px;
+  box-shadow: 0 8px 38px #1821470b;
+  width: min(100%, 396px);
+  padding: clamp(18px, 5vw, 34px);
+}
+.access-screen form > div:first-child {
+  color: var(--blue);
+  letter-spacing: -0.8px;
+  font-weight: 650;
+  font-size: 22px;
+}
+.access-screen h2 {
+  margin: 4px 0 -10px;
+}
+.access-dialog code,
+.access-account {
+  padding: 12px;
+  background: var(--hover);
+  border-radius: 9px;
+  overflow-wrap: anywhere;
+}
+.access-list {
+  max-height: 42dvh;
+  overflow: auto;
+  overflow-wrap: anywhere;
+}
+.access-list > div {
+  padding: 10px 2px;
+  border-top: 1px solid var(--line);
+}
+.access-list select {
+  max-width: 116px;
+}
+.access-dialog [role="alert"],
+.access-screen [role="alert"] {
+  color: #a82f43;
+}
+.access-dialog [role="status"] {
+  color: #117759;
+}
+@media (max-width: 420px) {
+  .access-dialog .choice button {
+    padding-inline: 4px;
+    font-size: 12px;
+  }
+}

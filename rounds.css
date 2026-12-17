@@ -1,0 +1,164 @@
+dialog.wide:has(.rounds) {
+  width: min(990px, calc(100vw - 24px));
+}
+.rounds.form {
+  gap: 9px;
+  overflow-wrap: anywhere;
+}
+.rounds .row,
+.rounds .line {
+  flex-wrap: wrap;
+}
+.rounds select {
+  min-width: 0;
+  flex: 0 0 auto;
+  height: 41px;
+}
+.rounds .line > select {
+  flex: 1 1 230px;
+}
+.roundFields {
+  align-items: start;
+}
+.roundDecision.editing {
+  scroll-margin: 8px;
+}
+.roundFields,
+.roundReview,
+.roundPair {
+  display: grid;
+  gap: 14px;
+  grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
+}
+.roundReview {
+  grid-template-columns: minmax(190px, 24%) minmax(0, 1fr);
+  border-top: 1px solid var(--line);
+  padding-top: 12px;
+}
+.roundList,
+.roundInspector {
+  max-height: max(370px, calc(90dvh - 340px));
+  overflow: auto;
+  padding: 3px;
+}
+.roundList button {
+  display: grid;
+  width: 100%;
+  gap: 1px;
+  justify-content: stretch;
+  white-space: normal;
+  text-align: left;
+  padding: 10px 12px;
+  margin-bottom: 4px;
+  border: 1px solid var(--line);
+}
+.roundList button[aria-pressed="true"] {
+  background: var(--wash);
+  border-color: #9cb6f2;
+  color: #2148b3;
+}
+.roundHigh {
+  color: #ad4913;
+}
+.roundDone {
+  color: #13765e;
+}
+.roundInspector,
+.roundDecision {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+.roundInspector > *,
+.roundDecision > * {
+  flex-shrink: 0;
+}
+.roundInspector .blueText {
+  padding: 3px 0;
+}
+.roundInspector .blueText svg {
+  width: 14px;
+  height: 14px;
+}
+.roundInspector .line > b {
+  font-size: 16px;
+}
+.roundDelta {
+  color: #405783;
+}
+.roundPair > div,
+.roundPreferred,
+.roundPassage {
+  border: 1px solid var(--line);
+  border-radius: 9px;
+  padding: 10px 13px;
+}
+.roundPreferred {
+  background: #f6f8fc;
+}
+.roundText,
+.roundPassage > div {
+  white-space: pre-wrap;
+  font: 15px/1.52 var(--serif);
+  margin-top: 5px;
+}
+.roundPassage > div {
+  padding: 6px 10px;
+}
+.roundPassage small {
+  font-family: Inter, sans-serif;
+}
+.roundPassage .roundHere {
+  background: var(--wash);
+  border-left: 3px solid var(--blue);
+}
+.roundPreferred small,
+.roundPassage small {
+  display: block;
+  margin-top: 5px;
+}
+.roundAlert {
+  background: #fff5e6;
+  color: #854714;
+  border-radius: 8px;
+  padding: 9px 12px;
+}
+.roundDecision {
+  border-top: 1px solid var(--line);
+  padding: 12px 0 4px;
+  background: white;
+}
+@media (min-width: 840px) {
+  .roundDecision:not(.editing) {
+    position: sticky;
+    bottom: -3px;
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) auto;
+    gap: 6px 12px;
+    padding-top: 7px;
+  }
+  .roundDecision:not(.editing) small {
+    grid-column: 1/-1;
+    grid-row: 1;
+  }
+  .roundList button {
+    padding: 7px 10px;
+  }
+}
+@media (max-width: 720px) {
+  .roundReview,
+  .roundPair,
+  .roundFields {
+    grid-template-columns: minmax(0, 1fr);
+  }
+  .roundList {
+    display: flex;
+    gap: 6px;
+  }
+  .roundList button {
+    flex: 0 0 168px;
+  }
+  .roundInspector {
+    max-height: none;
+  }
+}

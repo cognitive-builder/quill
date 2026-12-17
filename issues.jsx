@@ -1,0 +1,258 @@
+import { useState } from "react";
+import { RefreshCw, BookOpen, ArrowRight } from "lucide-react";
+import { useDesk, Modal, Diff, shortTime } from "./ui.jsx";
+
+function Finding({ r }) {
+  const { doc, reveal, act, role, focus, setTab, filterBy } = useDesk();
+  const p = doc.clauses.find((p) => p.id === r.clauseId);
+  const stale = r.outcome === "Stale" || (r.clauseId && r.before !== undefined && r.before !== p?.text);
+  const rerun = async () => {
+    const next = await act(
+      {
+        type: "run",
+        settings: { ...doc.settings, scope: r.clauseId || "", selection: null },
+        ruleId: r.ruleId,
+        expectedRevision: doc.revision,
+      },
+      "Rule checked",
+    );
+    if (!next) return;
+    const item = next.rules.find((v) => v.ruleId === r.ruleId && (!r.clauseId || v.clauseId === r.clauseId));
+    if (item?.clauseId) {
+      setTab("Suggestions");
+      filterBy("All priorities");
+      focus(item.clauseId);
+    }
+  };
+  return (
+    <div className="finding">
+      <small>
+        {r.policy || "Review"} · Source v{r.revision || 1}
+      </small>
+      {r.rule && <b>{r.rule}</b>}
+      {r.reason && <p>{r.reason}</p>}
+      {r.evidence?.quote && <div className="quote">{r.evidence.quote}</div>}
+      {stale && (
+        <div className="info">Source changed. Check the current wording before using this finding.</div>
+      )}
+      <div className="row">
+        {p && (
+          <button disabled={stale} className="blueText" onClick={() => reveal(r)}>
+            Show source <ArrowRight />
+          </button>
+        )}
+        {role !== "viewer" && r.ruleId && (
+          <button className="outline" onClick={rerun}>
+            <RefreshCw /> Rerun rule
+          </button>
+        )}
+      </div>
+    </div>
+  );
+}
+export function Rules() {
+  const { doc, show } = useDesk();
+  const [filter, set] = useState("All");
+  const outcomes = [...new Set(doc.rules.map((r) => r.outcome))];
+  return (
+    <Modal title="Rule coverage">
+      <div className="form rulesBody">
+        <div className="line">
+          <select aria-label="Rule outcome" value={filter} onChange={(e) => set(e.target.value)}>
+            <option>All</option>
+            {outcomes.map((v) => (
+              <option key={v}>{v}</option>
+            ))}
+          </select>
+          <button className="outline" onClick={() => show({ type: "settings" })}>
+            <BookOpen /> Configure
+          </button>
+        </div>
+        <p>
+          {doc.rules.length} results · A missing match does not prove a term is absent. Verify unresolved
+          issues manually.
+        </p>
+        {doc.rules
+          .filter((r) => filter === "All" || filter === r.outcome)
+          .map((r, i) => (
+            <details key={i}>
+              <summary>
+                {r.title}
+                <span className={"badge " + r.outcome}>{r.outcome}</span>
+              </summary>
+              <Finding r={r} />
+            </details>
+          ))}
+      </div>
+    </Modal>
+  );
+}
+export function Issue() {
+  const { doc, modal, act, role, focus } = useDesk();
+  const c = doc.changes.find((c) => c.id === modal.id);
+  const [reason, set] = useState(c?.escalation || "");
+  if (!c) return <Modal title="Issue updated">Return to the issue list to see the latest wording.</Modal>;
+  const fallback = async () => {
+    const d = await act(
+      {
+        type: "propose",
+        id: c.id,
+        clauseId: c.clauseId,
+        after: c.fallback,
+        reason: c.reason,
+        position: "Fallback",
+        expectedRevision: doc.revision,
+      },
+      "Fallback proposed",
+    );
+    if (d) focus(c.clauseId);
+  };
+  return (
+    <Modal title={c.title}>
+      <div className="form issueDetail">
+        <Finding r={c} />
+        <div>
+          <b>{c.position || "Tracked"} wording</b>
+          <div className="quote">
+            <Diff before={c.before} after={c.after} />
+          </div>
+        </div>
+        {c.conflict && (
+          <div className="info">
+            <b>
+              Competing proposals · {c.author} and {c.conflict.author}
+            </b>
+            <p>Neither is tracked. An owner can choose one. The other stays in history.</p>
+            {[c, c.conflict].map((option, i) => (
+              <div key={i}>
+                <div className="quote">
+                  <Diff before={c.before} after={option.after} />
+                </div>
+                {role === "owner" ? (
+                  <button
+                    className="outline"
+                    onClick={() =>
+                      act(
+                        {
+                          type: "propose",
+                          resolveConflict: true,
+                          id: c.id,
+                          clauseId: c.clauseId,
+                          after: option.after,
+                          expectedRevision: doc.revision,
+                        },
+                        "Proposal selected",
+                      )
+                    }
+                  >
+                    Keep {option.author}’s wording
+                  </button>
+                ) : (
+                  <b>{option.author}</b>
+                )}
+              </div>
+            ))}
+          </div>
+        )}
+        {!c.conflict && c.fallback && c.fallback !== c.before && c.fallback !== c.after && (
+          <div>
+            <b>Fallback</b>
+            <div className="quote">
+              <Diff before={c.before} after={c.fallback} brief />
+            </div>
+            {role !== "viewer" && c.status === "proposed" && !c.escalated && (
+              <button className="outline" onClick={fallback}>
+                Use fallback
+              </button>
+            )}
+          </div>
+        )}
+        {["tracked", "proposed"].includes(c.status) &&
+          !c.nativeOnly &&
+          !c.conflict &&
+          (c.escalated ? (
+            <div className="info">
+              <b>{c.requestedBy} requested approval</b>
+              <p>{c.escalationNote}</p>
+              {role === "owner" && (
+                <button
+                  className="primary"
+                  onClick={() =>
+                    act({ type: "approve", id: c.id, expectedRevision: doc.revision }, "Position approved")
+                  }
+                >
+                  Approve position
+                </button>
+              )}
+            </div>
+          ) : (
+            role !== "viewer" && (
+              <>
+                <label>
+                  Escalation guidance
+                  <textarea
+                    maxLength={1000}
+                    rows={2}
+                    value={reason}
+                    onChange={(e) => set(e.target.value)}
+                    placeholder="Why is owner approval needed?"
+                  />
+                </label>
+                <button
+                  className="outline"
+                  onClick={() =>
+                    act(
+                      { type: "escalate", id: c.id, reason, expectedRevision: doc.revision },
+                      "Sent to owner for approval",
+                    )
+                  }
+                >
+                  Request owner approval
+                </button>
+              </>
+            )
+          ))}
+        <div>
+          <h3>Decision history</h3>
+          {(c.timeline?.length ? c.timeline : [{ event: c.status, author: c.author, at: c.createdAt }]).map(
+            (t, i) => (
+              <div className="trail" key={i}>
+                <b>
+                  {t.event} · {t.author}
+                </b>
+                <small>
+                  {shortTime(t.at)} {t.revision && ` · v${t.revision}`}
+                </small>
+                {t.detail && <p>{t.detail}</p>}
+              </div>
+            ),
+          )}
+        </div>
+      </div>
+    </Modal>
+  );
+}
+export function Rename() {
+  const { doc, act } = useDesk();
+  const [name, set] = useState(doc.matter);
+  return (
+    <Modal title="Name this matter">
+      <form
+        className="form"
+        onSubmit={(e) => {
+          e.preventDefault();
+          act({ type: "rename", name }, "Matter named");
+        }}
+      >
+        <label>
+          Matter name
+          <input value={name} maxLength={100} onChange={(e) => set(e.target.value)} required />
+        </label>
+        <small>This internal label is not added to the contract text.</small>
+        <button className="primary" disabled={!name?.trim()}>
+          Save name
+        </button>
+      </form>
+    </Modal>
+  );
+}

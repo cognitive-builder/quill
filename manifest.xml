@@ -1,0 +1,81 @@
+<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
+<OfficeApp xmlns="http://schemas.microsoft.com/office/appforoffice/1.1"
+           xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"
+           xmlns:bt="http://schemas.microsoft.com/office/officeappbasictypes/1.0"
+           xsi:type="TaskPaneApp">
+  <Id>e62d0993-93b9-427c-83e7-aa153185db7c</Id>
+  <Version>1.0.0.0</Version>
+  <ProviderName>Quill</ProviderName>
+  <DefaultLocale>en-US</DefaultLocale>
+  <DisplayName DefaultValue="Quill"/>
+  <Description DefaultValue="Review contracts, sync redlines and discuss clauses in Word."/>
+  <IconUrl DefaultValue="https://localhost:3000/icon-32.png"/>
+  <HighResolutionIconUrl DefaultValue="https://localhost:3000/icon-64.png"/>
+  <SupportUrl DefaultValue="https://localhost:3000/"/>
+  <Hosts>
+    <Host Name="Document"/>
+  </Hosts>
+  <Requirements>
+    <Sets>
+      <Set Name="WordApi" MinVersion="1.6"/>
+    </Sets>
+  </Requirements>
+  <DefaultSettings>
+    <SourceLocation DefaultValue="https://localhost:3000/word.html"/>
+  </DefaultSettings>
+  <Permissions>ReadWriteDocument</Permissions>
+  <VersionOverrides xmlns="http://schemas.microsoft.com/office/taskpaneappversionoverrides" xsi:type="VersionOverridesV1_0">
+    <Hosts>
+      <Host xsi:type="Document">
+        <DesktopFormFactor>
+          <FunctionFile resid="Quill.Pane"/>
+          <ExtensionPoint xsi:type="PrimaryCommandSurface">
+            <OfficeTab id="TabHome">
+              <Group id="Quill.Group">
+                <Label resid="Quill.Name"/>
+                <Icon>
+                  <bt:Image size="16" resid="Quill.Icon16"/>
+                  <bt:Image size="32" resid="Quill.Icon32"/>
+                  <bt:Image size="80" resid="Quill.Icon80"/>
+                </Icon>
+                <Control xsi:type="Button" id="Quill.Open">
+                  <Label resid="Quill.OpenLabel"/>
+                  <Supertip>
+                    <Title resid="Quill.OpenLabel"/>
+                    <Description resid="Quill.Description"/>
+                  </Supertip>
+                  <Icon>
+                    <bt:Image size="16" resid="Quill.Icon16"/>
+                    <bt:Image size="32" resid="Quill.Icon32"/>
+                    <bt:Image size="80" resid="Quill.Icon80"/>
+                  </Icon>
+                  <Action xsi:type="ShowTaskpane">
+                    <TaskpaneId>Quill.Review</TaskpaneId>
+                    <SourceLocation resid="Quill.Pane"/>
+                  </Action>
+                </Control>
+              </Group>
+            </OfficeTab>
+          </ExtensionPoint>
+        </DesktopFormFactor>
+      </Host>
+    </Hosts>
+    <Resources>
+      <bt:Images>
+        <bt:Image id="Quill.Icon16" DefaultValue="https://localhost:3000/icon-16.png"/>
+        <bt:Image id="Quill.Icon32" DefaultValue="https://localhost:3000/icon-32.png"/>
+        <bt:Image id="Quill.Icon80" DefaultValue="https://localhost:3000/icon-80.png"/>
+      </bt:Images>
+      <bt:Urls>
+        <bt:Url id="Quill.Pane" DefaultValue="https://localhost:3000/word.html"/>
+      </bt:Urls>
+      <bt:ShortStrings>
+        <bt:String id="Quill.Name" DefaultValue="Quill"/>
+        <bt:String id="Quill.OpenLabel" DefaultValue="Open Quill"/>
+      </bt:ShortStrings>
+      <bt:LongStrings>
+        <bt:String id="Quill.Description" DefaultValue="Review contract changes and comments with Quill."/>
+      </bt:LongStrings>
+    </Resources>
+  </VersionOverrides>
+</OfficeApp>

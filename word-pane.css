@@ -1,0 +1,135 @@
+.wordBar {
+  position: relative;
+  flex: none;
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 5px;
+  padding: 6px 11px 9px;
+  border-bottom: 1px solid #d8e2f3;
+  background: linear-gradient(120deg, #f1f5ff, #f8faff);
+}
+.wordRow,
+.wordReview,
+.wordState {
+  display: flex;
+  align-items: center;
+  gap: 5px;
+}
+.wordRow {
+  justify-content: space-between;
+  min-height: 27px;
+}
+.wordReview {
+  flex: 1;
+  font-size: 13px;
+  font-weight: 650;
+  letter-spacing: -0.22px;
+  color: #1f3e87;
+}
+.wordReview:hover {
+  text-decoration: underline;
+}
+.wordReview svg:first-child {
+  color: var(--blue);
+}
+.wordBar.withQuote {
+  padding-block: 2px 4px;
+  gap: 2px;
+}
+.wordReview span,
+.wordState span,
+.wordQuote {
+  white-space: nowrap;
+  text-overflow: ellipsis;
+  overflow: hidden;
+}
+.wordBar .wordRow > .icon,
+.wordBar .menu > button {
+  padding: 5px;
+  gap: 3px;
+  color: #425676;
+  font-size: 12px;
+}
+.wordBar .dropdown button {
+  white-space: normal;
+  font-size: 12px;
+}
+.wordBar .wordAction {
+  flex-shrink: 0;
+  gap: 5px;
+  padding: 6px 9px;
+  font-size: 12px;
+  color: #264eaf;
+}
+.wordBar .wordAction.primary {
+  flex: 1;
+  color: white;
+}
+.wordBar .wordAction svg,
+.wordState svg {
+  width: 15px;
+  height: 15px;
+}
+.wordState {
+  color: #14634e;
+  font-size: 11.5px;
+  font-weight: 560;
+}
+.wordState.attention,
+.wordState.pending {
+  color: #8a4d0c;
+}
+.wordQuote {
+  color: #374668;
+  padding-left: 7px;
+  border-left: 2px solid #829deb;
+  font: 14px/17px var(--serif);
+}
+dialog.wordRecovery {
+  width: min(440px, 94vw);
+  padding: 15px;
+  max-height: 94dvh;
+  overflow: auto;
+  color: var(--text);
+  font:
+    13px/1.5 Inter,
+    system-ui,
+    sans-serif;
+  overflow-wrap: anywhere;
+}
+.wordRecovery > p {
+  margin: 10px 0;
+}
+.wordRecovery [role="alert"] {
+  color: #864511;
+}
+.wordDifferences {
+  overflow: auto;
+  max-height: 36dvh;
+}
+.wordDifferences section {
+  background: #f5f7fc;
+  border: 1px solid var(--line);
+  border-radius: 9px;
+  padding: 10px;
+  margin-bottom: 6px;
+}
+.wordDifferences small {
+  display: block;
+  margin-top: 6px;
+  color: #415583;
+  font-weight: 620;
+}
+.wordDifferences p {
+  white-space: pre-wrap;
+  font: 14px/1.45 var(--serif);
+}
+.wordActions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 5px;
+}
+.wordActions button {
+  white-space: normal;
+  font-size: 12px;
+}

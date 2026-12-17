@@ -1,0 +1,23 @@
+# Local runtime / secrets (never commit)
+.env
+.env.*
+!.env.example
+node_modules/
+quill-demo-v2/
+quill-protected-v2/
+*.pem
+*.key
+*.crt
+*.p12
+*.pfx
+.certs/
+certs/
+office-addin-dev-certs/
+.quill-keys/
+*.log
+.DS_Store
+tmp/
+temp/
+.playwright/
+test-results/
+playwright-report/
