@@ -83,7 +83,7 @@ test("CLI initializes once, stores account metadata and data encrypted, refuses 
   assert.notEqual(init().status, 0);
   assert.throws(() => createHandler({ ...config, protectedMode: false }), /Protected workspace/);
   const { call, login, act } = await serve(t, config);
-  for (const route of ["doc", "list", "policies", "events", "version", "access"])
+  for (const route of ["doc", "list", "policies", "events", "version", "access", "ai"])
     await call(route, null, null, 401);
   await act(null, { type: "sample" }, 401);
   await call("login", null, { ...owner, password: "incorrect password" }, 401);

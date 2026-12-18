@@ -58,6 +58,7 @@ function Settings({ session, close, signOut }) {
   const [tab, select] = useState("People");
   const [info, setInfo] = useState(null);
   const [documents, setDocuments] = useState([]);
+  const [ai, setAi] = useState(null);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
   const [message, setMessage] = useState("");
@@ -84,6 +85,7 @@ function Settings({ session, close, signOut }) {
     perform(async () => {
       setInfo(await api("access"));
       if (tab === "Retention") setDocuments(await api("list"));
+      if (tab === "AI") setAi(await api("ai"));
     });
   }, [tab]);
   function change(data, message, done) {
@@ -139,7 +141,7 @@ function Settings({ session, close, signOut }) {
             </p>
             {owner && (
               <div className="choice">
-                {["People", "Retention", "Activity"].map((name) => (
+                {["People", "Retention", "Activity", "AI"].map((name) => (
                   <button key={name} disabled={busy} aria-pressed={name === tab} onClick={() => select(name)}>
                     {name}
                   </button>
@@ -293,6 +295,33 @@ function Settings({ session, close, signOut }) {
                     </div>
                   ))}
                 </div>
+              </>
+            )}
+            {info && owner && tab === "AI" && ai && (
+              <>
+                <p>
+                  Cited Brief answers stay off until an owner turns them on. Provider keys remain on the
+                  server. If no model is configured, Brief keeps the local quote path.
+                </p>
+                <label>
+                  <input
+                    type="checkbox"
+                    checked={!!ai.enabled}
+                    disabled={busy}
+                    onChange={(e) => {
+                      const enabled = e.target.checked;
+                      perform(async () => {
+                        setAi(await api("ai", { enabled }));
+                        setMessage(enabled ? "Cited AI answers enabled." : "Cited AI answers disabled.");
+                      });
+                    }}
+                  />{" "}
+                  Cited AI answers
+                </label>
+                <small>
+                  Provider: {ai.provider === "fake" ? "local test provider" : ai.provider}
+                  {ai.promptVersion ? ` · prompt ${ai.promptVersion}` : ""}
+                </small>
               </>
             )}
             {info && owner && tab === "Activity" && (

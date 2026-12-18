@@ -201,13 +201,55 @@ const stop = new Set(
   ),
 );
 
+const advice =
+  /\b(?:market|benchmark\w*|typical\w*|usual\w*|customary|standard|industry|reasonable|fair|common practice|enforceable|legal advice)\b/i;
+
+export function adviceQuestion(input) {
+  return advice.test(String(input || ""));
+}
+
+export function locateCitation(doc, citation) {
+  const index = doc.clauses.findIndex((clause) => clause.id === citation?.clauseId);
+  const clause = doc.clauses[index];
+  if (!clause || clause.kind === "heading" || clause.kind === "title" || !clause.text?.trim()) return null;
+  const start = citation.start;
+  const end = citation.end;
+  if (!Number.isInteger(start) || !Number.isInteger(end) || start < 0 || end > clause.text.length || start >= end)
+    return null;
+  const quote = clause.text.slice(start, end);
+  if (citation.quote !== quote) return null;
+  let heading = "";
+  for (let i = index; i >= 0; i--)
+    if (doc.clauses[i].kind === "heading") {
+      heading = doc.clauses[i].text;
+      break;
+    }
+  return {
+    clauseId: clause.id,
+    heading,
+    paragraph: index + 1,
+    quote,
+    revision: doc.revision,
+    start,
+    end,
+  };
+}
+
+export function validateCitations(doc, citations = []) {
+  const seen = new Set();
+  const evidence = [];
+  for (const citation of citations) {
+    const source = locateCitation(doc, citation);
+    if (!source || seen.has(source.clauseId)) continue;
+    seen.add(source.clauseId);
+    evidence.push(source);
+  }
+  return evidence;
+}
+
 export function answerQuestion(doc, input) {
   const question = input.trim();
-  if (
-    /\b(?:market|benchmark\w*|typical\w*|usual\w*|customary|standard|industry|reasonable|fair|common practice|enforceable|legal advice)\b/i.test(
-      question,
-    )
-  )
+  if (adviceQuestion(question))
     return {
       message: "I can only quote this contract. I can’t verify market practice or give legal advice.",
       evidence: [],
@@ -236,4 +278,38 @@ export function answerQuestion(doc, input) {
       : "No matching language found. Try another term or check the draft manually.",
     evidence,
   };
+}
+
+function localResult(result, source = "local") {
+  return { ...result, source, generated: false };
+}
+
+export async function assistBrief(doc, input, { enabled = false, complete } = {}) {
+  const local = answerQuestion(doc, input);
+  if (adviceQuestion(input) || !enabled || !complete || !local.evidence.length) return localResult(local);
+  try {
+    const output = await complete({
+      question: input.trim(),
+      party: doc.settings?.party || "Client",
+      spans: local.evidence.map(({ clauseId, heading, paragraph, quote, start, end }) => ({
+        clauseId,
+        heading,
+        paragraph,
+        quote,
+        start,
+        end,
+      })),
+    });
+    const evidence = validateCitations(doc, output?.citations);
+    if (!evidence.length || !output?.answer?.trim() || adviceQuestion(output.answer))
+      return localResult(local, "fallback");
+    return {
+      message: output.answer.trim(),
+      evidence,
+      source: "ai",
+      generated: true,
+    };
+  } catch {
+    return localResult(local, "fallback");
+  }
 }

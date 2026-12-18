@@ -29,13 +29,13 @@ Use **Workspace access** in the document menu or select the role badge. Under **
 | -------- | ---------------------------------------------------------------------------------------------------------------------------------------------- |
 | Viewer   | Read all workspace matters, internal threads, versions and saved policies. No document writes.                                                 |
 | Reviewer | Also comment, reply, resolve, propose, run reviews, decide, undo, escalate, sync Word, import, create samples, send rounds and review returns. |
-| Owner    | Also approve escalations, save policies, rename matters and manage accounts, retention and activity.                                           |
+| Owner    | Also approve escalations, save policies, rename matters, manage accounts, retention, activity, and cited AI answers.                         |
 
 Everyone is internal to this workspace. “Private” means internal to the matter, not hidden from other workspace accounts. Internal notes are not meant for export. Read access does not prevent copying. Imported files and Word can supply their own revision or comment labels; these are not verified identities. Live workspace actions and presence use the signed-in account.
 
 For a separate trust boundary, set `QUILL_DATA` to a different empty folder before initialization and use that setting on every start. Use distinct keys, accounts and, if running simultaneously, different `PORT` values. There are no per-matter access lists. These are local workspaces, not a hosted or network collaboration service.
 
-**Activity** shows the latest 1,000 events, newest first, including sign-ins, document/version reads, changes, access administration and deletion. It records usernames, timestamps, action summaries and applicable review IDs, not document text or passwords. It is a local operational log, not an immutable or comprehensive compliance record. Client-side exports are not observed. Document and activity writes are separate; a crash or storage failure can leave them out of sync.
+**Activity** shows the latest 1,000 events, newest first, including sign-ins, document/version reads, changes, access administration, cited-AI toggles, AI assist, and deletion. It records usernames, timestamps, action summaries and applicable review IDs, not document text, Brief questions, provider keys, or passwords. It is a local operational log, not an immutable or comprehensive compliance record. Client-side exports are not observed. Document and activity writes are separate; a crash or storage failure can leave them out of sync.
 
 ## Retention and storage
 

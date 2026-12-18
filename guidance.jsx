@@ -599,12 +599,80 @@ function Evidence({ sources }) {
 }
 
 export function Brief() {
-  const { doc } = useDesk();
+  const { doc, role } = useDesk();
   const { found, missing } = useMemo(() => buildBrief(doc), [doc]);
   const [input, setInput] = useState("");
   const [question, ask] = useState("");
-  const answer = useMemo(() => question && answerQuestion(doc, question), [doc, question]);
+  const [answer, setAnswer] = useState(null);
+  const [busy, setBusy] = useState(false);
+  const [ai, setAi] = useState({ enabled: false, provider: "none", canConfigure: role === "owner" });
   const [section, change] = useState("Key terms");
+  useEffect(() => {
+    let active = true;
+    response("/api/ai")
+      .then((status) => {
+        if (active) setAi(status);
+      })
+      .catch(() => {
+        if (active) setAi({ enabled: false, provider: "none", canConfigure: false });
+      });
+    return () => {
+      active = false;
+    };
+  }, []);
+  const run = (next) => {
+    const q = next.trim();
+    if (!q) return;
+    ask(q);
+    setInput(q);
+  };
+  useEffect(() => {
+    if (!question) {
+      setAnswer(null);
+      return;
+    }
+    if (!ai.enabled) {
+      setAnswer(answerQuestion(doc, question));
+      return;
+    }
+    let active = true;
+    setBusy(true);
+    response("/api/assist?id=" + encodeURIComponent(doc.id), {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ question }),
+    })
+      .then((result) => {
+        if (active) setAnswer(result);
+      })
+      .catch(() => {
+        if (active) setAnswer({ ...answerQuestion(doc, question), source: "fallback", generated: false });
+      })
+      .finally(() => {
+        if (active) setBusy(false);
+      });
+    return () => {
+      active = false;
+    };
+  }, [ai.enabled, doc, question]);
+  const configure = async (enabled) => {
+    setAi(
+      await response("/api/ai", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ enabled }),
+      }),
+    );
+  };
+  const caption = !ai.enabled
+    ? "Local keyword matching, not legal advice."
+    : answer?.generated
+      ? "Cited AI answer · not legal advice. Verify the quoted language."
+      : answer?.source === "fallback"
+        ? "Cited assistant unavailable. Showing local quotes."
+        : ai.provider === "none"
+          ? "AI is on, but no model is configured. Local quotes only."
+          : "Cited AI answers are on. Quotes must match accepted text.";
   return (
     <Modal title="Contract brief">
       <div className="guide">
@@ -612,15 +680,25 @@ export function Brief() {
           <div>
             <h3>{doc.title}</h3>
             <small>
-              Revision {doc.revision} · Original and accepted text only. Excludes pending edits. Local keyword
-              matching, not legal advice.
+              Revision {doc.revision} · Original and accepted text only. Excludes pending edits. {caption}
             </small>
           </div>
+          {ai.canConfigure && (
+            <label className="guideCheck">
+              <input
+                type="checkbox"
+                checked={!!ai.enabled}
+                onChange={(e) => configure(e.target.checked).catch(() => {})}
+              />
+              Cited AI answers
+              {ai.provider === "fake" ? " · local test provider" : ""}
+            </label>
+          )}
           <form
             className="guideStack"
             onSubmit={(e) => {
               e.preventDefault();
-              ask(input.trim());
+              run(input);
             }}
           >
             <label htmlFor="guide-question">Ask about this contract</label>
@@ -632,21 +710,13 @@ export function Brief() {
                 placeholder="What is the liability cap?"
                 onChange={(e) => setInput(e.target.value)}
               />
-              <button className="primary" disabled={!input.trim()}>
-                <Search /> Ask
+              <button className="primary" disabled={!input.trim() || busy}>
+                <Search /> {busy ? "Asking…" : "Ask"}
               </button>
             </div>
             <div className="guideActions">
               {["What is the liability cap?", "Client-side summary", "When are invoices due?"].map((q) => (
-                <button
-                  key={q}
-                  type="button"
-                  className="outline"
-                  onClick={() => {
-                    setInput(q);
-                    ask(q);
-                  }}
-                >
+                <button key={q} type="button" className="outline" disabled={busy} onClick={() => run(q)}>
                   {q}
                 </button>
               ))}
@@ -660,11 +730,13 @@ export function Brief() {
                   onClick={() => {
                     ask("");
                     setInput("");
+                    setAnswer(null);
                   }}
                 >
                   Clear
                 </button>
               </div>
+              {answer.generated && <small className="guideAi">Model-generated from cited contract text</small>}
               <p>{answer.message}</p>
               <Evidence sources={answer.evidence} />
             </div>
