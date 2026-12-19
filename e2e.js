@@ -262,7 +262,7 @@ try {
     mimeType: "application/vnd.openxmlformats-officedocument.wordprocessingml.document",
     buffer: bytes,
   });
-  await heading(dialog(a), "Review settings");
+  await heading(dialog(a), "Review document");
   assert.ok(![null, "sample", docId].includes(new URL(a.url()).searchParams.get("id")));
   await click(dialog(a), "Close");
   await heading(a, "Revised wording");
@@ -274,7 +274,7 @@ try {
   await b.setViewportSize({ width: 390, height: 844 });
   await click(b, "Open review");
   await click(b, "Review settings");
-  await heading(dialog(b), "Review settings");
+  await heading(dialog(b), "Review document");
   await noOverflow(b);
   await click(dialog(b), "Close");
   console.log("Mobile review panel ✓");

@@ -613,3 +613,84 @@ export function analyze(doc, settings = {}) {
   }
   return results;
 }
+
+function spanMatches(paragraph, evidence) {
+  if (!paragraph || !evidence) return false;
+  const { start, end, quote } = evidence;
+  return (
+    Number.isInteger(start) &&
+    Number.isInteger(end) &&
+    start >= 0 &&
+    start <= end &&
+    end <= paragraph.text.length &&
+    paragraph.text.slice(start, end) === quote &&
+    Boolean(quote)
+  );
+}
+
+// Keep every verified regex result. AI may add findings or propose wording for
+// Needs review items, but it must not drop a regex hit or overwrite a Passed match.
+export function mergeFirstPass(doc, regexResults, findings = [], settings = {}) {
+  const results = regexResults.map((row) => ({ ...row }));
+  const passed = new Set(
+    results.filter((row) => row.outcome === "Passed" && row.clauseId).map((row) => row.clauseId),
+  );
+  const allowed = Array.isArray(settings.changedIds) ? new Set(settings.changedIds) : null;
+  for (const raw of Array.isArray(findings) ? findings : []) {
+    const clauseId = raw?.clauseId;
+    if (!clauseId) continue;
+    if (allowed && !allowed.has(clauseId)) continue;
+    if (settings.scope && clauseId !== settings.scope) continue;
+    const paragraph = doc.clauses.find((clause) => clause.id === clauseId);
+    const evidence = { start: raw.start, end: raw.end, quote: raw.quote };
+    if (
+      settings.selection &&
+      !(evidence.start < settings.selection.end && evidence.end > settings.selection.start)
+    )
+      continue;
+    if (passed.has(clauseId)) continue;
+    const priority = ["High", "Medium", "Low"].includes(raw.priority) ? raw.priority : "Medium";
+    const title =
+      typeof raw.title === "string" && raw.title.trim() ? raw.title.trim().slice(0, 200) : "AI finding";
+    const reason =
+      typeof raw.reason === "string" && raw.reason.trim()
+        ? raw.reason.trim().slice(0, 2000)
+        : "Review this language.";
+    const after = typeof raw.after === "string" ? raw.after : paragraph?.text || "";
+    const finding = {
+      ruleId: `ai:${clauseId}:${raw.start}:${raw.end}`,
+      clauseId,
+      evidence,
+      before: paragraph?.text ?? "",
+      after,
+      title,
+      priority,
+      rule: "AI finding",
+      reason,
+      fallback: typeof raw.fallback === "string" && raw.fallback !== after ? raw.fallback : null,
+      escalation: "Check this AI finding before tracking.",
+      source: "ai",
+      promptVersion: raw.promptVersion,
+    };
+    const verified =
+      paragraph?.kind === "p" &&
+      spanMatches(paragraph, evidence) &&
+      after &&
+      after !== paragraph.text &&
+      !paragraph.nativeOnly;
+    if (!verified) {
+      results.push({
+        ...finding,
+        after: paragraph?.text ?? "",
+        outcome: "Needs review",
+        reason: paragraph?.nativeOnly
+          ? "This paragraph can only be rewritten in Word."
+          : "Cannot safely verify this source. Check the original language.",
+        nativeComment: Boolean(paragraph?.nativeOnly),
+      });
+      continue;
+    }
+    results.push({ ...finding, outcome: "Flagged" });
+  }
+  return results;
+}

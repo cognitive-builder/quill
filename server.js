@@ -8,7 +8,8 @@ import { randomUUID } from "node:crypto";
 import { check, Workspace } from "./access.js";
 import { create, view, update } from "./state.js";
 import { assistBrief } from "./brief.js";
-import { briefSystem, PROMPT_VERSION } from "./prompts.js";
+import { collectFirstPass } from "./firstpass.js";
+import { briefSystem, FIRST_PASS_VERSION, PROMPT_VERSION } from "./prompts.js";
 import { briefSchema, complete, providerLabel, resolveProvider } from "./model.js";
 
 function broadcast(set) {
@@ -266,30 +267,61 @@ export function createHandler(options) {
           promptVersion: result.generated ? PROMPT_VERSION : null,
         });
       }
-      if (post && route === "/api/action") {
+      if (post && (route === "/api/action" || route === "/api/first-pass")) {
         const body = await requestBody(req, 8_000_000);
-        const { action } = body;
         const user = store.require(req);
+        const action =
+          route === "/api/first-pass"
+            ? {
+                type: "run",
+                expectedRevision: body.expectedRevision,
+                settings: body.settings,
+                ...(body.ruleId && { ruleId: body.ruleId }),
+              }
+            : body.action;
         check(typeof action?.type === "string", "Choose an action.");
         store.authorize(user, action.type);
         const author = user.name || body.author;
         if (typeof author !== "string" || !author.trim() || author.length > 80)
           return json({ error: "Enter your name." }, 400);
         check(store.has(id), "Document not found", 404);
-        const doc = ["import", "sample"].includes(action.type)
-          ? create(randomUUID(), action.type === "sample" ? null : action.doc, author)
+        let nextAction = action;
+        if (action.type === "run") {
+          const current = store.load(id);
+          check(
+            action.expectedRevision === current.revision,
+            "Another reviewer updated this document. Check the changes and retry.",
+            409,
+          );
+          const enabled = store.aiEnabled() && Boolean(provider);
+          const aiFindings = await collectFirstPass(current, action, {
+            enabled,
+            complete: enabled
+              ? (request) => complete(provider, request, { timeoutMs, secrets })
+              : undefined,
+          });
+          const { aiFindings: _ignored, ...safe } = action;
+          nextAction = { ...safe, aiFindings };
+          if (enabled) store.log(user, "AI first pass", id);
+        }
+        const doc = ["import", "sample"].includes(nextAction.type)
+          ? create(randomUUID(), nextAction.type === "sample" ? null : nextAction.doc, author)
           : update(
               store.load(id),
-              action,
+              nextAction,
               author,
               user.role,
-              action.type === "policy"
+              nextAction.type === "policy"
                 ? [...store.documents()].flatMap((item) => item.policies || [])
                 : undefined,
             );
         save(doc);
-        store.log(user, `${action.type} · v${doc.revision}`, doc.id);
-        return json(view(doc));
+        store.log(user, `${nextAction.type} · v${doc.revision}`, doc.id);
+        return json(
+          route === "/api/first-pass"
+            ? { ...view(doc), promptVersion: store.aiEnabled() && provider ? FIRST_PASS_VERSION : null }
+            : view(doc),
+        );
       }
       return json({ error: "Not found" }, 404);
     } catch (e) {

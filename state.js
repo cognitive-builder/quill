@@ -1,6 +1,6 @@
 import { randomUUID as uuid } from "node:crypto";
-import { analyze, defaults, sample } from "./review.js";
-import { applyRound } from "./rounds.js";
+import { analyze, defaults, mergeFirstPass, sample } from "./review.js";
+import { applyRound, changedClauseIds } from "./rounds.js";
 
 const now = () => new Date().toISOString();
 function requireValue(value, message = "Invalid request") {
@@ -89,7 +89,7 @@ function validate(doc) {
   requireValue(JSON.stringify(view(doc)).length < 4_000_000, "This review exceeds the demo size limit.");
 }
 
-function run(doc, settings, ruleId, revision = doc.revision + 1) {
+function run(doc, settings, ruleId, revision = doc.revision + 1, aiFindings = []) {
   const s = { ...defaults, ...settings };
   requireValue(
     ["Light", "Market", "Firm"].includes(s.style) &&
@@ -98,7 +98,8 @@ function run(doc, settings, ruleId, revision = doc.revision + 1) {
       text(s.instructions, 5000) &&
       text(s.context, 50000) &&
       text(s.contextName, 500) &&
-      (!s.scope || doc.clauses.some((c) => c.id === s.scope)),
+      (!s.scope || doc.clauses.some((c) => c.id === s.scope)) &&
+      (s.changedOnly == null || s.changedOnly === true || s.changedOnly === false),
     "Check your review settings.",
   );
   if (s.selection) {
@@ -117,18 +118,33 @@ function run(doc, settings, ruleId, revision = doc.revision + 1) {
       "Invalid policy position.",
     );
   }
+  const changed = s.changedOnly ? new Set(changedClauseIds(doc)) : null;
   const matches = (r) =>
     (!ruleId || r.ruleId === ruleId) &&
     (!s.scope || r.clauseId === s.scope) &&
+    (!changed || (r.clauseId && changed.has(r.clauseId))) &&
     (!s.selection || (r.evidence?.start < s.selection.end && r.evidence?.end > s.selection.start));
   doc.settings = s;
   doc.changes = doc.changes.filter(
-    (c) => !(c.status === "proposed" && c.source === "playbook" && !c.escalated && !c.conflict && matches(c)),
+    (c) =>
+      !(
+        c.status === "proposed" &&
+        ["playbook", "ai"].includes(c.source) &&
+        !c.escalated &&
+        !c.conflict &&
+        matches(c)
+      ),
   );
   const occupied = new Set(
     doc.changes.filter((c) => ["tracked", "proposed"].includes(c.status)).map((c) => c.clauseId),
   );
-  const rules = analyze(doc, s).filter((r) => !ruleId || r.ruleId === ruleId);
+  const regexOnly = Boolean(ruleId) && !String(ruleId).startsWith("ai:");
+  const regex = regexOnly || !ruleId ? analyze(doc, s).filter((r) => !ruleId || r.ruleId === ruleId) : [];
+  const scoped = regex.filter((r) => matches(r) || (!r.clauseId && !changed && !s.scope && !s.selection));
+  const rules = mergeFirstPass(doc, scoped, regexOnly ? [] : aiFindings, {
+    ...s,
+    changedIds: changed ? [...changed] : undefined,
+  }).filter((r) => matches(r) || (!r.clauseId && !changed && !s.scope && !s.selection));
   if (s.selection && !rules.length)
     requireValue(
       false,
@@ -148,12 +164,30 @@ function run(doc, settings, ruleId, revision = doc.revision + 1) {
         (!validSpan(p, r.evidence) || !r.evidence.quote || p.nativeOnly)
       ) {
         r.outcome = "Needs review";
-        r.reason = "Cannot safely verify this source. Check the original language.";
+        r.reason = p?.nativeOnly
+          ? "This paragraph can only be rewritten in Word."
+          : "Cannot safely verify this source. Check the original language.";
       }
     }
   }
   doc.rules = [...doc.rules.filter((r) => !matches(r)), ...rules];
   for (const r of rules) {
+    if (r.nativeComment && r.clauseId) {
+      const exists = doc.comments.some(
+        (note) => note.clauseId === r.clauseId && note.author === "Quill" && note.text === r.reason,
+      );
+      if (!exists)
+        doc.comments.push({
+          id: uuid(),
+          clauseId: r.clauseId,
+          text: r.reason,
+          author: "Quill",
+          createdAt: now(),
+          audience: "internal",
+          resolved: false,
+          replies: [],
+        });
+    }
     if (r.outcome !== "Flagged") continue;
     if (occupied.has(r.clauseId)) {
       r.outcome = "Pending";
@@ -166,7 +200,8 @@ function run(doc, settings, ruleId, revision = doc.revision + 1) {
       id: r.changeId,
       status: "proposed",
       author: "Quill",
-      source: "playbook",
+      source: r.source === "ai" ? "ai" : "playbook",
+      origin: r.source === "ai" ? "ai" : "playbook",
       position: "Preferred",
       proposedBy: "Quill",
       autoComment: !!s.autoComment,
@@ -279,7 +314,7 @@ export function update(current, a, author, role = "owner", workspacePolicies = c
   let label;
   switch (a.type) {
     case "run":
-      run(doc, a.settings, a.ruleId);
+      run(doc, a.settings, a.ruleId, version, Array.isArray(a.aiFindings) ? a.aiFindings : []);
       label = `${doc.settings.party} playbook · ${doc.settings.style === "Market" ? "Balanced" : doc.settings.style}`;
       break;
     case "round":
@@ -369,12 +404,14 @@ export function update(current, a, author, role = "owner", workspacePolicies = c
       requireValue(!old?.conflict, "An owner must resolve competing proposals first.");
       requireValue(!old?.escalated, "Resolve this escalation before editing.");
       const span = changedSpan(paragraph.text, a.after);
+      const evidence = old?.evidence && validSpan(paragraph, old.evidence) ? old.evidence : span;
       const change = {
         id: uuid(),
         title: "Suggested wording",
         priority: "Medium",
         ...old,
         source: "manual",
+        origin: old?.origin || old?.source || "manual",
         before: paragraph.text,
         after: a.after,
         author,
@@ -382,7 +419,7 @@ export function update(current, a, author, role = "owner", workspacePolicies = c
         status: "proposed",
         position: a.position === "Fallback" ? "Fallback" : "Custom",
         span,
-        evidence: span,
+        evidence,
         revision: version,
         proposedBy: author,
         approvedBy: null,

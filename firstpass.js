@@ -1,0 +1,54 @@
+import { analyze } from "./review.js";
+import { firstPassSchema, validateSchema } from "./model.js";
+import { FIRST_PASS_VERSION, firstPassSystem } from "./prompts.js";
+import { changedClauseIds } from "./rounds.js";
+
+export function firstPassPayload(doc, settings = {}, ruleId) {
+  const next = { ...doc.settings, ...settings };
+  const changedIds = next.changedOnly ? changedClauseIds(doc) : null;
+  const regex = analyze(doc, next)
+    .filter((row) => !ruleId || row.ruleId === ruleId)
+    .filter((row) => !changedIds || (row.clauseId && changedIds.includes(row.clauseId)))
+    .map(({ ruleId, clauseId, outcome, title }) => ({ ruleId, clauseId, outcome, title }));
+  const clauses = doc.clauses
+    .filter((clause) => !changedIds || changedIds.includes(clause.id))
+    .filter((clause) => !next.scope || clause.id === next.scope)
+    .map(({ id, kind, text, nativeOnly }) => ({
+      id,
+      kind,
+      text,
+      ...(nativeOnly && { nativeOnly: true }),
+    }));
+  return {
+    task: "first-pass",
+    party: next.party,
+    style: next.style,
+    jurisdiction: next.jurisdiction,
+    instructions: next.instructions || "",
+    context: next.context || "",
+    clauses,
+    regex,
+    ...(changedIds && { changedIds }),
+  };
+}
+
+export async function collectFirstPass(doc, action, { enabled, complete } = {}) {
+  if (!enabled || !complete) return [];
+  if (action.ruleId && !String(action.ruleId).startsWith("ai:")) return [];
+  try {
+    const raw = await complete({
+      system: firstPassSystem,
+      input: JSON.stringify(firstPassPayload(doc, action.settings, action.ruleId)),
+    });
+    const parsed = typeof raw === "string" ? JSON.parse(raw) : raw;
+    for (const finding of parsed?.findings || [])
+      if (finding && finding.fallback == null) delete finding.fallback;
+    const output = validateSchema(firstPassSchema, parsed);
+    return (output.findings || []).map((finding) => ({
+      ...finding,
+      promptVersion: FIRST_PASS_VERSION,
+    }));
+  } catch {
+    return [];
+  }
+}

@@ -152,7 +152,8 @@ function Suggestion({ item: c, decide, active }) {
               <BookOpen /> {c.rule ? "Rule & evidence" : "Details & history"} <ChevronRight />
             </button>
             <small>
-              {c.position || "Word"} · v{c.revision || 1}
+              {c.origin === "ai" || c.source === "ai" ? "AI finding" : c.position || "Word"} · v
+              {c.revision || 1}
             </small>
           </div>
           {c.nativeOnly && <p>Preserve existing markup. Decide in Word.</p>}
@@ -488,7 +489,7 @@ export default function Review() {
               <>
                 <p>Check your playbook or propose wording in any paragraph.</p>
                 <button className="outline" onClick={() => show({ type: "settings" })}>
-                  Review settings
+                  Review document
                 </button>
               </>
             )}
