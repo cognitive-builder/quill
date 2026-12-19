@@ -555,6 +555,8 @@ export function Settings() {
     focus,
     toast,
     setDrawer,
+    playbookDraft,
+    setPlaybookDraft,
   } = useDesk();
   const names = useMemo(() => detectParties(doc), [doc]);
   const [s, set] = useState(() => ({
@@ -571,7 +573,9 @@ export function Settings() {
   const [busy, setBusy] = useState("");
   const [error, setError] = useState("");
   const [ai, setAi] = useState({ enabled: false, provider: "none" });
-  const [draft, setDraft] = useState(null);
+  const [localDraft, setLocalDraft] = useState(null);
+  const draft = setPlaybookDraft ? playbookDraft : localDraft;
+  const setDraft = setPlaybookDraft || setLocalDraft;
   const [books, setBooks] = useState(() => [
     { id: "starter:msa", name: "MSA starter", version: 1, starter: true, playbook: starterMsa() },
   ]);

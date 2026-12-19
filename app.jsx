@@ -82,6 +82,7 @@ function App({ role = "owner", protectedMode = false, name: login, manageAccess 
     [zoom, setZoom] = useState(100),
     [drawer, setDrawer] = useState(false);
   const [connected, setConnected] = useState(false);
+  const [playbookDraft, setPlaybookDraft] = useState(null);
   const [wordSelection, setWordSelection] = useState(null);
   const [range, setRange] = useState(null);
   const [source, setSource] = useState(null);
@@ -102,6 +103,7 @@ function App({ role = "owner", protectedMode = false, name: login, manageAccess 
     setDoc(next);
     document.title = next.title + " · Quill";
     if (first) {
+      setPlaybookDraft(null);
       setRange(null);
       setWordSelection(null);
       setSource(null);
@@ -331,6 +333,8 @@ function App({ role = "owner", protectedMode = false, name: login, manageAccess 
     send,
     wordSelection,
     setWordSelection,
+    playbookDraft,
+    setPlaybookDraft,
     setConnected,
     selection,
     captureSelection,
