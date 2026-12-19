@@ -1,6 +1,7 @@
 import { useMemo, useRef, useState, useLayoutEffect } from "react";
-import { ArrowUpRight, Check, FileOutput, Flag, Pencil, Plus, Upload } from "lucide-react";
+import { ArrowUpRight, Check, FileOutput, Flag, Pencil, Plus, ScanText, Upload } from "lucide-react";
 import { focusedDiff, readDocx } from "./docx.js";
+import { issueListText } from "./redlines.js";
 import { Modal, useDesk, shortTime } from "./ui.jsx";
 import "./rounds.css";
 
@@ -231,6 +232,10 @@ function Evidence({ issue, result, round }) {
   );
 }
 
+function recommendationOf(doc, issue) {
+  return doc.redlineReview?.items?.find((item) => item.issueId === issue.id || item.id === issue.id);
+}
+
 function Inspector({ round, result, issue, canEdit, busy, submit }) {
   const { doc, close, focus, role, setTab } = useDesk();
   const sent = round.sent[issue.source],
@@ -295,6 +300,20 @@ function Inspector({ round, result, issue, canEdit, busy, submit }) {
         )}
       </div>
       {issue.details.length > 0 && <b className="roundDelta">{issue.details.join(" · ")}</b>}
+      {recommendationOf(doc, issue) && (
+        <div className="info">
+          <b>
+            {recommendationOf(doc, issue).recommendation
+              ? `Recommend ${recommendationOf(doc, issue).recommendation}`
+              : "No automatic action"}
+          </b>
+          <div>{recommendationOf(doc, issue).reason}</div>
+          {recommendationOf(doc, issue).reviseAfter && (
+            <div className="roundText">{recommendationOf(doc, issue).reviseAfter}</div>
+          )}
+          <small>Recommendation only. Accept, Counter, or Escalate still needs a reviewer.</small>
+        </div>
+      )}
       <Evidence {...{ round, result, issue }} />
       {[...prior, ...issue.decisions].map((d, i) => (
         <div className="info" key={i}>
@@ -589,6 +608,37 @@ export default function Rounds() {
                 </button>
                 {result && (
                   <small>{result.demo && "Simulated return. "}New returns archive earlier reviews.</small>
+                )}
+              </div>
+            )}
+            {result && (
+              <div className="row">
+                <button
+                  disabled={busy || role === "viewer"}
+                  className="outline"
+                  onClick={() => submit({ type: "redlines", source: "return" })}
+                >
+                  <ScanText />
+                  Summarize redlines
+                </button>
+                {doc.redlineReview?.source === "return" && (
+                  <>
+                    <small>{doc.redlineReview.summary}</small>
+                    <button
+                      className="blueText"
+                      onClick={() => {
+                        const blob = new Blob([issueListText(doc.redlineReview)], { type: "text/plain" });
+                        const href = URL.createObjectURL(blob);
+                        const link = document.createElement("a");
+                        link.href = href;
+                        link.download = "quill-redline-summary.txt";
+                        link.click();
+                        URL.revokeObjectURL(href);
+                      }}
+                    >
+                      Export issue list
+                    </button>
+                  </>
                 )}
               </div>
             )}

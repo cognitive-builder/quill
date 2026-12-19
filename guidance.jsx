@@ -15,6 +15,7 @@ import { defaults, parseInstructions, ruleNames } from "./review.js";
 import { previewReview, starterMsa } from "./playbook.js";
 import { readDocx } from "./docx.js";
 import { answerQuestion, buildBrief, detectParties } from "./brief.js";
+import { missingPlaybookTerms } from "./redlines.js";
 import "./guidance.css";
 
 const stance = { Light: "Light", Market: "Balanced", Firm: "Firm" };
@@ -911,8 +912,8 @@ function Evidence({ sources }) {
 }
 
 export function Brief() {
-  const { doc, role } = useDesk();
-  const { found, missing } = useMemo(() => buildBrief(doc), [doc]);
+  const { doc, role, act } = useDesk();
+  const { found, missing } = useMemo(() => buildBrief(doc, missingPlaybookTerms(doc)), [doc]);
   const [input, setInput] = useState("");
   const [question, ask] = useState("");
   const [answer, setAnswer] = useState(null);
@@ -1079,10 +1080,24 @@ export function Brief() {
                   {missing.length} topics without matching text. This is not proof of omission. Check
                   alternative wording, schedules and attachments.
                 </small>
-                {missing.map(({ label, check }) => (
-                  <section key={label}>
+                {missing.map(({ label, check, ruleId, insertion, playbook }) => (
+                  <section key={ruleId || label}>
                     <h3>{label}</h3>
                     <p>{check}</p>
+                    {playbook && insertion && <div className="guideQuote">{insertion}</div>}
+                    {playbook && ruleId && role !== "viewer" && (
+                      <button
+                        className="outline"
+                        onClick={() =>
+                          act(
+                            { type: "insertMissing", ruleId, after: insertion, expectedRevision: doc.revision },
+                            "Insertion proposed",
+                          )
+                        }
+                      >
+                        Propose insertion
+                      </button>
+                    )}
                   </section>
                 ))}
               </>

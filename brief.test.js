@@ -2,6 +2,7 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import { sample } from "./review.js";
 import { answerQuestion, assistBrief, buildBrief, detectParties, validateCitations } from "./brief.js";
+import { missingPlaybookTerms } from "./redlines.js";
 import { complete, fakeProvider, briefSchema } from "./model.js";
 import { briefSystem } from "./prompts.js";
 
@@ -78,6 +79,19 @@ test("no inferred market answers or invented evidence for absent terms", () => {
   const noClause = { clauses: doc.clauses.filter((c) => c.id !== "p6") };
   assert.ok(buildBrief(noClause).missing.some((item) => item.label === "Liability cap"));
   assert.deepEqual(answerQuestion(noClause, "What is the liability cap?").evidence, []);
+});
+
+test("playbook missing terms attach insertion wording to the matching Brief topic", () => {
+  const opened = {
+    ...sample(),
+    clauses: sample().clauses.filter((clause) => clause.id !== "p7" && clause.id !== "h7"),
+  };
+  const missing = buildBrief(opened, missingPlaybookTerms(opened)).missing;
+  const indemnity = missing.find((item) => item.label === "Indemnity");
+  assert.ok(indemnity?.playbook);
+  assert.equal(indemnity.ruleId, "indemnity");
+  assert.match(indemnity.insertion, /indemnify/);
+  assert.equal(missing.filter((item) => item.ruleId === "indemnity").length, 1);
 });
 
 test("retains conflicting cap language, including exceptions and negations", () => {

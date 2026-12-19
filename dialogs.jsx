@@ -14,6 +14,7 @@ import {
   Users,
 } from "lucide-react";
 import { Modal, useDesk, Icon, Diff, Avatar, shortTime, response, headingFor, link, word } from "./ui.jsx";
+import { COMMENT_STYLES } from "./redlines.js";
 import { readDocx } from "./docx.js";
 import { Settings, Brief } from "./guidance.jsx";
 import Handoff from "./handoff.jsx";
@@ -25,7 +26,9 @@ function Write({ comment }) {
   const c = doc.clauses.find((c) => c.id === modal.clauseId);
   const [value, set] = useState(comment ? "" : (modal.change?.after ?? c?.text ?? ""));
   const [audience, setAudience] = useState("internal");
+  const [style, setStyle] = useState("internal");
   const [reason, why] = useState(modal.change?.reason || "");
+  const [drafting, setDrafting] = useState(false);
   const [revision] = useState(doc.revision);
   const [base] = useState(c?.text);
   const live = doc.changes.find((v) => v.clauseId === c?.id && ["tracked", "proposed"].includes(v.status));
@@ -67,6 +70,42 @@ function Write({ comment }) {
         <div className="quote">{comment ? c.text : <Diff before={c.text} after={value} />}</div>
         {comment && (
           <label>
+            Comment style
+            <select
+              value={style}
+              onChange={async (e) => {
+                const next = e.target.value;
+                setStyle(next);
+                setAudience(next === "counterparty" ? "external" : "internal");
+                setDrafting(true);
+                try {
+                  const draft = await response("/api/comment-draft?id=" + encodeURIComponent(doc.id), {
+                    method: "POST",
+                    headers: { "Content-Type": "application/json" },
+                    body: JSON.stringify({ clauseId: c.id, style: next }),
+                  });
+                  if (draft?.text) set(draft.text);
+                  if (draft?.audience) setAudience(draft.audience === "external" ? "external" : "internal");
+                } catch {
+                  /* Keep the current draft if the assistant is unavailable. */
+                } finally {
+                  setDrafting(false);
+                }
+              }}
+            >
+              {Object.entries(COMMENT_STYLES).map(([value, label]) => (
+                <option key={value} value={value}>
+                  {label}
+                </option>
+              ))}
+            </select>
+            <small>
+              Drafts stay unposted until you comment. Counterparty drafts never include Internal thread text.
+            </small>
+          </label>
+        )}
+        {comment && (
+          <label>
             Audience
             <select value={audience} onChange={(e) => setAudience(e.target.value)}>
               <option value="internal">Internal · workspace only</option>
@@ -90,7 +129,13 @@ function Write({ comment }) {
             maxLength={comment ? 5000 : 100000}
             rows={comment ? 4 : 6}
             onChange={(e) => set(comment ? e.target.value : e.target.value.replace(/[\r\n]/g, " "))}
-            placeholder={comment ? "Share a note with reviewers…" : "Leave empty to propose deletion"}
+            placeholder={
+              comment
+                ? drafting
+                  ? "Drafting…"
+                  : "Share a note with reviewers…"
+                : "Leave empty to propose deletion"
+            }
           />
         </label>
         {comment ? (
@@ -407,6 +452,49 @@ function Compare() {
     </Modal>
   );
 }
+function Rewrite() {
+  const { doc, modal, act, setTab, filterBy, focus, setDrawer } = useDesk();
+  const c = doc.clauses.find((clause) => clause.id === modal.clauseId);
+  const [instruction, setInstruction] = useState("Make this mutual");
+  if (!c) return <Modal title="Paragraph removed">Select another paragraph.</Modal>;
+  return (
+    <Modal title="Rewrite clause">
+      <form
+        className="form"
+        onSubmit={async (e) => {
+          e.preventDefault();
+          const next = await act(
+            { type: "rewrite", clauseId: c.id, instruction, expectedRevision: doc.revision },
+            "Rewrite proposed",
+          );
+          if (!next) return;
+          setTab("Suggestions");
+          filterBy("All priorities");
+          setDrawer(true);
+          focus(c.id);
+        }}
+      >
+        <b>{headingFor(doc, c.id).text.slice(0, 65)}</b>
+        <div className="quote">{c.text}</div>
+        <label>
+          Instruction
+          <textarea
+            autoFocus
+            rows={3}
+            maxLength={500}
+            value={instruction}
+            onChange={(e) => setInstruction(e.target.value)}
+          />
+          <small>The rewrite stays a proposal. Track it only after you review the wording.</small>
+        </label>
+        <button className="primary" disabled={!instruction.trim()}>
+          Propose rewrite
+        </button>
+      </form>
+    </Modal>
+  );
+}
+
 export default function Dialogs() {
   const { modal, show, doc } = useDesk();
   switch (modal.type) {
@@ -427,6 +515,8 @@ export default function Dialogs() {
     case "edit":
     case "comment":
       return <Write comment={modal.type === "comment"} />;
+    case "rewrite":
+      return <Rewrite />;
     case "share":
       return <Share />;
     case "files":

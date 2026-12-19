@@ -9,6 +9,13 @@ import {
   validatePlaybook,
 } from "./playbook.js";
 import { applyRound, changedClauseIds } from "./rounds.js";
+import {
+  applyRedlineReview,
+  applyRevise,
+  applyRewrite,
+  insertMissingClause,
+  summarizeRedlines,
+} from "./redlines.js";
 
 const now = () => new Date().toISOString();
 function requireValue(value, message = "Invalid request") {
@@ -358,6 +365,25 @@ export function update(current, a, author, role = "owner", workspacePolicies = c
     case "return":
     case "returnDecision":
       label = applyRound(doc, a, author, role);
+      break;
+    case "redlines": {
+      const review = summarizeRedlines(doc, {
+        source: ["tracked", "return", "auto"].includes(a.source) ? a.source : "auto",
+        playbook: a.playbook,
+        settings: doc.settings,
+        ai: a.redlineAi,
+      });
+      label = applyRedlineReview(doc, review);
+      break;
+    }
+    case "reviseRedline":
+      label = applyRevise(doc, a, author, version);
+      break;
+    case "insertMissing":
+      label = insertMissingClause(doc, a, author, version);
+      break;
+    case "rewrite":
+      label = applyRewrite(doc, a, author, version, a.rewriteAfter);
       break;
     case "policy": {
       requireValue(

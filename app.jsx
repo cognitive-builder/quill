@@ -17,6 +17,7 @@ import {
   Plus,
   MessageSquarePlus,
   PenLine,
+  ScanText,
   Search,
   X,
   Eye,
@@ -771,6 +772,18 @@ function Manuscript() {
         >
           <PenLine />
           <span>Suggest edit</span>
+        </button>
+        <button
+          disabled={role === "viewer"}
+          title="Rewrite selected paragraph"
+          onClick={() => {
+            if (doc.clauses.find((clause) => clause.id === selected)?.nativeOnly)
+              return toast("This paragraph requires Microsoft Word.");
+            show({ type: "rewrite", clauseId: selected });
+          }}
+        >
+          <ScanText />
+          <span>Rewrite</span>
         </button>
         <span className="divide" />
         <Icon

@@ -153,7 +153,18 @@ function paragraphs(doc) {
   return sources;
 }
 
-export function buildBrief(doc) {
+const playbookTopics = {
+  payment: "Payment",
+  renewal: "Term & renewal",
+  confidentiality: "Confidentiality",
+  ownership: "Ownership",
+  liability: "Liability cap",
+  indemnity: "Indemnity",
+  cure: "Termination",
+  law: "Governing law",
+};
+
+export function buildBrief(doc, playbookMissing = []) {
   const sources = paragraphs(doc);
   const found = [],
     missing = [];
@@ -161,6 +172,27 @@ export function buildBrief(doc) {
     const evidence = sources.filter(({ quote }) => provision.test(quote));
     if (evidence.length) found.push({ label, evidence });
     else missing.push({ label, check });
+  }
+  for (const row of playbookMissing) {
+    if (!row?.title) continue;
+    const topic = playbookTopics[row.ruleId];
+    const existing = missing.find(
+      (item) => item.ruleId === row.ruleId || item.label === row.title || (topic && item.label === topic),
+    );
+    if (existing) {
+      existing.ruleId = row.ruleId;
+      existing.insertion = row.insertion;
+      existing.playbook = true;
+      if (row.reason) existing.check = row.reason;
+      continue;
+    }
+    missing.push({
+      label: row.title,
+      check: row.reason || "No matching playbook language. A miss is a lead, not proof of omission.",
+      ruleId: row.ruleId,
+      insertion: row.insertion,
+      playbook: true,
+    });
   }
   return { found, missing };
 }
