@@ -20,7 +20,7 @@ The runner uses the local fake provider only. It makes no paid model calls.
 npm run eval
 ```
 
-`npm test` includes `quill-eval/eval.test.js`. Fixtures live in `fixtures.json`. Sample MSA text is frozen from `sample()`. Proof packets are reused from `quill-proof/pack/` and checked against the frozen SHA-256 digests.
+`npm test` includes `quill-eval/eval.test.js`. Fixtures live in `fixtures.json`. Sample MSA text is frozen from `sample()`. Proof packets, including the A and B sent/returned pairs, are reused from `quill-proof/pack/` and checked against the frozen SHA-256 digests.
 
 A passing run prints counts only:
 

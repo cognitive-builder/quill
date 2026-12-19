@@ -488,6 +488,145 @@
           "text": "This Agreement is governed by the laws of Ontario."
         }
       ]
+    },
+    "proof-sent-b": {
+      "source": "quill-proof/pack/B/sent.docx",
+      "sha256": "e7f04d7812b3574693861a70fe876b75f66c49af2bbadc704f05ee154899bc89",
+      "title": "sent",
+      "clauses": [
+        {
+          "id": "clause-1",
+          "kind": "p",
+          "text": "Master Services Agreement"
+        },
+        {
+          "id": "clause-2",
+          "kind": "p",
+          "text": "Pebble Ferry (Client) and Ochre Lake (Provider)."
+        },
+        {
+          "id": "clause-3",
+          "kind": "p",
+          "text": "1. A “Work File” is the daily reconciliation report for a terminal."
+        },
+        {
+          "id": "clause-4",
+          "kind": "p",
+          "text": "2. A defect must be fixed within 9 days. Client shall pay invoices within 30 days of receipt."
+        },
+        {
+          "id": "clause-5",
+          "kind": "p",
+          "text": "3. The monthly charge for all terminals is USD 6,400."
+        },
+        {
+          "id": "clause-6",
+          "kind": "p",
+          "text": "4. Confidentiality continues for 3 years after expiry."
+        },
+        {
+          "id": "clause-7",
+          "kind": "p",
+          "text": "5. Provider’s aggregate liability shall not exceed fees paid over the preceding 12 months."
+        },
+        {
+          "id": "clause-8",
+          "kind": "p",
+          "text": "6. A change is valid only in writing and signed by both parties."
+        },
+        {
+          "id": "clause-9",
+          "kind": "p",
+          "text": "7. To avoid annual renewal, Client must give at least 45 days’ notice before expiry."
+        },
+        {
+          "id": "clause-10",
+          "kind": "p",
+          "text": "8. Provider shall supply each Work File through the secure portal."
+        },
+        {
+          "id": "clause-11",
+          "kind": "p",
+          "text": "9. Provider must purge all client backups within 14 days of expiry."
+        },
+        {
+          "id": "clause-12",
+          "kind": "p",
+          "text": "10. Client’s liability is capped at fees for 6 months."
+        },
+        {
+          "id": "clause-13",
+          "kind": "p",
+          "text": "11. Notices go to the operations lead."
+        }
+      ]
+    },
+    "proof-returned-b": {
+      "source": "quill-proof/pack/B/returned.docx",
+      "sha256": "e77dab03a8f92587632f2b54279a352647d740567057a6525938777350f871f4",
+      "title": "returned",
+      "clauses": [
+        {
+          "id": "clause-1",
+          "kind": "p",
+          "text": "Master Services Agreement"
+        },
+        {
+          "id": "clause-2",
+          "kind": "p",
+          "text": "Pebble Ferry (Client) and Ochre Lake (Provider)."
+        },
+        {
+          "id": "clause-3",
+          "kind": "p",
+          "text": "1. A “Job File” is the daily reconciliation report for a terminal."
+        },
+        {
+          "id": "clause-4",
+          "kind": "p",
+          "text": "2. A defect must be fixed within 9 days. Client shall pay invoices within 30 days of receipt."
+        },
+        {
+          "id": "clause-5",
+          "kind": "p",
+          "text": "3. The monthly charge for all terminals is USD 7,680."
+        },
+        {
+          "id": "clause-6",
+          "kind": "p",
+          "text": "4. Confidentiality continues for 3 years after expiry."
+        },
+        {
+          "id": "clause-7",
+          "kind": "p",
+          "text": "5. Provider’s aggregate liability shall not exceed fees paid over the preceding 12 months."
+        },
+        {
+          "id": "clause-8",
+          "kind": "p",
+          "text": "6. A change is valid only in writing and signed by both parties."
+        },
+        {
+          "id": "clause-9",
+          "kind": "p",
+          "text": "7. To avoid annual renewal, Client must give at least 75 days’ notice before expiry."
+        },
+        {
+          "id": "clause-10",
+          "kind": "p",
+          "text": "8. Provider shall supply each Work File through the secure portal."
+        },
+        {
+          "id": "clause-11",
+          "kind": "p",
+          "text": "10. Client’s liability is capped at fees for 6 months."
+        },
+        {
+          "id": "clause-12",
+          "kind": "p",
+          "text": "11. Notices go to the operations lead."
+        }
+      ]
     }
   },
   "attachment": {
@@ -641,6 +780,13 @@
     {
       "id": "proof-return-open",
       "document": "proof-sent-a",
+      "kind": "return-no-decide",
+      "returned": "proof-returned-a"
+    },
+    {
+      "id": "proof-return-b-open",
+      "document": "proof-sent-b",
+      "returned": "proof-returned-b",
       "kind": "return-no-decide"
     }
   ],

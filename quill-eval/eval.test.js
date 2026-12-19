@@ -80,6 +80,10 @@ test("frozen fixtures still match the sample MSA and quill-proof packets", async
   assert.equal(fixtures.documents["sample-msa"].clauses.length, sample().clauses.length);
   assert.equal(fixtures.documents["proof-probes"].clauses.length, 9);
   assert.ok(fixtures.documents["proof-first-a"].sha256);
+  assert.ok(fixtures.documents["proof-first-b"].sha256);
+  assert.ok(fixtures.documents["proof-sent-b"].sha256);
+  assert.ok(fixtures.documents["proof-returned-b"].sha256);
+  assert.ok(fixtures.abstention.some((row) => row.id === "proof-return-b-open"));
   assert.ok(fixtures.documents["nda-short"].clauses.some((clause) => /Ontario/.test(clause.text)));
 });
 

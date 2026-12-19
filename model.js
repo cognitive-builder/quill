@@ -407,9 +407,6 @@ function commentDraftFake(data, mode) {
       ? `Please confirm this clause: “${String(data?.clause?.text || "").slice(0, 180)}”.`
       : `Internal draft · ${String(data?.clause?.text || "").slice(0, 180)}`;
   if (visible.length) text += ` ${visible.join(" · ")}`;
-  if (audience === "external") {
-    for (const note of data?.internalTexts || []) if (note) text = text.split(note).join("");
-  }
   return { text: text.trim(), audience };
 }
 

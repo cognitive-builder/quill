@@ -240,6 +240,10 @@ export function adviceQuestion(input) {
   return advice.test(String(input || ""));
 }
 
+export function introducedAdvice(source, value) {
+  return adviceQuestion(value) && !adviceQuestion(source);
+}
+
 export function locateCitation(doc, citation) {
   const index = doc.clauses.findIndex((clause) => clause.id === citation?.clauseId);
   const clause = doc.clauses[index];
