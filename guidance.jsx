@@ -11,7 +11,8 @@ import {
   Sparkles,
 } from "lucide-react";
 import { Choice, Modal, response, shortTime, useDesk, word } from "./ui.jsx";
-import { defaults, analyze, parseInstructions, ruleNames } from "./review.js";
+import { defaults, parseInstructions, ruleNames } from "./review.js";
+import { previewReview, starterMsa } from "./playbook.js";
 import { readDocx } from "./docx.js";
 import { answerQuestion, buildBrief, detectParties } from "./brief.js";
 import "./guidance.css";
@@ -112,27 +113,84 @@ function policySettings(settings) {
   return shared;
 }
 
-function Policy({ settings, update, ruleId, setRule, busy, perform, confirm, onSave }) {
+function emptyRule(index) {
+  return {
+    id: `pb:rule-${index}`,
+    name: "",
+    instruction: "",
+    preferred: "",
+    fallback: "",
+    unacceptable: [],
+    priority: "Medium",
+    escalation: "",
+    comments: { internal: "", counterparty: "" },
+    enabled: true,
+  };
+}
+
+function Policy({
+  settings,
+  update,
+  ruleId,
+  setRule,
+  busy,
+  perform,
+  confirm,
+  onSave,
+  draft,
+  setDraft,
+  books,
+  setBooks,
+}) {
   const { doc, role, send } = useDesk();
   const [policies, setPolicies] = useState(doc.policies || []);
   const [error, setError] = useState("");
-  const [name, setName] = useState("");
+  const [name, setName] = useState(draft?.name || "");
   const [edit, setEdit] = useState(ruleId);
   const [saved, setSaved] = useState("");
+  const file = useRef(null);
   const selected = policies.find((p) => p.id === settings.policyId);
+  const active = books.find((p) => p.id === (settings.playbookId || "starter:msa")) || books[0];
+  const rules = draft?.rules || active?.playbook?.rules || starterMsa().rules;
+  const current = rules.find((rule) => rule.id === edit) || rules[0];
   useEffect(() => {
-    let active = true;
-    response("/api/policies")
-      .then((list) => {
-        if (active) setPolicies((old) => [...list, ...old.filter((p) => !list.some((v) => v.id === p.id))]);
+    let activeLoad = true;
+    Promise.all([response("/api/policies"), response("/api/playbooks")])
+      .then(([list, playbooks]) => {
+        if (!activeLoad) return;
+        setPolicies((old) => [...list, ...old.filter((p) => !list.some((v) => v.id === p.id))]);
+        setBooks(playbooks);
       })
       .catch(() => {
-        if (active) setError("Workspace versions unavailable. Showing this document’s policies only.");
+        if (activeLoad) setError("Workspace versions unavailable. Showing this document’s policies only.");
       });
     return () => {
-      active = false;
+      activeLoad = false;
     };
   }, []);
+  const applyBook = (id) => {
+    const book = books.find((item) => item.id === id);
+    setSaved("");
+    setDraft(null);
+    setName(book?.starter ? "" : book?.name || "");
+    confirm(false);
+    if (!book || book.starter) {
+      update({
+        playbookId: book?.id || "starter:msa",
+        playbookVersion: book?.version || 1,
+        policyId: undefined,
+        policyVersion: undefined,
+      });
+      return;
+    }
+    update({
+      ...policySettings({ ...defaults, approvalRouting: "manual", ...book.settings }),
+      playbookId: book.id,
+      playbookVersion: book.version,
+      policyId: book.id,
+      policyVersion: book.version,
+    });
+  };
   const apply = (id) => {
     const policy = policies.find((p) => p.id === id);
     setSaved("");
@@ -143,26 +201,104 @@ function Policy({ settings, update, ruleId, setRule, busy, perform, confirm, onS
       ...policySettings({ ...defaults, approvalRouting: "manual", ...policy.settings }),
       policyId: id,
       policyVersion: policy.version,
+      playbookId: policy.playbook ? policy.id : settings.playbookId,
+      playbookVersion: policy.playbook ? policy.version : settings.playbookVersion,
+    });
+  };
+  const editDraft = (patch) => {
+    const base = draft || {
+      name: active?.starter ? `${active.name} copy` : active?.name || "Custom playbook",
+      kind: active?.playbook?.kind || "custom",
+      rules: structuredClone(rules),
+    };
+    setDraft({ ...base, ...patch, draft: true });
+  };
+  const changeRule = (field) => {
+    if (!current) return;
+    editDraft({
+      rules: rules.map((rule) => (rule.id === current.id ? { ...rule, ...field } : rule)),
     });
   };
   const save = () =>
-    perform("Saving policy", async () => {
-      const next = await send({ type: "policy", name: name.trim(), settings: policySettings(settings) });
+    perform("Saving playbook", async () => {
+      const playbook = {
+        name: name.trim(),
+        kind: draft?.kind || active?.playbook?.kind || "custom",
+        rules: (draft?.rules || rules).map((rule, index) => ({
+          ...rule,
+          name: rule.name.trim() || `Rule ${index + 1}`,
+          instruction: rule.instruction.trim() || rule.name.trim() || `Rule ${index + 1}`,
+        })),
+      };
+      const next = await send({
+        type: "policy",
+        name: name.trim(),
+        settings: { ...policySettings(settings), playbook },
+      });
       const policy = next.policies.at(-1);
       onSave(next);
       setPolicies((list) => [...list.filter((p) => p.id !== policy.id), policy]);
-      update({ policyId: policy.id, policyVersion: policy.version });
+      setBooks((list) => [...list.filter((p) => p.id !== policy.id), { ...policy, starter: false }]);
+      setDraft(null);
+      update({
+        policyId: policy.id,
+        policyVersion: policy.version,
+        playbookId: policy.id,
+        playbookVersion: policy.version,
+      });
       setSaved(`Saved ${policy.name} · v${policy.version}`);
     });
+  const generate = async (event) => {
+    const input = event.target.files[0];
+    if (!input) return;
+    event.target.value = "";
+    await perform("Generating draft", async () => {
+      if (!/\.(txt|docx)$/i.test(input.name)) throw Error("Choose a TXT or DOCX file.");
+      const txt = /\.txt$/i.test(input.name);
+      if (input.size > (txt ? 200000 : 20 * 1024 * 1024)) throw Error("Choose a smaller file.");
+      const text = txt
+        ? await input.text()
+        : (await readDocx(await input.arrayBuffer(), input.name)).clauses.map((c) => c.text).join("\n");
+      const next = await response("/api/playbooks/generate?id=" + encodeURIComponent(doc.id), {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ text, name: input.name.replace(/\.(txt|docx)$/i, "") }),
+      });
+      setDraft({ ...next, draft: true });
+      setName(next.name || "Generated playbook");
+      setSaved("");
+    });
+  };
   const item = { enabled: true, preferred: "", fallback: "", escalation: "", ...settings.overrides?.[edit] };
   const change = (field) => update({ overrides: { ...settings.overrides, [edit]: { ...item, ...field } } });
   return (
-    <details className="guideSection" open={ruleId ? true : undefined}>
+    <details className="guideSection" open>
       <summary>
-        <BookOpen /> Policy, rules &amp; approvals{selected && ` · ${selected.name} v${selected.version}`}
+        <BookOpen /> Playbooks, rules &amp; approvals
+        {active && ` · ${active.name} v${active.version}`}
       </summary>
       <div className="guideStack">
         {error && <small role="alert">{error}</small>}
+        <label>
+          Playbook
+          <select
+            aria-label="Playbook"
+            value={settings.playbookId || "starter:msa"}
+            onChange={(e) => applyBook(e.target.value)}
+          >
+            {books.map((book) => (
+              <option key={book.id} value={book.id}>
+                {book.name} · v{book.version}
+                {book.starter ? " · starter" : ""}
+              </option>
+            ))}
+          </select>
+          <small>
+            Run uses the selected saved or starter playbook. Unsaved drafts stay inert until an owner saves
+            them. Calibrate by running against an agreement you consider correct, then edit rules until the
+            expected passes hold.
+          </small>
+        </label>
         <label>
           Workspace policy
           <select value={settings.policyId || ""} onChange={(e) => apply(e.target.value)}>
@@ -189,58 +325,175 @@ function Policy({ settings, update, ruleId, setRule, busy, perform, confirm, onS
             }}
           >
             <option value="">All enabled rules</option>
-            {Object.entries(ruleNames).map(([id, label]) => (
-              <option key={id} value={id}>
-                {label}
+            {rules.map((rule) => (
+              <option key={rule.id} value={rule.id}>
+                {rule.name || rule.id}
               </option>
             ))}
           </select>
         </label>
+        {draft && (
+          <div className="guideInset" role="status">
+            <b>Unsaved draft</b>
+            <small> Generated or edited rules do not affect reviews until you save a playbook version.</small>
+          </div>
+        )}
         <label>
-          Customize a rule
-          <select value={edit} onChange={(e) => setEdit(e.target.value)}>
-            <option value="">Choose a rule…</option>
-            {Object.entries(ruleNames).map(([id, label]) => (
-              <option key={id} value={id}>
-                {label}
-                {settings.overrides?.[id] && " · customized"}
+          Edit a rule
+          <select value={current?.id || ""} onChange={(e) => setEdit(e.target.value)}>
+            {rules.map((rule) => (
+              <option key={rule.id} value={rule.id}>
+                {rule.name || rule.id}
               </option>
             ))}
           </select>
         </label>
-        {edit && (
+        {current && (
           <div className="guideStack guideInset">
             <label className="guideCheck">
               <input
                 type="checkbox"
-                checked={item.enabled}
-                onChange={(e) => change({ enabled: e.target.checked })}
+                checked={current.enabled !== false}
+                disabled={role !== "owner"}
+                onChange={(e) => changeRule({ enabled: e.target.checked })}
               />
-              Enable {ruleNames[edit]}
+              Enable {current.name || "this rule"}
             </label>
-            <small>Enter literal replacement wording. Leave blank to keep the playbook position.</small>
-            {["preferred", "fallback", "escalation"].map((key, i) => (
+            {[
+              ["name", "Rule name", 120],
+              ["instruction", "Instruction", 2000],
+              ["preferred", "Preferred position", 2000],
+              ["fallback", "Fallback position", 2000],
+              ["escalation", "Escalation note", 1000],
+            ].map(([key, label, max]) => (
               <label key={key}>
-                {["Preferred wording", "Fallback wording", "Escalation guidance"][i]}
+                {label}
                 <textarea
-                  rows={2}
-                  maxLength={key === "escalation" ? 1000 : 2000}
-                  value={item[key]}
-                  disabled={!item.enabled}
-                  onChange={(e) => change({ [key]: e.target.value })}
+                  rows={key === "name" ? 1 : 2}
+                  maxLength={max}
+                  value={current[key] || ""}
+                  disabled={role !== "owner"}
+                  onChange={(e) => changeRule({ [key]: e.target.value })}
                 />
               </label>
             ))}
+            <label>
+              Unacceptable examples
+              <textarea
+                rows={2}
+                value={(current.unacceptable || []).join("\n")}
+                disabled={role !== "owner"}
+                onChange={(e) =>
+                  changeRule({
+                    unacceptable: e.target.value
+                      .split(/\n+/)
+                      .map((line) => line.trim())
+                      .filter(Boolean),
+                  })
+                }
+              />
+            </label>
+            <label>
+              Priority
+              <select
+                value={current.priority || "Medium"}
+                disabled={role !== "owner"}
+                onChange={(e) => changeRule({ priority: e.target.value })}
+              >
+                {["High", "Medium", "Low"].map((priority) => (
+                  <option key={priority}>{priority}</option>
+                ))}
+              </select>
+            </label>
+            <label>
+              Internal comment template
+              <textarea
+                rows={2}
+                maxLength={2000}
+                value={current.comments?.internal || ""}
+                disabled={role !== "owner"}
+                onChange={(e) =>
+                  changeRule({ comments: { ...current.comments, internal: e.target.value } })
+                }
+              />
+            </label>
+            <label>
+              Counterparty comment template
+              <textarea
+                rows={2}
+                maxLength={2000}
+                value={current.comments?.counterparty || ""}
+                disabled={role !== "owner"}
+                onChange={(e) =>
+                  changeRule({ comments: { ...current.comments, counterparty: e.target.value } })
+                }
+              />
+            </label>
+            {active?.playbook?.kind === "msa" && ruleNames[current.id] && (
+              <>
+                <small>MSA starter still uses the deterministic matcher. Literal overrides stay optional.</small>
+                {["preferred", "fallback", "escalation"].map((key, i) => (
+                  <label key={key}>
+                    {["Preferred wording override", "Fallback wording override", "Escalation override"][i]}
+                    <textarea
+                      rows={2}
+                      maxLength={key === "escalation" ? 1000 : 2000}
+                      value={item[key]}
+                      onChange={(e) => change({ [key]: e.target.value })}
+                    />
+                  </label>
+                ))}
+              </>
+            )}
+          </div>
+        )}
+        {role === "owner" && (
+          <div className="guideActions">
+            <input hidden type="file" accept=".txt,.docx" ref={file} onChange={generate} />
+            <button className="outline" disabled={busy} onClick={() => file.current.click()}>
+              Generate draft from TXT or DOCX
+            </button>
             <button
               className="outline"
+              disabled={busy}
+              onClick={() =>
+                editDraft({
+                  rules: [...rules, emptyRule(rules.length + 1)],
+                })
+              }
+            >
+              Add rule
+            </button>
+            <button
+              className="outline"
+              disabled={busy}
               onClick={() => {
-                const overrides = { ...settings.overrides };
-                delete overrides[edit];
-                update({ overrides });
+                setDraft({
+                  name: "Custom playbook",
+                  kind: "custom",
+                  draft: true,
+                  rules: [emptyRule(1), emptyRule(2)],
+                });
+                setName("Custom playbook");
+                setEdit("pb:rule-1");
+                setSaved("");
               }}
             >
-              Reset this rule
+              New playbook
             </button>
+            {rules.length > 1 && (
+              <button
+                className="outline"
+                disabled={busy || !current}
+                onClick={() => {
+                  const next = rules.filter((rule) => rule.id !== current.id);
+                  editDraft({ rules: next });
+                  setEdit(next[0]?.id || "");
+                }}
+              >
+                Remove rule
+              </button>
+            )}
           </div>
         )}
         <label>
@@ -260,25 +513,25 @@ function Policy({ settings, update, ruleId, setRule, busy, perform, confirm, onS
         {role === "owner" ? (
           <>
             <label>
-              Policy name
+              Playbook name
               <input
                 maxLength={80}
                 value={name}
-                placeholder="e.g. Client services"
+                placeholder="e.g. Client NDA"
                 onChange={(e) => setName(e.target.value)}
               />
               <small>
-                Shares settings and instructions workspace-wide. Names, selection and attachments stay with
-                this document. Reuse a name to append a version.
+                Shares rules and settings workspace-wide. Names, selection and attachments stay with this
+                document. Reuse a name to append a version.
               </small>
             </label>
             <button className="outline" disabled={!name.trim() || busy} onClick={save}>
-              Save policy version
+              Save playbook version
             </button>
             {saved && <small role="status">{saved}</small>}
           </>
         ) : (
-          <small>Only owners can save workspace policies.</small>
+          <small>Reviewers can run playbooks. Only owners can save or generate drafts.</small>
         )}
       </div>
     </details>
@@ -318,6 +571,10 @@ export function Settings() {
   const [busy, setBusy] = useState("");
   const [error, setError] = useState("");
   const [ai, setAi] = useState({ enabled: false, provider: "none" });
+  const [draft, setDraft] = useState(null);
+  const [books, setBooks] = useState(() => [
+    { id: "starter:msa", name: "MSA starter", version: 1, starter: true, playbook: starterMsa() },
+  ]);
   const confirmation = useRef(null);
   useEffect(() => {
     let active = true;
@@ -343,18 +600,23 @@ export function Settings() {
       return { ...prev, ...(detach ? { policyId: undefined, policyVersion: undefined } : {}), ...patch };
     });
   };
+  const activeBook = books.find((book) => book.id === (s.playbookId || "starter:msa")) || books[0];
   const settings = useMemo(
     () => ({
       ...s,
+      playbookId: s.playbookId || "starter:msa",
+      playbook: activeBook?.playbook,
       scope: partial && valid ? range.clauseId : "",
       selection: partial && valid ? range : null,
     }),
-    [s, partial, valid, range],
+    [s, partial, valid, range, activeBook],
   );
   const rules = useMemo(
-    () => (partial && !valid ? [] : analyze(doc, settings).filter((r) => !ruleId || r.ruleId === ruleId)),
+    () => (partial && !valid ? [] : previewReview(doc, settings, ruleId)),
     [doc, settings, ruleId, partial, valid],
   );
+  const ruleLabel = (id) =>
+    activeBook?.playbook?.rules.find((rule) => rule.id === id)?.name || ruleNames[id] || id;
   const perform = async (label, action) => {
     setError("");
     setBusy(label);
@@ -375,7 +637,12 @@ export function Settings() {
   const disabledRule = ruleId && s.overrides?.[ruleId]?.enabled === false;
   const run = () =>
     perform("Running review", async () => {
-      const next = await send({ type: "run", settings, ...(ruleId && { ruleId }) });
+      const { playbook, ...safe } = settings;
+      const next = await send({
+        type: "run",
+        settings: { ...safe, playbookId: safe.playbookId || "starter:msa" },
+        ...(ruleId && { ruleId }),
+      });
       const flagged = next.rules.filter(
         (r) =>
           r.outcome === "Flagged" &&
@@ -546,6 +813,10 @@ export function Settings() {
               busy={!!busy}
               perform={perform}
               confirm={confirm}
+              draft={draft}
+              setDraft={setDraft}
+              books={books}
+              setBooks={setBooks}
               onSave={(next) => {
                 // Saving a policy increments the revision without editing text.
                 if (valid && next.revision === doc.revision + 1)
@@ -599,7 +870,7 @@ export function Settings() {
                   ? "Select text"
                   : disabledRule
                     ? "Rule disabled"
-                    : `${ruleId ? ruleNames[ruleId] : partial ? "Selection" : "Full draft"} · ${rules.filter((r) => r.outcome === "Flagged").length} flagged`}
+                    : `${ruleId ? ruleLabel(ruleId) : partial ? "Selection" : "Full draft"} · ${rules.filter((r) => r.outcome === "Flagged").length} flagged`}
                 {["high", "all"].includes(s.approvalRouting) && (
                   <>
                     <br />

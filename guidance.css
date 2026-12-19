@@ -195,6 +195,14 @@ dialog:has(.guide) {
   color: #2046b5;
   font-weight: 630;
 }
+.guideSection[open] {
+  padding-bottom: 4px;
+}
+.guideInset textarea,
+.guideInset input,
+.guideInset select {
+  width: 100%;
+}
 .guideSource .blueText {
   justify-content: flex-start;
   font-size: 12px;

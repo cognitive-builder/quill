@@ -218,15 +218,19 @@ export function Coverage() {
   const rules = doc.rules;
   const groups = [
     ["Flagged", "flagged"],
+    ["Fallback acceptable", "fallback"],
     ["Pending", "pending"],
     ["Passed", "passed"],
+    ["Missing", "missing"],
     ["Other", "check"],
   ]
     .map(([type, label]) => ({
       type,
       label,
       n: rules.filter((c) =>
-        type === "Other" ? !["Flagged", "Pending", "Passed"].includes(c.outcome) : c.outcome === type,
+        type === "Other"
+          ? !["Flagged", "Fallback acceptable", "Pending", "Passed", "Missing"].includes(c.outcome)
+          : c.outcome === type,
       ).length,
     }))
     .filter((g) => g.n);

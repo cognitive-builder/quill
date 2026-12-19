@@ -92,18 +92,20 @@ export function Issue() {
   const c = doc.changes.find((c) => c.id === modal.id);
   const [reason, set] = useState(c?.escalation || "");
   if (!c) return <Modal title="Issue updated">Return to the issue list to see the latest wording.</Modal>;
-  const fallback = async () => {
+  const choose = async (position) => {
+    const after = position === "Fallback" ? c.fallback : c.preferredAfter || c.after;
+    if (!after || after === c.after) return;
     const d = await act(
       {
         type: "propose",
         id: c.id,
         clauseId: c.clauseId,
-        after: c.fallback,
+        after,
         reason: c.reason,
-        position: "Fallback",
+        position,
         expectedRevision: doc.revision,
       },
-      "Fallback proposed",
+      position === "Fallback" ? "Fallback proposed" : "Preferred proposed",
     );
     if (d) focus(c.clauseId);
   };
@@ -154,16 +156,27 @@ export function Issue() {
             ))}
           </div>
         )}
-        {!c.conflict && c.fallback && c.fallback !== c.before && c.fallback !== c.after && (
+        {!c.conflict && c.fallback && c.fallback !== c.before && (
           <div>
-            <b>Fallback</b>
+            <b>Preferred / fallback</b>
             <div className="quote">
               <Diff before={c.before} after={c.fallback} brief />
             </div>
             {role !== "viewer" && c.status === "proposed" && !c.escalated && (
-              <button className="outline" onClick={fallback}>
-                Use fallback
-              </button>
+              <div className="row">
+                <button
+                  className={c.position === "Fallback" ? "outline" : "primary"}
+                  onClick={() => choose("Preferred")}
+                >
+                  Preferred
+                </button>
+                <button
+                  className={c.position === "Fallback" ? "primary" : "outline"}
+                  onClick={() => choose("Fallback")}
+                >
+                  Fallback
+                </button>
+              </div>
             )}
           </div>
         )}

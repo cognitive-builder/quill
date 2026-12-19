@@ -1,6 +1,11 @@
-import { FIRST_PASS_VERSION, PROMPT_VERSION } from "./prompts.js";
+import {
+  FIRST_PASS_VERSION,
+  PLAYBOOK_GENERATE_VERSION,
+  PLAYBOOK_RUN_VERSION,
+  PROMPT_VERSION,
+} from "./prompts.js";
 
-export { FIRST_PASS_VERSION, PROMPT_VERSION };
+export { FIRST_PASS_VERSION, PLAYBOOK_GENERATE_VERSION, PLAYBOOK_RUN_VERSION, PROMPT_VERSION };
 
 export const briefSchema = {
   type: "object",
@@ -44,6 +49,61 @@ export const firstPassSchema = {
           priority: { type: "string", minLength: 1, maxLength: 20 },
           title: { type: "string", minLength: 1, maxLength: 200 },
           fallback: { type: "string", maxLength: 100000 },
+        },
+      },
+    },
+  },
+};
+
+export const playbookGenerateSchema = {
+  type: "object",
+  required: ["rules"],
+  properties: {
+    rules: {
+      type: "array",
+      maxItems: 8,
+      items: {
+        type: "object",
+        required: ["name", "instruction"],
+        properties: {
+          id: { type: "string", minLength: 1, maxLength: 80 },
+          name: { type: "string", minLength: 1, maxLength: 120 },
+          instruction: { type: "string", minLength: 1, maxLength: 2000 },
+          preferred: { type: "string", maxLength: 2000 },
+          fallback: { type: "string", maxLength: 2000 },
+          unacceptable: {
+            type: "array",
+            maxItems: 8,
+            items: { type: "string", minLength: 1, maxLength: 500 },
+          },
+          priority: { type: "string", minLength: 1, maxLength: 20 },
+          escalation: { type: "string", maxLength: 1000 },
+        },
+      },
+    },
+  },
+};
+
+export const playbookRunSchema = {
+  type: "object",
+  required: ["findings"],
+  properties: {
+    findings: {
+      type: "array",
+      maxItems: 40,
+      items: {
+        type: "object",
+        required: ["ruleId", "outcome", "reason"],
+        properties: {
+          ruleId: { type: "string", minLength: 1, maxLength: 80 },
+          clauseId: { type: "string", minLength: 1, maxLength: 80 },
+          start: { type: "integer", minimum: 0 },
+          end: { type: "integer", minimum: 0 },
+          quote: { type: "string", maxLength: 100000 },
+          outcome: { type: "string", minLength: 1, maxLength: 40 },
+          after: { type: "string", maxLength: 100000 },
+          reason: { type: "string", minLength: 1, maxLength: 2000 },
+          priority: { type: "string", minLength: 1, maxLength: 20 },
         },
       },
     },
@@ -173,6 +233,70 @@ function firstPassTarget(data) {
   );
 }
 
+function playbookGenerateFake(data, mode) {
+  if (mode === "empty") return { rules: [] };
+  if (mode === "schema") return { text: "unstructured" };
+  const lines = String(data?.text || "")
+    .split(/\n+/)
+    .map((line) => line.trim())
+    .filter((line) => line.length > 24)
+    .slice(0, 2);
+  const source = lines.length ? lines : ["Each party shall protect confidential information of the other."];
+  return {
+    rules: source.map((line, index) => ({
+      id: `pb:draft-${index + 1}`,
+      name: `Draft rule ${index + 1}`,
+      instruction: `Check whether the contract includes this position: ${line.slice(0, 180)}`,
+      preferred: line.slice(0, 400),
+      fallback: "",
+      unacceptable: [],
+      priority: "Medium",
+      escalation: "Review this generated rule before saving the playbook.",
+    })),
+  };
+}
+
+function playbookRunFake(data, mode) {
+  if (mode === "schema") return { text: "unstructured" };
+  if (mode === "invalid")
+    return {
+      findings: [
+        {
+          ruleId: data.rules?.[0]?.id || "pb:draft-1",
+          clauseId: data.clauses?.[0]?.id || "p1",
+          start: 0,
+          end: 4,
+          quote: "nope",
+          outcome: "Flagged",
+          after: "Invented rewrite.",
+          reason: "Invented span.",
+          priority: "High",
+        },
+      ],
+    };
+  const findings = [];
+  for (const rule of data?.rules || []) {
+    for (const clause of data?.clauses || []) {
+      if (clause.kind && clause.kind !== "p") continue;
+      if (rule.preferred && clause.text.toLowerCase().includes(String(rule.preferred).toLowerCase())) {
+        findings.push({
+          ruleId: rule.id,
+          clauseId: clause.id,
+          start: 0,
+          end: clause.text.length,
+          quote: clause.text,
+          outcome: "Passed",
+          after: clause.text,
+          reason: "Preferred wording is present.",
+          priority: rule.priority || "Medium",
+        });
+        break;
+      }
+    }
+  }
+  return { findings };
+}
+
 function firstPassFake(data, mode) {
   if (mode === "empty") return { findings: [] };
   if (mode === "schema") return { text: "unstructured" };
@@ -224,6 +348,8 @@ export function fakeProvider({ mode = "cite", delayMs = 0 } = {}) {
         });
       const data = typeof input === "string" ? JSON.parse(input) : input;
       if (data?.task === "first-pass") return firstPassFake(data, mode);
+      if (data?.task === "playbook-generate") return playbookGenerateFake(data, mode);
+      if (data?.task === "playbook-run") return playbookRunFake(data, mode);
       const span = data?.spans?.[0];
       if (!span) return { answer: "", citations: [] };
       if (mode === "invalid")

@@ -166,7 +166,7 @@ try {
   await click(settings, "Firm");
   await settings.getByLabel(/^Instructions/).fill("Net 60");
   await visible(settings.getByText("Recognized · 1"));
-  await settings.getByText("Policy, rules & approvals").click();
+  await settings.getByText("Playbooks, rules & approvals").waitFor();
   await settings.getByLabel("Rules to run").selectOption("payment");
   await settings
     .getByRole("checkbox", { name: /I confirm I represent Northstar Labs, Inc\. \(Client\)/ })

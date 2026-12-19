@@ -9,8 +9,26 @@ import { check, Workspace } from "./access.js";
 import { create, view, update } from "./state.js";
 import { assistBrief } from "./brief.js";
 import { collectFirstPass } from "./firstpass.js";
-import { briefSystem, FIRST_PASS_VERSION, PROMPT_VERSION } from "./prompts.js";
-import { briefSchema, complete, providerLabel, resolveProvider } from "./model.js";
+import {
+  collectPlaybookDraft,
+  collectPlaybookFindings,
+  playbookList,
+  resolvePlaybook,
+} from "./playbook.js";
+import {
+  briefSystem,
+  FIRST_PASS_VERSION,
+  PLAYBOOK_GENERATE_VERSION,
+  PROMPT_VERSION,
+} from "./prompts.js";
+import {
+  briefSchema,
+  complete,
+  playbookGenerateSchema,
+  playbookRunSchema,
+  providerLabel,
+  resolveProvider,
+} from "./model.js";
 
 function broadcast(set) {
   const names = Array.from(set, (c) => c.name);
@@ -187,14 +205,20 @@ export function createHandler(options) {
         }
         return json(store.details(store.require(req)));
       }
-      if (req.method === "GET" && (route === "/api/list" || route === "/api/policies")) {
+      if (req.method === "GET" && (route === "/api/list" || route === "/api/policies" || route === "/api/playbooks")) {
         const items = [];
+        const saved = [];
         for (const doc of store.documents()) {
           if (route === "/api/list") items.push(describe(doc));
           else
-            for (const { id, name, version, settings, author, createdAt } of doc.policies || [])
-              items.push({ id, name, version, settings, author, createdAt });
+            for (const { id, name, version, settings, author, createdAt, playbook } of doc.policies || []) {
+              const row = { id, name, version, settings, author, createdAt, ...(playbook && { playbook }) };
+              items.push(row);
+              saved.push(row);
+            }
         }
+        if (route === "/api/playbooks")
+          return json(playbookList(saved).sort((a, b) => Number(b.starter) - Number(a.starter) || b.createdAt.localeCompare(a.createdAt)));
         return json(items.sort((a, b) => b.createdAt.localeCompare(a.createdAt)));
       }
       const id = url.searchParams.get("id") || "sample";
@@ -235,6 +259,28 @@ export function createHandler(options) {
               null,
           );
         }
+      }
+      if (post && route === "/api/playbooks/generate") {
+        const owner = store.require(req, store.protectedMode);
+        const body = await requestBody(req, 200_000);
+        check(typeof body.text === "string" && body.text.trim(), "Choose a TXT or DOCX file with text.");
+        check(body.text.length <= 50000, "Playbook source must be 50,000 characters or less.");
+        const enabled = store.aiEnabled() && Boolean(provider);
+        const before = store.has(id) ? store.load(id).revision : null;
+        const draft = await collectPlaybookDraft(body.text, body.name, {
+          enabled,
+          complete: enabled
+            ? (request) =>
+                complete(
+                  provider,
+                  { ...request, schema: playbookGenerateSchema },
+                  { timeoutMs, secrets },
+                )
+            : undefined,
+        });
+        if (before != null) check(store.load(id).revision === before, "Generate must not change the review.");
+        if (enabled) store.log(owner, "AI playbook generate", store.has(id) ? id : null);
+        return json({ ...draft, promptVersion: PLAYBOOK_GENERATE_VERSION });
       }
       if (post && route === "/api/assist") {
         const body = await requestBody(req, 8192);
@@ -294,14 +340,30 @@ export function createHandler(options) {
             409,
           );
           const enabled = store.aiEnabled() && Boolean(provider);
-          const aiFindings = await collectFirstPass(current, action, {
+          const saved = [...store.documents()].flatMap((item) => item.policies || []);
+          const playbook = resolvePlaybook(action.settings || {}, saved);
+          const settings = {
+            ...(action.settings || {}),
+            playbook,
+            playbookId: action.settings?.playbookId || playbook.id,
+            playbookVersion: playbook.version,
+          };
+          const scoped = { ...action, settings };
+          const aiFindings = await collectFirstPass(current, scoped, {
             enabled,
             complete: enabled
               ? (request) => complete(provider, request, { timeoutMs, secrets })
               : undefined,
           });
-          const { aiFindings: _ignored, ...safe } = action;
-          nextAction = { ...safe, aiFindings };
+          const playbookFindings = await collectPlaybookFindings(current, playbook, settings, {
+            enabled,
+            complete: enabled
+              ? (request) =>
+                  complete(provider, { ...request, schema: playbookRunSchema }, { timeoutMs, secrets })
+              : undefined,
+          });
+          const { aiFindings: _ignored, playbookFindings: _draft, ...safe } = action;
+          nextAction = { ...safe, settings, aiFindings, playbookFindings };
           if (enabled) store.log(user, "AI first pass", id);
         }
         const doc = ["import", "sample"].includes(nextAction.type)

@@ -842,6 +842,11 @@ del + ins {
   color: var(--blue);
   background: #edf3ff;
 }
+.badge.Fallback,
+.badge.Missing {
+  color: #8b4b0c;
+  background: #fff1de;
+}
 .ref {
   margin: 0 0 0 3px;
   white-space: nowrap;

@@ -35,6 +35,8 @@ export function firstPassPayload(doc, settings = {}, ruleId) {
 export async function collectFirstPass(doc, action, { enabled, complete } = {}) {
   if (!enabled || !complete) return [];
   if (action.ruleId && !String(action.ruleId).startsWith("ai:")) return [];
+  if (action.settings?.playbook && action.settings.playbook.kind && action.settings.playbook.kind !== "msa")
+    return [];
   try {
     const raw = await complete({
       system: firstPassSystem,
