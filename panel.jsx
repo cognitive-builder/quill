@@ -145,6 +145,11 @@ function Suggestion({ item: c, decide, active }) {
             </small>
           )}
           {c.reason && <p className="summaryReason">{c.reason}</p>}
+          {c.attachment?.quote && (
+            <p className="summaryReason">
+              Cited attachment · {c.attachment.name}: “{c.attachment.quote}”
+            </p>
+          )}
           {tracked &&
             doc.redlineReview?.items
               ?.filter((item) => item.changeId === c.id)

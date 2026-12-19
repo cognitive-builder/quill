@@ -16,7 +16,7 @@ import {
 import { Modal, useDesk, Icon, Diff, Avatar, shortTime, response, headingFor, link, word } from "./ui.jsx";
 import { COMMENT_STYLES } from "./redlines.js";
 import { readDocx } from "./docx.js";
-import { Settings, Brief } from "./guidance.jsx";
+import { Settings, Brief, Project } from "./guidance.jsx";
 import Handoff from "./handoff.jsx";
 import Rounds from "./rounds.jsx";
 import { Issue, Rules, Rename } from "./issues.jsx";
@@ -510,6 +510,8 @@ export default function Dialogs() {
       return <Rename />;
     case "settings":
       return <Settings />;
+    case "project":
+      return <Project />;
     case "rules":
       return <Rules />;
     case "edit":

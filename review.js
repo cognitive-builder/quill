@@ -119,12 +119,12 @@ export const ruleNames = {
 
 // Whole lines only. A quoted example or a negated request in prose isn't a directive.
 // Direct instructions precede context; report conflicting or duplicate lines as ignored.
-function readBrief({ instructions = "", context = "" }) {
+function readBrief({ instructions = "", context = "", projectInstructions = "", projectContext = "" }) {
   const recognized = [],
     ignored = [],
     edits = new Map();
   let days;
-  for (const raw of `${instructions}\n${context}`.split(/[\r\n]+/)) {
+  for (const raw of `${projectInstructions}\n${instructions}\n${context}\n${projectContext}`.split(/[\r\n]+/)) {
     const line = raw.trim();
     if (!line) continue;
     const net =
@@ -619,6 +619,18 @@ export function analyze(doc, settings = {}) {
   return results;
 }
 
+function locateAttachment(attachments, citation) {
+  const file = (attachments || []).find((item) => item.id === citation?.id);
+  if (!file?.text) return null;
+  const start = citation.start;
+  const end = citation.end;
+  if (!Number.isInteger(start) || !Number.isInteger(end) || start < 0 || end > file.text.length || start >= end)
+    return null;
+  const quote = file.text.slice(start, end);
+  if (citation.quote !== quote) return null;
+  return { id: file.id, name: file.name, start, end, quote };
+}
+
 function spanMatches(paragraph, evidence) {
   if (!paragraph || !evidence) return false;
   const { start, end, quote } = evidence;
@@ -677,6 +689,8 @@ export function mergeFirstPass(doc, regexResults, findings = [], settings = {}) 
       source: "ai",
       promptVersion: raw.promptVersion,
     };
+    const cited = locateAttachment(settings.attachments, raw.attachment);
+    if (cited) finding.attachment = cited;
     const verified =
       paragraph?.kind === "p" &&
       spanMatches(paragraph, evidence) &&

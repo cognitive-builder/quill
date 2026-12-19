@@ -490,6 +490,7 @@ function Rail() {
         [FileText, "Review document", "desk"],
         [BookOpen, "Playbook", "settings"],
         [NotebookText, "Review brief", "brief"],
+        [FolderOpen, "Matter project", "project"],
         [GitCompareArrows, "Negotiation rounds", "rounds"],
         [FileDiff, "Compare versions", "compare"],
         [History, "Version history", "history"],
@@ -552,6 +553,10 @@ function Header() {
         <button onClick={() => show({ type: "brief" })}>
           <NotebookText />
           Brief & clause Q&A
+        </button>
+        <button onClick={() => show({ type: "project" })}>
+          <FolderOpen />
+          Matter project
         </button>
         {role === "owner" && (
           <button onClick={() => show({ type: "rename" })}>

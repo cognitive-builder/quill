@@ -321,7 +321,25 @@ function Settings({ session, close, signOut }) {
                 <small>
                   Provider: {ai.provider === "fake" ? "local test provider" : ai.provider}
                   {ai.promptVersion ? ` · prompt ${ai.promptVersion}` : ""}
+                  {ai.enabled ? "" : " · deterministic desk stays available"}
                 </small>
+                <small>
+                  Usage log is metadata only: actor, action, review id, provider, and prompt version. Questions
+                  and contract text are not stored.
+                </small>
+                <div className="access-list">
+                  {(ai.usage || []).map((entry, i) => (
+                    <div key={i}>
+                      <strong>{entry.actor}</strong> · {entry.action}
+                      <br />
+                      <small>
+                        {new Date(entry.at).toLocaleString()}
+                        {entry.documentId ? ` · ${entry.documentId}` : ""}
+                        {entry.promptVersion ? ` · ${entry.promptVersion}` : ""}
+                      </small>
+                    </div>
+                  ))}
+                </div>
               </>
             )}
             {info && owner && tab === "Activity" && (

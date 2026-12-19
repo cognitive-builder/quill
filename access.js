@@ -33,6 +33,7 @@ const allowed = new Set([
   "reviseRedline",
   "insertMissing",
   "rewrite",
+  "linkProject",
 ]);
 
 export function check(ok, message, status = 400) {
@@ -190,9 +191,126 @@ export class Workspace {
   *documents() {
     const pattern = this.protectedMode ? /^doc-([a-z0-9-]{1,60})\.enc$/ : /^([a-z0-9-]{1,60})\.json$/;
     for (const file of fs.readdirSync(this.folder)) {
+      if (/^(project-|attach-|ai\.)/.test(file)) continue;
       const match = file.match(pattern);
       if (match) yield this.load(match[1]);
     }
+  }
+
+  projectFile(id) {
+    check(typeof id === "string" && /^[a-z0-9-]{1,60}$/.test(id), "Project not found", 404);
+    return this.protectedMode ? `project-${id}.enc` : `project-${id}.json`;
+  }
+
+  attachFile(projectId, attachmentId) {
+    check(
+      typeof projectId === "string" &&
+        /^[a-z0-9-]{1,60}$/.test(projectId) &&
+        typeof attachmentId === "string" &&
+        /^[a-z0-9-]{1,60}$/.test(attachmentId),
+      "Attachment not found",
+      404,
+    );
+    return this.protectedMode
+      ? `attach-${projectId}-${attachmentId}.enc`
+      : `attach-${projectId}-${attachmentId}.json`;
+  }
+
+  hasProject(id) {
+    return fs.existsSync(path.join(this.folder, this.projectFile(id)));
+  }
+
+  loadProject(id) {
+    check(this.hasProject(id), "Project not found", 404);
+    return this.read(this.projectFile(id));
+  }
+
+  saveProject(project) {
+    this.write(this.projectFile(project.id), project);
+    return project;
+  }
+
+  *projects() {
+    const pattern = this.protectedMode
+      ? /^project-([a-z0-9-]{1,60})\.enc$/
+      : /^project-([a-z0-9-]{1,60})\.json$/;
+    for (const file of fs.readdirSync(this.folder)) {
+      const match = file.match(pattern);
+      if (match) yield this.loadProject(match[1]);
+    }
+  }
+
+  projectForReview(reviewId) {
+    for (const project of this.projects()) if (project.reviewIds?.includes(reviewId)) return project;
+    return null;
+  }
+
+  loadAttachment(projectId, attachmentId) {
+    const name = this.attachFile(projectId, attachmentId);
+    check(fs.existsSync(path.join(this.folder, name)), "Attachment not found", 404);
+    return this.read(name);
+  }
+
+  saveAttachment(file) {
+    this.write(this.attachFile(file.projectId, file.id), file);
+    return file;
+  }
+
+  attachmentsFor(project) {
+    return (project?.attachments || []).map((item) => this.loadAttachment(project.id, item.id));
+  }
+
+  deleteProjectFiles(project) {
+    if (!project) return;
+    for (const item of project.attachments || []) {
+      const file = path.join(this.folder, this.attachFile(project.id, item.id));
+      if (fs.existsSync(file)) fs.unlinkSync(file);
+    }
+    const record = path.join(this.folder, this.projectFile(project.id));
+    if (fs.existsSync(record)) fs.unlinkSync(record);
+  }
+
+  unlinkReview(reviewId) {
+    for (const project of [...this.projects()]) {
+      if (!project.reviewIds?.includes(reviewId)) continue;
+      const reviewIds = project.reviewIds.filter((id) => id !== reviewId);
+      if (!reviewIds.length) this.deleteProjectFiles(project);
+      else this.saveProject({ ...project, reviewIds, updatedAt: new Date(this.now()).toISOString() });
+    }
+  }
+
+  usageFile() {
+    return "ai.usage";
+  }
+
+  readUsage() {
+    if (this.protectedMode) return this.meta?.usage || [];
+    const file = path.join(this.folder, this.usageFile());
+    if (!fs.existsSync(file)) return [];
+    try {
+      const rows = JSON.parse(fs.readFileSync(file, "utf8"));
+      return Array.isArray(rows) ? rows : [];
+    } catch {
+      return [];
+    }
+  }
+
+  logUsage(actor, action, documentId, extra = {}) {
+    const entry = {
+      at: new Date(this.now()).toISOString(),
+      actor: actor?.username || actor?.name || "Local demo",
+      action,
+      documentId: documentId || null,
+      provider: extra.provider || null,
+      promptVersion: extra.promptVersion || null,
+    };
+    const usage = [entry, ...this.readUsage()].slice(0, 1000);
+    if (this.protectedMode) {
+      this.log(actor, action, documentId, { usage });
+      return entry;
+    }
+    write(path.join(this.folder, this.usageFile()), JSON.stringify(usage));
+    return entry;
   }
 
   readAiFile() {

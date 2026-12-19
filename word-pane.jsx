@@ -195,6 +195,14 @@ export default function WordHeader({ bridge }) {
             <Files />
             Documents
           </button>
+          <button onClick={() => show({ type: "project" })}>
+            <Files />
+            Matter project
+          </button>
+          <button onClick={() => show({ type: "brief" })}>
+            <Files />
+            Brief
+          </button>
           {desk.manageAccess && (
             <button onClick={() => desk.manageAccess()}>
               <ShieldCheck />
