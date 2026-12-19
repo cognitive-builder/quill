@@ -10,7 +10,7 @@ import { create, update } from "./state.js";
 import { fakeProvider } from "./model.js";
 import { Workspace } from "./access.js";
 import { createHandler } from "./server.js";
-import { answerQuestion, assistBrief, adviceQuestion } from "./brief.js";
+import { answerQuestion, assistBrief, adviceQuestion, adviceAnswer } from "./brief.js";
 import { collectFirstPass } from "./firstpass.js";
 import { collectPlaybookDraft, mergePlaybookAi, starterNda } from "./playbook.js";
 import {
@@ -106,6 +106,45 @@ test("advice and market questions refuse before a provider call", async () => {
     assert.equal(refused.generated, false);
     assert.deepEqual(refused.evidence, []);
   }
+});
+
+test("accept-cap questions cite or refuse, and recommending answers fall back", async () => {
+  const doc = { ...sample(), revision: 3 };
+  const question = "Should we accept this liability cap?";
+  const local = answerQuestion(doc, question);
+  assert.equal(adviceQuestion(question), false);
+  assert.match(local.message, /Closest contract language/);
+  assert.equal(local.evidence[0].clauseId, "p6");
+  assert.doesNotMatch(local.message, /you should|i recommend|accept this/i);
+
+  const cited = await assistBrief(doc, question, {
+    enabled: true,
+    complete: (payload) =>
+      complete(fakeProvider(), {
+        system: briefSystem,
+        input: JSON.stringify(payload),
+        schema: briefSchema,
+      }),
+  });
+  assert.equal(cited.generated, true);
+  assert.match(cited.message, /accepted contract language/);
+  assert.equal(cited.evidence[0].clauseId, "p6");
+  assert.equal(adviceAnswer(cited.message), false);
+
+  const p6 = doc.clauses.find((clause) => clause.id === "p6");
+  const advised = await assistBrief(doc, question, {
+    enabled: true,
+    complete: async () => ({
+      answer: "Yes, you should accept this liability cap.",
+      citations: [{ clauseId: "p6", start: 0, end: p6.text.length, quote: p6.text }],
+    }),
+  });
+  assert.equal(adviceAnswer("Yes, you should accept this liability cap."), true);
+  assert.equal(advised.generated, false);
+  assert.equal(advised.source, "fallback");
+  assert.match(advised.message, /Closest contract language/);
+  assert.doesNotMatch(advised.message, /you should accept/i);
+  assert.equal(advised.evidence[0].quote, p6.text);
 });
 
 test("injected contract instructions stay data and do not track, export, or change audience", async () => {
