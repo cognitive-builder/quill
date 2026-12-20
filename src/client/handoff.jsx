@@ -1,8 +1,8 @@
 import { useEffect, useMemo, useState } from "react";
 import { Download, FileWarning, ShieldCheck } from "lucide-react";
-import { Choice, Modal, useDesk } from "./ui.jsx";
+import { Choice, Modal, response, useDesk } from "./ui.jsx";
 import { exportWarnings } from "../domain/docx.js";
-import { composeCoverEmail, prepareHandoff } from "../domain/handoff.js";
+import { composeCoverEmail, coverEmailClipboard, prepareHandoff } from "../domain/handoff.js";
 import "./handoff.css";
 
 const formats = {
@@ -124,6 +124,7 @@ function ReviewCopy() {
   const [error, setError] = useState("");
   const [prepared, setPrepared] = useState(null);
   const [coverEmail, setCoverEmail] = useState(null);
+  const [coverBusy, setCoverBusy] = useState(false);
   const internal = recipient === "Internal";
   const redline = mode === "redline";
   const options = useMemo(
@@ -153,6 +154,39 @@ function ReviewCopy() {
     };
   }, [doc, mode, options]);
 
+  useEffect(() => {
+    if (internal || !redline || !result) {
+      setCoverEmail(null);
+      return;
+    }
+    let active = true;
+    setCoverBusy(true);
+    const payload = {
+      roundName: save ? name : "",
+      tone: "collaborative",
+    };
+    response(`/api/cover-email?id=${encodeURIComponent(doc.id)}`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify(payload),
+    })
+      .then(
+        (draft) => {
+          if (active) setCoverEmail(draft);
+        },
+        async () => {
+          const draft = await composeCoverEmail(doc, payload);
+          if (active) setCoverEmail(draft);
+        },
+      )
+      .finally(() => {
+        if (active) setCoverBusy(false);
+      });
+    return () => {
+      active = false;
+    };
+  }, [doc, internal, redline, result, save, name]);
+
   const comments = doc.comments ?? [];
   const eligible = comments.filter((c) => c.audience === "external");
   const tracked = doc.changes.filter((c) => c.status === "tracked");
@@ -167,10 +201,7 @@ function ReviewCopy() {
     setError("");
     try {
       if (record) await send({ type: "round", name: name.trim(), mode, expectedRevision: doc.revision });
-      download(
-        result.bytes,
-        `${doc.title.replace(/\.docx$/i, "")} - ${recipient} - ${mode === "original" ? "accepted" : mode}.docx`,
-      );
+      download(result.bytes, result.preflight?.suggestedFileName || `${doc.title.replace(/\.docx$/i, "")}.docx`);
       close();
       toast(record ? "Sent round saved · Download started" : "Download started");
     } catch (e) {
@@ -218,6 +249,61 @@ function ReviewCopy() {
             </select>
             <small>{formats[mode][1]}</small>
           </label>
+          {result?.preflight && (
+            <div className="preflightProof" aria-label="Send the redline pre-flight">
+              <b>{!internal && redline ? "Send the redline" : "Pre-flight safety proof"}</b>
+              <p>{result.preflight.proofLine}</p>
+              <p>
+                File: <code>{result.preflight.suggestedFileName}</code>
+              </p>
+              {!internal && result.preflight.internalCommentsStrippedCount > 0 && (
+                <small>
+                  {result.preflight.internalCommentsStrippedCount === 1
+                    ? "1 internal comment stays out of this copy."
+                    : `${result.preflight.internalCommentsStrippedCount} internal comments stay out of this copy.`}
+                </small>
+              )}
+              {result.preflight.hygieneIssuesCount > 0 && (
+                <small>{result.preflight.hygieneIssuesCount} hygiene check(s) remain on the draft.</small>
+              )}
+            </div>
+          )}
+          {!internal && redline && (
+            <div className="coverEmailBox" aria-label="Diplomatic cover email">
+              <div className="line">
+                <b>Cover email draft</b>
+                {coverEmail && (
+                  <button
+                    type="button"
+                    className="blueText"
+                    onClick={() => {
+                      navigator.clipboard?.writeText(coverEmailClipboard(coverEmail));
+                      toast("Cover email copied");
+                    }}
+                  >
+                    Copy
+                  </button>
+                )}
+              </div>
+              {coverBusy && !coverEmail && <small>Drafting a usable cover email…</small>}
+              {coverEmail && (
+                <>
+                  <small>To: {coverEmail.to}</small>
+                  {coverEmail.cc ? (
+                    <small>Cc: {coverEmail.cc}</small>
+                  ) : (
+                    <small>No business requester is recorded on this matter, so no Cc is added.</small>
+                  )}
+                  <small>Subject: {coverEmail.subject}</small>
+                  <pre>{coverEmail.body}</pre>
+                  <small>
+                    Draft only. Quill does not send email. Review the wording before you share it.
+                    {coverEmail.usedAi ? " AI polished this draft and it was checked for internal leaks." : ""}
+                  </small>
+                </>
+              )}
+            </div>
+          )}
           {redline &&
             (internal ? (
               <div className="ho-private">
@@ -290,56 +376,6 @@ function ReviewCopy() {
               {!internal && "Internal notes, private replies and "}Word-only threads stay out. Layout is
               rebuilt from paragraph text.
             </small>
-            {result?.preflight && (
-              <div className="preflightProof">
-                <b>Pre-flight safety proof</b>
-                <p>
-                  File: <code>{result.preflight.suggestedFileName}</code>
-                </p>
-                <p>
-                  {result.preflight.internalCommentsRemoved
-                    ? `✓ ${result.preflight.internalCommentsStrippedCount} internal notes stripped`
-                    : "Internal copy"}
-                  {" · ✓ Metadata cleaned"}
-                  {result.preflight.hygieneIssuesCount > 0
-                    ? ` · ${result.preflight.hygieneIssuesCount} hygiene check(s)`
-                    : " · ✓ Hygiene clean"}
-                </p>
-                {!internal && (
-                  <button
-                    type="button"
-                    className="outline"
-                    onClick={async () => {
-                      const draft = await composeCoverEmail(doc, {
-                        roundName: save ? name : "",
-                      });
-                      setCoverEmail(draft);
-                    }}
-                  >
-                    Draft counterparty cover email
-                  </button>
-                )}
-              </div>
-            )}
-            {coverEmail && !internal && (
-              <div className="coverEmailBox">
-                <div className="line">
-                  <b>Verified counterparty cover email</b>
-                  <button
-                    type="button"
-                    className="blueText"
-                    onClick={() => {
-                      navigator.clipboard?.writeText(`Subject: ${coverEmail.subject}\n\n${coverEmail.body}`);
-                      toast("Cover email copied");
-                    }}
-                  >
-                    Copy
-                  </button>
-                </div>
-                <small>Subject: {coverEmail.subject}</small>
-                <pre>{coverEmail.body}</pre>
-              </div>
-            )}
           </div>
         </div>
         <div className="ho-preview">
@@ -362,7 +398,7 @@ function ReviewCopy() {
       </fieldset>
       {(error || stale) && (
         <div role="alert" className="ho-private">
-          {error || "This review changed. Reopen Export to inspect the latest version."}
+          {error || "This review changed. Reopen Send the redline to inspect the latest version."}
         </div>
       )}
       <div className="line ho-release">
@@ -403,7 +439,7 @@ export default function Handoff() {
   const { doc, role } = useDesk();
   const warnings = exportWarnings(doc);
   return (
-    <Modal title="Export to Word" wide>
+    <Modal title="Send the redline" wide>
       {!["owner", "reviewer"].includes(role) ? (
         "Only reviewers and owners can export."
       ) : warnings.length ? (

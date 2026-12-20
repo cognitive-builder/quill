@@ -287,6 +287,7 @@ function buildMatter(deal, businessUnit, vendor, workflows, at) {
       governingLaw: vendor.jurisdiction === "Virginia" ? "New York" : vendor.jurisdiction,
       includesRegulatedData: vendor.infoSec.dpaRequired,
       paperOrigin: deal.ourPaper ? "our_paper" : "counterparty",
+      businessRequester: businessUnit.vendorManager,
     },
   };
   const session = intake(deal, metadata, businessUnit, vendor, workflows, at);

@@ -1282,8 +1282,15 @@ try {
   const preview = dialog(a).getByRole("region", {
     name: "Inspected document text",
   });
+  await visible(dialog(a).getByRole("heading", { name: "Send the redline" }));
   await visible(dialog(a).getByText("Counterparty preview"));
   await visible(dialog(a).getByText("DOCX inspected"));
+  await visible(dialog(a).getByText(/tracked change.*internal comments removed.*Word author\/revision metadata cleaned/));
+  await visible(dialog(a).getByText(/_Redline_\d{8}\.docx/));
+  await visible(dialog(a).getByLabel("Diplomatic cover email").getByText(/Hi /));
+  assert.equal(await dialog(a).getByText(/^Cc:/).count(), 0);
+  await visible(dialog(a).getByText("No business requester is recorded on this matter, so no Cc is added."));
+  assert.doesNotMatch(await dialog(a).getByLabel("Diplomatic cover email").innerText(), /Keep the negotiating limit private|walk-away|market standard/i);
   assert.doesNotMatch(await preview.innerText(), /Keep the negotiating limit private|Can we approve this/);
   await dialog(a)
     .getByRole("checkbox", { name: /Can we approve this/ })
@@ -1296,7 +1303,7 @@ try {
   const downloaded = a.waitForEvent("download");
   await click(dialog(a), "Download DOCX");
   const file = await downloaded;
-  assert.match(file.suggestedFilename(), /Counterparty - redline\.docx$/);
+  assert.match(file.suggestedFilename(), /_Redline_\d{8}\.docx$/);
   const bytes = await readFile(await file.path());
   const parsed = await readDocx(bytes, file.suggestedFilename());
   assert.equal(parsed.changes.length, 2);
