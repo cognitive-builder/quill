@@ -973,7 +973,9 @@ export function computePlaybookHistory(docs = [], playbook = null, { now = new D
   for (const doc of Array.isArray(docs) ? docs : []) {
     const findings = findingsOf(doc);
     if (!findings.length) continue;
-    const reviewedAt = Date.parse(doc.updatedAt || doc.versions?.at(-1)?.createdAt || doc.createdAt || "");
+    const reviewedAt = Date.parse(
+      doc.updatedAt || doc.indexFields?.versionAt || doc.versions?.at(-1)?.createdAt || doc.createdAt || "",
+    );
     const inWindow = Number.isFinite(reviewedAt) && Number.isFinite(nowMs) && nowMs - reviewedAt <= windowMs && reviewedAt <= nowMs;
     const open = !CLOSED_LIFECYCLE.has(doc.lifecycle?.state);
     const changes = Array.isArray(doc.changes) ? doc.changes : [];

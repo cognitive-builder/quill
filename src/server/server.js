@@ -194,7 +194,7 @@ async function requestBody(req, route) {
 function requestCatalog(url) {
   const route = url.pathname;
   if (["/api/session", "/api/login", "/api/logout"].includes(route)) return { recordsOnly: [] };
-  if (["/api/list", "/api/policies"].includes(route)) return { indexOnly: true };
+  if (["/api/list", "/api/policies", "/api/playbooks"].includes(route)) return { indexOnly: true };
   if (["/api/doc", "/api/version", "/api/events", "/api/consistency"].includes(route)) {
     return { documentId: url.searchParams.get("id") || "sample" };
   }
@@ -706,7 +706,7 @@ export function createHandler(options) {
           items.push({ id, name, version, settings, author, createdAt, ...(playbook && { playbook }) });
         }
         if (route === "/api/playbooks") {
-          const docs = [...store.documents()];
+          const docs = [...store.playbookHistoryDocs()];
           return json(
             playbookList(items)
               .sort((a, b) => Number(b.starter) - Number(a.starter) || b.createdAt.localeCompare(a.createdAt))

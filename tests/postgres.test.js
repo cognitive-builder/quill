@@ -585,7 +585,10 @@ integration("lists, reminders and citation warnings skip version objects, with a
   const list = await call("list");
   assert.equal(list.length, 22);
   await call("policies");
-  await call("playbooks");
+  const books = await call("playbooks");
+  const payment = books.find((book) => book.id === "starter:msa")?.history?.rules?.payment;
+  assert.equal(payment?.hasHistory, true);
+  assert.equal(typeof payment?.offStandardPct, "number");
   await storage.transaction(() => processNotifications(storage.tx.client, storage.tenantId, storage.store));
   assert.ok((await call("notifications")).unread > 0);
   assert.deepEqual(bodies, []);

@@ -314,6 +314,9 @@ test("saved playbook run shares finding ids and reviewers cannot save over HTTP"
     word.rules.map((row) => row.id),
   );
   assert.ok(ran.rules.some((row) => row.ruleId === "pb:pay-window"));
+  const afterRun = (await call("playbooks", editor)).find((item) => item.id === policy.id);
+  assert.equal(afterRun.history.rules["pb:pay-window"].hasHistory, true);
+  assert.equal(typeof afterRun.history.rules["pb:pay-window"].offStandardPct, "number");
   const listed = await call("policies", editor);
   assert.equal(listed.find((item) => item.id === policy.id).playbook.rules[0].id, "pb:pay-window");
 });
