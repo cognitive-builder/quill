@@ -6,11 +6,14 @@ import os from "node:os";
 import path from "node:path";
 import { once } from "node:events";
 import {
+  adoptDefinedTerms,
   buildConsistencyFixProposal,
   checkConsistency,
   extractDefinitions,
   extractSectionIndex,
 } from "../src/domain/consistency.js";
+import { analyze, defaults, mergeFirstPass } from "../src/domain/review.js";
+import { insertionText, missingPlaybookTerms } from "../src/domain/redlines.js";
 import { applyRound, hiddenRedlines, scopedClauseIds, trackedClauseIds } from "../src/domain/rounds.js";
 import { create, update } from "../src/server/state.js";
 import { Workspace } from "../src/server/access.js";
@@ -121,6 +124,12 @@ test("checkConsistency flags terminology drift, broken cross-references with nea
     (i) => i.kind === "term_mismatch" && i.found === "Customer Data" && i.expected === "Client Data",
   );
   assert.ok(termMismatch, "expected Customer Data -> Client Data mismatch");
+  assert.equal(
+    report.issues.filter((i) => i.kind === "term_mismatch" && i.found === "Customer" && i.clauseId === termMismatch.clauseId)
+      .length,
+    0,
+    "Customer Data must not also be flagged as the shorter Customer synonym",
+  );
   assert.equal(termMismatch.fixable, true);
   assert.ok(termMismatch.fixAction.after.includes("Client Data"));
 
@@ -136,6 +145,8 @@ test("checkConsistency flags terminology drift, broken cross-references with nea
   assert.equal(brokenRef.expected, "Section 14.4");
   assert.equal(brokenRef.fixable, true);
   assert.ok(brokenRef.fixAction.after.includes("Section 14.4"));
+  assert.ok(report.references.some((ref) => ref.status === "checked" && ref.text === "Section 1.1"));
+  assert.ok(report.references.some((ref) => ref.status === "broken" && ref.text === "Section 14.3"));
 
   const missingAudit = report.issues.find(
     (i) => i.kind === "missing_definition" && i.found === "Audit Logs",
@@ -264,6 +275,129 @@ test("3-mode review scope and hiddenRedlines isolate tracked edits, round deltas
   assert.equal(hidden.roundId, round.id);
   assert.equal(hidden.items[0].clauseId, "p2");
   assert.equal(hidden.items[0].tracking, "Untracked");
+});
+
+test("adoptDefinedTerms rewrites generic party and data names to the contract definitions", () => {
+  const doc = makeDoc([
+    'This Agreement is between Acme Inc. ("Customer") and Beta LLC ("Vendor").',
+    '1.1 "Customer Data" means all data submitted by Customer to Vendor.',
+    "2.1 Vendor shall process Customer Data.",
+  ]);
+  assert.equal(
+    adoptDefinedTerms(doc, "Client shall protect Client Data and Client's records. Provider remains liable."),
+    "Customer shall protect Customer Data and Customer's records. Vendor remains liable.",
+  );
+  assert.equal(adoptDefinedTerms(doc, "the client may audit"), "the client may audit");
+});
+
+test("deterministic redlines adopt defined terms with AI disabled", () => {
+  const doc = makeDoc([
+    { kind: "heading", text: "1. Definitions" },
+    'This Agreement is between Acme Inc. ("Customer") and Beta LLC ("Vendor").',
+    '1.1 "Customer Data" means all data submitted by Customer to Vendor.',
+    "All rights, title, and interest in the deliverables shall remain with Vendor. Each party retains all rights in materials it owned prior to this Agreement.",
+    "Customer shall defend and indemnify Vendor against third-party claims resulting from Customer's breach of this Agreement. The indemnified party shall promptly notify the indemnifying party of any such claim.",
+  ]);
+  const results = analyze(doc, { ...defaults, party: "Client" });
+  const ownership = results.find((row) => row.ruleId === "ownership" && row.clauseId);
+  assert.ok(ownership, "expected ownership finding on Vendor paper");
+  assert.equal(ownership.outcome, "Flagged");
+  assert.match(ownership.after, /shall transfer to Customer/);
+  assert.doesNotMatch(ownership.after, /\bClient\b/);
+
+  const indemnity = results.find((row) => row.ruleId === "indemnity" && row.clauseId);
+  assert.ok(indemnity, "expected indemnity finding on Customer/Vendor paper");
+  assert.equal(indemnity.outcome, "Flagged");
+  assert.match(indemnity.after, /Each party shall defend and indemnify the other party/);
+
+  const missing = missingPlaybookTerms(doc);
+  const payment = missing.find((row) => row.ruleId === "payment");
+  if (payment) {
+    assert.match(payment.insertion, /\bCustomer\b/);
+    assert.doesNotMatch(payment.insertion, /\bClient\b/);
+  } else {
+    assert.match(adoptDefinedTerms(doc, insertionText({ id: "payment" })), /\bCustomer shall pay\b/);
+  }
+
+  const ai = mergeFirstPass(
+    doc,
+    [],
+    [
+      {
+        clauseId: "p5",
+        start: 0,
+        end: doc.clauses[4].text.length,
+        quote: doc.clauses[4].text,
+        after: "Client shall defend and indemnify Provider against third-party claims resulting from Client's breach of this Agreement.",
+        reason: "Use the contract party names.",
+        priority: "Medium",
+        title: "Align indemnity parties",
+      },
+    ],
+  );
+  const finding = ai.find((row) => row.source === "ai");
+  assert.ok(finding);
+  assert.match(finding.after, /\bCustomer\b/);
+  assert.match(finding.after, /\bVendor\b/);
+  assert.doesNotMatch(finding.after, /\bClient\b/);
+  assert.doesNotMatch(finding.after, /\bProvider\b/);
+});
+
+test("first pass with AI off proposes Customer wording and consistency flags a later generic redline", () => {
+  let doc = create("defined-terms", {
+    title: "Customer Vendor MSA",
+    clauses: [
+      { id: "intro", kind: "p", text: 'This Agreement is between Acme Inc. ("Customer") and Beta LLC ("Vendor").' },
+      { id: "h1", kind: "heading", text: "1. Definitions" },
+      { id: "p1", kind: "p", text: '1.1 "Customer Data" means all data submitted by Customer to Vendor.' },
+      {
+        id: "p2",
+        kind: "p",
+        text: "All rights, title, and interest in the deliverables shall remain with Vendor. Each party retains all rights in materials it owned prior to this Agreement.",
+      },
+      { id: "p3", kind: "p", text: "Vendor shall keep Customer Data encrypted at rest." },
+      { id: "h14", kind: "heading", text: "14. Miscellaneous" },
+      { id: "p14", kind: "p", text: "14.1 Notices must follow Section 14.3." },
+      { id: "p144", kind: "p", text: "14.4 Survival. Section 1.1 survives termination." },
+    ],
+  });
+  doc = update(doc, { type: "run", settings: { ...doc.settings, party: "Client" }, expectedRevision: doc.revision }, "Alex");
+  const ownership = doc.changes.find((change) => change.ruleId === "ownership" && change.status === "proposed");
+  assert.ok(ownership, "AI-off first pass should still propose ownership wording");
+  assert.match(ownership.after, /Customer/);
+  assert.doesNotMatch(ownership.after, /\bClient\b/);
+
+  doc = update(
+    doc,
+    {
+      type: "propose",
+      clauseId: "p3",
+      after: "Vendor shall protect Client Data under Section 14.3.",
+      reason: "Introduce generic terms",
+      expectedRevision: doc.revision,
+    },
+    "Alex",
+  );
+  const report = checkConsistency(doc);
+  assert.ok(report.issues.some((issue) => issue.kind === "term_mismatch" && issue.found === "Client Data"));
+  assert.equal(
+    report.issues.filter((issue) => issue.kind === "term_mismatch" && issue.found === "Client").length,
+    0,
+  );
+  assert.ok(report.issues.some((issue) => issue.kind === "broken_cross_reference" && issue.found === "Section 14.3"));
+  assert.ok(report.references.some((ref) => ref.status === "checked" && ref.text === "Section 1.1"));
+
+  const dataIssue = report.issues.find((issue) => issue.found === "Client Data");
+  doc = update(
+    doc,
+    { type: "applyConsistencyFix", issueId: dataIssue.id, expectedRevision: doc.revision },
+    "Alex",
+    "reviewer",
+  );
+  const fixed = doc.changes.find((change) => change.clauseId === "p3" && change.status === "proposed");
+  assert.ok(fixed);
+  assert.match(fixed.after, /Customer Data/);
+  assert.doesNotMatch(fixed.after, /Client Data/);
 });
 
 test("HTTP /api/consistency and applyConsistencyFix enforce permissions and return reports", async (t) => {

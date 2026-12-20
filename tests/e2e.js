@@ -115,6 +115,48 @@ async function checkMixedReturn(page) {
   return returned.id;
 }
 
+async function checkDefinedTermConsistency(page) {
+  const imported = await post("action?id=sample", {
+    author: "Review lead",
+    action: {
+      type: "import",
+      doc: {
+        title: "Defined-term consistency MSA",
+        clauses: [
+          { id: "intro", kind: "p", text: 'This Agreement is between Acme Inc. ("Customer") and Beta LLC ("Vendor").' },
+          { id: "h1", kind: "heading", text: "1. Definitions" },
+          { id: "p1", kind: "p", text: '1.1 "Customer Data" means all data submitted by Customer to Vendor.' },
+          {
+            id: "p2",
+            kind: "p",
+            text: "Vendor shall keep Client Data encrypted at rest.",
+          },
+          { id: "h14", kind: "heading", text: "14. Miscellaneous" },
+          { id: "p14", kind: "p", text: "14.1 Notices must follow Section 14.3 and Section 1.1." },
+          { id: "p144", kind: "p", text: "14.4 Survival. Section 1.1 survives termination." },
+        ],
+      },
+    },
+  });
+  await page.goto(`${origin}/?id=${imported.id}`);
+  await visible(page.getByText("Defined-term consistency MSA"));
+  await page.getByRole("button", { name: /^Checks/ }).click();
+  await visible(page.getByRole("heading", { name: "Consistency QA" }));
+  await visible(page.getByText("Use defined term “Customer Data” instead of “Client Data”"));
+  await visible(page.getByText("Broken cross-reference: Section 14.3"));
+  await visible(page.getByText(/Section 1\.1 · Checked/).first());
+  await page.getByRole("button", { name: "Replace with “Customer Data”" }).click();
+  const card = page.locator("#card-p2");
+  await visible(card);
+  if (await card.locator(".issueSummary").count()) await card.locator(".issueSummary").click();
+  await card.getByRole("button", { name: "Track edit" }).click();
+  await page.locator("#clause-p2").scrollIntoViewIfNeeded();
+  const updated = await page.locator("#clause-p2").innerText();
+  assert.match(updated, /Customer Data/);
+  assert.doesNotMatch(updated, /Client Data/);
+  console.log("Defined-term consistency inspector, checked reference, and apply fix ✓");
+}
+
 async function checkRenewalEvidence() {
   const page = await open(origin, 1440, 900);
   await page.getByRole("link", { name: "Ask Quill", exact: true }).click();
@@ -392,6 +434,7 @@ try {
     await click(a, `Obligation: ${vanguard.title}`);
     const exact = a.locator('[data-obligation-id="obl-demo-item-bank-renewal"]');
     await visible(exact);
+    await a.waitForFunction(() => document.querySelectorAll("[data-obligation-id]").length === 1);
     assert.equal(await a.locator("[data-obligation-id]").count(), 1);
     await visible(exact.locator("details[open]"));
     await a.reload();
@@ -417,6 +460,7 @@ try {
     await a.goto(`${origin}/?view=obligations&obligationId=obl-demo-item-bank-renewal`);
     await visible(exact);
     assert.equal(new URL(a.url()).searchParams.get("id"), "demo-item-bank");
+    await a.waitForFunction(() => document.querySelectorAll("[data-obligation-id]").length === 1);
     assert.equal(await a.locator("[data-obligation-id]").count(), 1);
     const pending = (await (await fetch(`${origin}/api/approvals/board`)).json()).columns
       .flatMap((column) => column.items)
@@ -861,6 +905,7 @@ try {
   await noOverflow(b);
   await click(dialog(b), "Close");
   console.log("Mobile review panel ✓");
+  await checkDefinedTermConsistency(a);
   await checkIntake(a);
   const mixedId = await checkMixedReturn(a);
   await checkReviewExceptions(a, mixedId);

@@ -1,4 +1,5 @@
 import { claimedAdvice } from "./brief.js";
+import { adoptDefinedTerms } from "./consistency.js";
 import { analyze, defaults } from "./review.js";
 import {
   evaluatePlaybook,
@@ -125,7 +126,7 @@ export function missingPlaybookTerms(doc, playbook, settings = doc.settings || {
           title: row.title,
           outcome: "Missing",
           reason: "No matching language found for this playbook rule. A miss is a lead, not proof the term is absent.",
-          insertion: insertionText(rule, settings),
+          insertion: adoptDefinedTerms(doc, insertionText(rule, settings)),
           priority: row.priority,
         };
       });
@@ -140,7 +141,7 @@ export function missingPlaybookTerms(doc, playbook, settings = doc.settings || {
         title: row.title,
         outcome: "Missing",
         reason: row.reason,
-        insertion: insertionText(rule, settings),
+        insertion: adoptDefinedTerms(doc, insertionText(rule, settings)),
         priority: row.priority,
       };
     });
@@ -486,7 +487,8 @@ export function insertMissingClause(doc, action, author, version) {
   const missing = missingPlaybookTerms(doc, playbook, doc.settings);
   const finding = missing.find((row) => row.ruleId === action.ruleId) || missing.find((row) => row.id === action.id);
   if (!finding) fail("No missing playbook term matches this insertion.");
-  const after = text(action.after, 100000) && action.after.trim() ? action.after.trim() : finding.insertion;
+  const drafted = text(action.after, 100000) && action.after.trim() ? action.after.trim() : finding.insertion;
+  const after = adoptDefinedTerms(doc, drafted);
   if (!after) fail("Provide insertion wording.");
   const occupied = doc.changes.some(
     (change) => ["tracked", "proposed"].includes(change.status) && change.after === after && change.before === "",
@@ -555,7 +557,7 @@ export function applyRewrite(doc, action, author, version, aiAfter) {
   const live = doc.changes.find((change) => change.clauseId === paragraph.id && ["tracked", "proposed"].includes(change.status));
   if (live?.status === "tracked") fail("Accept or reject this change before rewriting.", 409);
   if (live?.escalated || live?.conflict) fail("Resolve the existing revision in this paragraph first.", 409);
-  const after = rewriteAfter(paragraph, action.instruction, aiAfter || action.after);
+  const after = adoptDefinedTerms(doc, rewriteAfter(paragraph, action.instruction, aiAfter || action.after));
   if (!after || after === paragraph.text) fail("Change some text before proposing.");
   const change = {
     ...live,
