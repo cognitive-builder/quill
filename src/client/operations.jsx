@@ -2,6 +2,9 @@ import { useEffect, useState } from "react";
 import { CalendarClock, BarChart3, ShieldCheck, Webhook, Download, Check, Terminal } from "lucide-react";
 import { response, useDesk } from "./ui.jsx";
 import { taskRoute } from "./navigation.js";
+import Assignment from "./assignment.jsx";
+import { accountLabel } from "./insights-data.js";
+import { mayDecide } from "../domain/assignments.js";
 
 const CLAUSE_LABELS = {
   liability: "Liability",
@@ -151,11 +154,14 @@ function InvoiceDate({ item, busy, update }) {
 }
 
 function OperationsPanel({ tab }) {
-  const { doc, openDoc, toast, role, route, navigate } = useDesk();
+  const desk = useDesk();
+  const { doc, openDoc, toast, role, protectedMode, route, navigate } = desk;
   const target = tab === "obligations" && route.obligationId;
   const renewals = !target && route.filter === "renewals";
   const matter = tab === "obligations" && (target || route.filter === "matter");
-  const endpoint = matter ? `${ENDPOINTS[tab]}?docId=${encodeURIComponent(doc.id)}` : ENDPOINTS[tab];
+  const endpoint = matter ? `${ENDPOINTS[tab]}?docId=${encodeURIComponent(doc.id)}`
+    : protectedMode && !renewals && tab === "obligations" ? `${ENDPOINTS[tab]}?contextId=${encodeURIComponent(doc.id)}`
+    : ENDPOINTS[tab];
   const [data, setData] = useState(null);
   const [error, setError] = useState("");
   const [revision, setRevision] = useState(0);
@@ -163,6 +169,9 @@ function OperationsPanel({ tab }) {
   const [whLabel, setWhLabel] = useState("ERP / Slack Relay");
   const [busy, setBusy] = useState(false);
   const refresh = () => setRevision((n) => n + 1);
+  const canUpdate = (item) => mayDecide(desk, item.ownerUsername);
+  const canExtract = doc && (!protectedMode || data?.canExtract);
+  const [confirmId, confirm] = useState(null);
 
   useEffect(() => {
     const controller = new AbortController();
@@ -187,7 +196,9 @@ function OperationsPanel({ tab }) {
       });
       refresh();
       const review = data.extracted.filter((o) => o.needsReview).length;
-      toast(`${data.extracted.length} obligations · ${data.watch?.scheduledTimers.length || 0} reminders${review ? ` · ${review} need review` : ""}`);
+      const count = data.extracted.length;
+      const timers = data.watch?.scheduledTimers.length || 0;
+      toast(`${count} obligation${count === 1 ? "" : "s"} · ${timers} reminder${timers === 1 ? "" : "s"}${review ? ` · ${review} need review` : ""}`);
     } catch (e) {
       toast(e.message);
     } finally {
@@ -196,6 +207,7 @@ function OperationsPanel({ tab }) {
   }
 
   async function updateObligation(obligationId, fields) {
+    confirm(null);
     setBusy(true);
     try {
       await response("/api/v1/obligations", {
@@ -207,7 +219,25 @@ function OperationsPanel({ tab }) {
       toast(fields.status ? `Obligation marked ${fields.status}` : "Payment deadline updated");
     } catch (err) {
       toast(err.message);
+      refresh();
     } finally {
+      setBusy(false);
+    }
+  }
+
+  async function assignObligation(item, change) {
+    setBusy(true);
+    try {
+      await response(`/api/assignments?id=${encodeURIComponent(item.docId)}`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ kind: "obligation", obligationId: item.id, ...change }),
+      });
+      toast("Obligation owner updated");
+    } catch (err) {
+      toast(err.message);
+    } finally {
+      refresh();
       setBusy(false);
     }
   }
@@ -258,17 +288,17 @@ function OperationsPanel({ tab }) {
             ) : <div className="clmCard tinted">
               <div className="clmCardHead">
                 <strong>Post-Signature Obligations &amp; Renewal Alerts</strong>
-                <button
+                {canExtract && <button
                   type="button"
                   className="primary"
-                  disabled={busy || role === "viewer" || !doc}
+                  disabled={busy}
                   onClick={extractForCurrentDoc}
                 >
                   <CalendarClock size={14} /> Extract &amp; Schedule Watch
-                </button>
+                </button>}
               </div>
               <p className="clmSub" style={{ margin: 0 }}>
-                All contracts · Extract and schedule applies to <strong>{doc.title}</strong>.
+                All contracts · {canExtract ? "Extract and schedule applies to" : "Only the matter or workspace owner can extract obligations for"} <strong>{doc.title}</strong>.
               </p>
             </div>}
 
@@ -308,7 +338,13 @@ function OperationsPanel({ tab }) {
                   {data.monthlyCommitments.map((m) => (
                     <div className="clmKpi" key={m.month}>
                       <small>{m.month}</small>
-                      <div className="kpiVal">${m.totalCommitmentUsd.toLocaleString("en-US")}</div>
+                      <div className="kpiVal">{m.totalCommitmentUsd === null ? "—" : `$${m.totalCommitmentUsd.toLocaleString("en-US")}`}</div>
+                      {m.unknownValueCount > 0 && (
+                        <span className="kpiMeta">
+                          {m.knownValueUsd ? `$${m.knownValueUsd.toLocaleString("en-US")} known · ` : ""}
+                          {m.unknownValueCount} without a confirmed amount
+                        </span>
+                      )}
                       <span className="kpiMeta">
                         {m.renewalCount} renewal(s) · {m.autoRenewalCount} auto-renew
                       </span>
@@ -345,12 +381,25 @@ function OperationsPanel({ tab }) {
                           </span>
                         </div>
                         <div className="clmSub" style={{ marginTop: 3 }}>{o.summary}</div>
-                        {o.owner && <div className="clmSub">Owner: {o.owner}</div>}
+                        <div className="clmSub">Owner: {accountLabel(o.owner, o.ownerUsername)}</div>
+                        {!canUpdate(o) && (
+                          <div className="clmSub">
+                            {o.ownerUsername ? `Only @${o.ownerUsername} can update this obligation.`
+                              : "A workspace owner must assign this obligation before it can be updated."}
+                          </div>
+                        )}
+                        <Assignment key={o.ownerUsername} accounts={data.accounts} current={o.ownerUsername}
+                          label="Obligation owner" busy={busy} onAssign={(change) => assignObligation(o, change)} />
                         {o.citation?.quote && <details open={!!target} className="clmSub"><summary>Source clause</summary>{o.citation.quote}</details>}
-                        {role !== "viewer" && o.paymentDays && ["open", "in_progress"].includes(o.status) && (
+                        {canUpdate(o) && o.paymentDays && ["open", "in_progress"].includes(o.status) && (
                           <InvoiceDate key={o.paymentStartDate} item={o} busy={busy} update={updateObligation} />
                         )}
                       </div>
+                      {!matter && protectedMode && role === "owner" && (
+                        <button type="button" className="outline" onClick={() => navigate(...taskRoute("obligation", o.docId, o.id))}>
+                          Manage
+                        </button>
+                      )}
                       <button
                         type="button"
                         className="outline"
@@ -359,17 +408,23 @@ function OperationsPanel({ tab }) {
                       >
                         Open
                       </button>
-                      {role !== "viewer" && (
+                      {canUpdate(o) && (confirmId === o.id ? (
+                        <div className="completionCheck" role="group" aria-label="Confirm completion">
+                          <span>Complete this obligation and stop its reminders?</span>
+                          <button type="button" disabled={busy} onClick={() => confirm(null)}>Cancel</button>
+                          <button type="button" className="primary" disabled={busy}
+                            onClick={() => updateObligation(o.id, { status: "completed" })}>Confirm completion</button>
+                        </div>
+                      ) : (
                         <button
                           type="button"
                           className="outline"
                           disabled={busy}
-                          style={{ padding: "5px 10px", fontSize: 12 }}
-                          onClick={() => updateObligation(o.id, { status: o.status === "completed" ? "open" : "completed" })}
+                          onClick={() => o.status === "completed" ? updateObligation(o.id, { status: "open" }) : confirm(o.id)}
                         >
                           <Check size={13} /> {o.status === "completed" ? "Reopen" : "Complete"}
                         </button>
-                      )}
+                      ))}
                     </div>
                   ))}
                 </div>

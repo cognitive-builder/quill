@@ -101,12 +101,13 @@ export function isOpenApproval(step) {
   return step.status !== "approved" && step.status !== "superseded";
 }
 
-export function checkActivationGate(doc, { approvals = doc?.approvals, attachments = [], verifiedMetadata = false } = {}) {
+export function checkActivationGate(doc, { approvals = doc?.approvals, attachments = [], verifiedMetadata } = {}) {
   const hygiene = checkHygiene(doc, { attachments });
   const consistency = checkConsistency(doc);
   const openApprovals = (approvals || []).filter(isOpenApproval);
   const highConsistency = consistency.issues.filter((i) => i.severity === "high");
-  const hasMetadata = Boolean(verifiedMetadata || doc?.lifecycle?.activationGate?.verifiedMetadata || (doc?.businessUnitId && doc?.vendorId));
+  // An explicit registry check takes precedence over an old gate snapshot.
+  const hasMetadata = verifiedMetadata ?? Boolean(doc?.lifecycle?.activationGate?.verifiedMetadata || (doc?.businessUnitId && doc?.vendorId));
   const blockers = [];
   if (!hasMetadata) blockers.push("Verify Business Unit, Vendor, and Deal Metadata before activation.");
   if (!hygiene.passed) blockers.push(`Resolve ${hygiene.summary.total} pre-signature hygiene issue(s).`);
@@ -141,7 +142,7 @@ export function transitionLifecycle(
     policy = {},
     approvals = doc?.approvals,
     attachments = [],
-    verifiedMetadata = false,
+    verifiedMetadata,
     overrideGate = false,
   } = {},
 ) {

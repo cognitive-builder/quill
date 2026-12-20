@@ -607,7 +607,7 @@ function ContractsTable({ rows, sort, direction, update }) {
                   <span className="insIcon ins-blue"><FileText /></span>
                   <span>
                     <strong>{d.title}</strong>
-                    <small>{d.vendorName || d.vendorId || "No vendor"}</small>
+                    <small>{d.vendorName || d.vendorId || "No vendor"}{d.vendorSource === "inferred" && " · Inferred"}</small>
                     {d.uncapped && <small>Review unlimited liability wording</small>}
                     <MatchDetail doc={d} route={route} />
                   </span>
@@ -720,7 +720,7 @@ function WorkRow({ item }) {
   const { type, doc, title, owner, due, overdue, soon, days } = item;
   const { icon: Icon, tone, link } = workTypes[type];
   const dueLabel = overdue ? (due ? "Overdue" : "Past SLA") : days === 0 ? "Due today" :
-    days === 1 ? "Due tomorrow" : soon ? `Due in ${days} days` : due ? "Due" : label(doc.stage);
+    days === 1 ? "Due tomorrow" : soon ? `Due in ${days} days` : due ? "Due" : item.undatedLabel || label(doc.stage);
   function open() {
     navigate(...item.target);
   }
@@ -741,10 +741,10 @@ function WorkRow({ item }) {
 }
 
 export function MyWork() {
-  const { name, route, navigate } = useDesk();
+  const { name, username, route, navigate } = useDesk();
   const { data, refresh } = useInsights();
   const all = useMemo(() => workItems(data?.docs || []), [data]);
-  const mine = assignedTo(all, name);
+  const mine = assignedTo(all, name, username);
   const scope = route.scope === "all" ? "all" : "me";
   const type = Object.hasOwn(workTypes, route.type) ? route.type : "";
   const [when, , , , predicate] = workFilters.find(([id]) => id === route.when) || workFilters[0];

@@ -12,7 +12,10 @@ import {
   Workflow,
 } from "lucide-react";
 import { response, shortTime, useDesk } from "./ui.jsx";
+import Assignment from "./assignment.jsx";
+import { accountLabel } from "./insights-data.js";
 import { locationFor, taskRoute } from "./navigation.js";
+import { managesMatter, mayDecide } from "../domain/assignments.js";
 import { STATE_LABELS } from "../domain/lifecycle.js";
 import { resolveEffectivePolicy } from "../domain/vendors.js";
 import "./workflow-pages.css";
@@ -37,6 +40,8 @@ const words = (value) =>
 const reason = (text) =>
   text?.replaceAll("Auto-route triggered: ", "").replaceAll(">=", "≥").replaceAll(" -> ", " → ");
 const matterName = (title) => title?.replace(/ \((Kickout -> Review Desk|< \$50k Paper Deflection)\)$/, "");
+const decisionBy = (step) => step.assigneeUsername && step.assigneeUsername === step.decidedBy
+  ? accountLabel(step.assignee, step.assigneeUsername) : step.decidedBy;
 
 // Keep workspace views independent of the selected matter and of unrelated endpoints.
 function useResource(path, revision) {
@@ -212,7 +217,7 @@ function Board({ revision }) {
                   <h3>{col.approverLabel}</h3>
                   <span className="clmTabBadge">{visible.length}</span>
                 </div>
-                {col.assignee && <span className="clmSub">{col.assignee}</span>}
+                {col.assignee && <span className="clmSub">{accountLabel(col.assignee, col.assigneeUsername)}</span>}
                 {visible.map((item) => (
                   <a
                     key={`${item.reviewId}:${item.stepId}`}
@@ -229,7 +234,7 @@ function Board({ revision }) {
                       <ArrowRight />
                     </span>
                     <span className="clmSub">{reason(item.logicCondition)}</span>
-                    {!col.assignee && <span className="clmSub">{item.assignee || "Unassigned"}</span>}
+                    {!col.assignee && <span className="clmSub">{accountLabel(item.assignee, item.assigneeUsername)}</span>}
                     {item.slaDueAt && <span className="clmSub">Due {shortTime(item.slaDueAt)}</span>}
                     <span className="clmCardHead">
                       <Status status={item.status} />
@@ -249,7 +254,8 @@ function Board({ revision }) {
 }
 
 function Matter({ id, revision, tab }) {
-  const { role, toast, route, navigate } = useDesk();
+  const desk = useDesk();
+  const { role, protectedMode, toast, route, navigate } = desk;
   const query = `?id=${encodeURIComponent(id)}`;
   const approvals = useResource("/api/approvals" + query, revision);
   const lifecycle = useResource("/api/lifecycle" + query, revision);
@@ -264,6 +270,8 @@ function Matter({ id, revision, tab }) {
   const visible = route.stepId ? steps.filter((s) => s.id === route.stepId) : steps;
   const previous = approvals.data.approvals.filter((s) => s.status === "superseded" && s.decidedAt);
   const open = steps.filter((s) => s.status !== "approved");
+  const { accounts, owner, ownerUsername } = approvals.data;
+  const manages = managesMatter(desk, ownerUsername);
   // GET previews current rules. Decisions and reminders can only target saved steps.
   const saved = board.data.columns.flatMap((c) => c.items).filter((item) => item.reviewId === id);
   const needsRouting =
@@ -281,7 +289,10 @@ function Matter({ id, revision, tab }) {
         body: JSON.stringify(payload),
       });
     try {
-      await post(endpoint, body);
+      const result = await post(endpoint, body);
+      if (endpoint === "assignments" && route.stepId && result.stepId) {
+        navigate(...taskRoute("approval", id, result.stepId));
+      }
       toast(message);
     } catch (e) {
       toast(e.message);
@@ -302,7 +313,20 @@ function Matter({ id, revision, tab }) {
           {error}
         </p>
       )}
-      {!canEdit && <p className="clmSub">View only · Reviewers and owners can update this matter.</p>}
+      {!manages && <p className="clmSub">Only the matter or workspace owner can update routing and lifecycle details.</p>}
+      {protectedMode && (
+        <div className="clmCard">
+          {accounts ? (
+            <Assignment key={ownerUsername} accounts={accounts} current={ownerUsername} label="Matter owner"
+              busy={busy} onAssign={(change) => run("assignments", { kind: "matter", ...change }, "Matter owner updated")}
+              warning="This changes the matter owner only. Existing obligations and approval assignments stay with their current owners." />
+          ) : (
+            <span className="clmSub">
+              Matter owner: {accountLabel(owner, ownerUsername)}. Only workspace owners can change assignments.
+            </span>
+          )}
+        </div>
+      )}
       {tab === "approvals" ? (
         <>
           <div className="clmCardHead">
@@ -313,7 +337,7 @@ function Matter({ id, revision, tab }) {
                 {steps.length - open.length} approved
               </p>
             </div>
-            {canEdit && (
+            {manages && (
               <button
                 type="button"
                 className={needsRouting ? "primary" : "outline"}
@@ -326,15 +350,13 @@ function Matter({ id, revision, tab }) {
           </div>
           {needsRouting && (
             <p className="wpNotice">
-              The current requirements differ from the board. A reviewer must save routing before decisions
-              can be recorded.
+              The current requirements differ from the board. The matter or workspace owner must save routing
+              before decisions can be recorded.
             </p>
           )}
           {route.stepId && (
             <div className="clmCardHead">
-              <span className="clmSub" role="status">
-                {visible.length ? "Showing the linked decision." : "This decision was replaced or is no longer available."}
-              </span>
+              {!visible.length && <span className="clmSub" role="status">This decision was replaced or is no longer available.</span>}
               <button type="button" onClick={() => navigate("approvals", { id, tab: "approvals" })}>
                 Show all steps
               </button>
@@ -347,7 +369,8 @@ function Matter({ id, revision, tab }) {
             </div>
           )}
           {visible.map((step) => (
-            <Decision key={step.id} step={step} {...controls} canEdit={canEdit && !needsRouting} />
+            <Decision key={step.id} step={step} {...controls} canEdit={canEdit && !needsRouting}
+              accounts={accounts} ownerUsername={ownerUsername} />
           ))}
           {previous.length > 0 && (
             <details className="clmCard">
@@ -356,7 +379,7 @@ function Matter({ id, revision, tab }) {
               {previous.map((step) => (
                 <p key={step.id}>
                   {step.approverLabel} · v{step.revision} · {words(step.previousStatus || step.status)}
-                  {" · "}{step.decidedBy} · {shortTime(step.decidedAt)}
+                  {" · "}{decisionBy(step)} · {shortTime(step.decidedAt)}
                   {step.decisionNote && ` · ${step.decisionNote}`}
                 </p>
               ))}
@@ -369,16 +392,24 @@ function Matter({ id, revision, tab }) {
           data={lifecycle.data}
           approvalsOpen={open.length > 0 || needsRouting}
           {...controls}
+          canEdit={manages}
         />
       )}
     </>
   );
 }
 
-function Decision({ step, canEdit, busy, run }) {
+function Decision({ step, canEdit, busy, run, accounts, ownerUsername }) {
+  const desk = useDesk();
+  const { protectedMode } = desk;
   const [note, setNote] = useState("");
   const pending = step.status === "pending";
   const revision = step.status === "revision_requested";
+  const assigned = Boolean(step.assigneeUsername);
+  const mine = mayDecide(desk, step.assigneeUsername);
+  const canDecide = canEdit && mine;
+  const canRemind = canEdit && pending && (!protectedMode ||
+    (assigned && (mine || managesMatter(desk, ownerUsername))));
   const decide = (decision) =>
     run(
       "approvals",
@@ -389,14 +420,25 @@ function Decision({ step, canEdit, busy, run }) {
     <article className="clmCard" data-step-id={step.id} aria-label={step.approverLabel}>
       <div className="clmCardHead">
         <h3>
-          {step.approverLabel} · {step.assignee}
+          {step.approverLabel} · {accountLabel(step.assignee, step.assigneeUsername)}
         </h3>
         <Status status={step.status} />
       </div>
       <p>{reason(step.logicCondition)}</p>
+      {step.status !== "approved" && <Assignment accounts={accounts} current={step.assigneeUsername} label={`${step.approverLabel} approver`}
+        busy={busy} warning="Reassignment replaces this request and any dependent decisions. Previous decisions remain in the history."
+        onAssign={(change) => run("assignments", {
+          kind: "approval", stepId: step.id, expectedStatus: step.status, ...change,
+        }, "Approver updated")} />}
+      {protectedMode && !assigned && (
+        <p className="clmSub">A workspace owner must assign an approver before a decision can be recorded.</p>
+      )}
+      {protectedMode && assigned && !mine && (pending || revision) && (
+        <p className="clmSub">Only @{step.assigneeUsername} can record a decision on this step.</p>
+      )}
       {step.decidedBy ? (
         <p className="clmSub">
-          {step.decidedBy} · {shortTime(step.decidedAt)}
+          {decisionBy(step)} · {shortTime(step.decidedAt)}
           {step.decisionNote && ` · ${step.decisionNote}`}
         </p>
       ) : (
@@ -407,7 +449,7 @@ function Decision({ step, canEdit, busy, run }) {
           Revise the terms in Review and re-evaluate routing, or explain why the current terms now meet the request.
         </p>
       )}
-      {canEdit && (pending || revision) && (
+      {canDecide && (pending || revision) && (
         <div className="wpActions">
           <input
             aria-label={`Decision note for ${step.approverLabel}`}
@@ -423,13 +465,14 @@ function Decision({ step, canEdit, busy, run }) {
           {pending && <button type="button" className="outline" disabled={busy} onClick={() => decide("revision_requested")}>
             <RotateCcw /> Request revision
           </button>}
-          {pending && <button
-            type="button"
-            disabled={busy}
-            onClick={() => run("approvals", { type: "nudge", stepId: step.id }, "Reminder logged · No email sent")}
-          >
+        </div>
+      )}
+      {canRemind && (
+        <div className="wpActions">
+          <button type="button" disabled={busy}
+            onClick={() => run("approvals", { type: "nudge", stepId: step.id }, "Reminder logged · No email sent")}>
             <Bell /> Log reminder ({step.nudgeCount || 0})
-          </button>}
+          </button>
         </div>
       )}
     </article>
@@ -450,7 +493,8 @@ function Lifecycle({ id, data, approvalsOpen, canEdit, busy, run }) {
   const units = useResource("/api/business-units");
   const vendors = useResource("/api/vendors");
   const [unit, setUnit] = useState(data.businessUnit?.id || "");
-  const [vendor, setVendor] = useState(data.vendor?.id || "");
+  const inferred = data.vendorSource === "inferred" ? data.vendor : null;
+  const [vendor, setVendor] = useState(inferred ? "" : data.vendor?.id || "");
   const [value, setValue] = useState(data.dealVariables?.contractValueUsd ?? "");
   const { lifecycle, gate } = data;
   const { state } = lifecycle;
@@ -553,13 +597,18 @@ function Lifecycle({ id, data, approvalsOpen, canEdit, busy, run }) {
             <label>
               Vendor
               <select value={vendor} disabled={disabled} onChange={(e) => setVendor(e.target.value)}>
-                <option value="">Unassigned</option>
+                <option value="">{inferred ? `Matched: ${inferred.legalName}` : "Match from contract"}</option>
                 {vendors.data.map((v) => (
                   <option key={v.id} value={v.id}>
                     {v.legalName} · Risk {v.riskScore} ({v.criticality})
                   </option>
                 ))}
               </select>
+              {inferred && !vendor && (
+                <span className="clmSub">
+                  {inferred.legalName} was matched from the contract for approval routing. Select the vendor to confirm it for activation.
+                </span>
+              )}
             </label>
             <label>
               Contract value (USD)

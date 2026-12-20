@@ -1331,7 +1331,58 @@ dialog.wide .modalTitle h2 {
   flex-wrap: wrap;
   overflow-wrap: anywhere;
 }
+.accountAssignment {
+  display: flex;
+  align-items: end;
+  flex-wrap: wrap;
+  gap: 10px;
+  min-width: 0;
+  max-width: 34rem;
+  margin-block: 6px;
+}
+.accountAssignment label {
+  display: grid;
+  flex: 1 1 190px;
+  min-width: 0;
+  gap: 5px;
+  font-size: 12.5px;
+  color: #44516a;
+  font-weight: 560;
+}
+.accountAssignment select,
+.accountAssignment button,
+.clmFeedRow[data-obligation-id] > button {
+  min-width: 0;
+  min-height: 40px;
+}
+.accountAssignment button {
+  min-width: 104px;
+}
+.completionCheck {
+  display: flex;
+  flex-basis: 100%;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px;
+  padding-top: 10px;
+  border-top: 1px solid #e1e6ef;
+}
+.completionCheck span {
+  flex: 1 1 210px;
+}
+.accountAssignment select {
+  text-overflow: ellipsis;
+  width: 100%;
+}
+.accountAssignment p {
+  flex-basis: 100%;
+  margin: 0;
+}
 @media (max-width: 720px) {
+  .accountAssignment select,
+  .accountAssignment button {
+    min-height: 44px;
+  }
   .clmFeedRow[data-obligation-id] > div {
     flex-basis: 100% !important;
   }

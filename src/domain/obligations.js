@@ -115,7 +115,7 @@ export function extractObligations(doc, { now = new Date() } = {}) {
       dueDate: isoDate(deadline),
       alertAt: addDaysUtc(deadline, -30)?.toISOString() ?? null,
       noticeDays,
-      contractValueUsd: metrics.contractValueUsd || 0,
+      contractValueUsd: metrics.contractValueUsd,
       owner: doc.owner || doc.lifecycle?.owner || "Legal Operations",
       status: "open",
       citation: noticeCitation || citation,
@@ -142,7 +142,7 @@ export function extractObligations(doc, { now = new Date() } = {}) {
           paymentDays: days,
           paymentTrigger: trigger,
           needsReview: !days,
-          contractValueUsd: metrics.contractValueUsd || 0,
+          contractValueUsd: metrics.contractValueUsd,
           owner: "Accounts Payable",
           status: "open",
           citation,
@@ -173,7 +173,7 @@ export function extractObligations(doc, { now = new Date() } = {}) {
       summary: `Mandatory incident notification SLA: "${breachCit.quote.trim()}"`,
       dueDate: null,
       alertAt: null,
-      contractValueUsd: metrics.contractValueUsd || 0,
+      contractValueUsd: metrics.contractValueUsd,
       owner: "InfoSec & Privacy",
       status: "open",
       citation: breachCit,
@@ -203,7 +203,7 @@ export function extractObligations(doc, { now = new Date() } = {}) {
       summary: `Ongoing compliance/audit obligation: "${auditCit.quote.trim()}"`,
       dueDate: isoDate(annualCheck),
       alertAt: addDaysUtc(annualCheck, -30)?.toISOString() ?? null,
-      contractValueUsd: metrics.contractValueUsd || 0,
+      contractValueUsd: metrics.contractValueUsd,
       owner: "Vendor Management",
       status: "open",
       citation: auditCit,
@@ -226,7 +226,7 @@ export function extractObligations(doc, { now = new Date() } = {}) {
       summary: `Exit obligation on termination: "${delCit.quote.trim()}"`,
       dueDate: null,
       alertAt: null,
-      contractValueUsd: metrics.contractValueUsd || 0,
+      contractValueUsd: metrics.contractValueUsd,
       owner: "Legal Operations",
       status: "open",
       citation: delCit,
@@ -234,6 +234,14 @@ export function extractObligations(doc, { now = new Date() } = {}) {
     });
   }
 
+  // In a protected workspace new duties go to the matter's account. Demo
+  // departments and imported labels never confer responsibility on a user.
+  if (Object.hasOwn(doc, "ownerUsername")) {
+    for (const item of items) {
+      item.ownerUsername = doc.ownerUsername;
+      item.owner = doc.ownerUsername ? doc.owner : null;
+    }
+  }
   return items;
 }
 
@@ -247,7 +255,11 @@ export function reconcileObligations(doc, existing, options) {
     current.delete(next.id);
     if (["completed", "waived"].includes(old.status)) return old;
     const merged = { ...next, status: old.status, owner: old.owner ?? next.owner, createdAt: old.createdAt };
-    for (const key of ["note", "updatedAt", "updatedBy", "ownerUsername"]) {
+    if ("ownerUsername" in old || "ownerUsername" in next) {
+      merged.ownerUsername = old.ownerUsername ?? null;
+      merged.owner = merged.ownerUsername ? old.owner : null;
+    }
+    for (const key of ["note", "updatedAt", "updatedBy"]) {
       if (Object.hasOwn(old, key)) merged[key] = old[key];
     }
     return old.paymentStartDate && old.paymentTrigger === next.paymentTrigger
@@ -259,6 +271,12 @@ export function reconcileObligations(doc, existing, options) {
     extracted,
     obligations: [...existing.filter((o) => o.docId !== doc.id), ...retained, ...extracted],
   };
+}
+
+// Older extracted rows encoded “unknown” as zero. Only positive amounts
+// can currently be recorded or established by the deal parser.
+function knownValue({ contractValueUsd: value }) {
+  return Number.isFinite(value) && value > 0 ? value : null;
 }
 
 export function evaluateStandingAlerts(
@@ -274,7 +292,8 @@ export function evaluateStandingAlerts(
     for (const rule of rules) {
       if (!rule.enabled) continue;
       if (rule.category !== obl.category) continue;
-      if ((obl.contractValueUsd || 0) < (rule.minValueUsd || 0)) continue;
+      const amount = knownValue(obl);
+      if ((amount ?? 0) < (rule.minValueUsd || 0)) continue;
 
       const dueMs = Date.parse(`${obl.dueDate}T00:00:00Z`);
       const daysUntilDue = Number.isFinite(dueMs) ? Math.ceil((dueMs - nowMs) / 86_400_000) : null;
@@ -291,12 +310,12 @@ export function evaluateStandingAlerts(
           category: obl.category,
           dueDate: obl.dueDate,
           daysUntilDue,
-          contractValueUsd: obl.contractValueUsd || 0,
+          contractValueUsd: amount,
           notifyRoles: rule.notifyRoles || [],
           urgency: daysUntilDue !== null && daysUntilDue <= 7 ? "critical" : "warning",
           message:
             obl.category === "renewal"
-              ? `In time to say no: ${obl.title} opt-out deadline is ${obl.dueDate} (${daysUntilDue}d remaining; $${(obl.contractValueUsd || 0).toLocaleString("en-US")}).`
+              ? `In time to say no: ${obl.title} opt-out deadline is ${obl.dueDate} (${daysUntilDue}d remaining; ${amount === null ? "value unknown" : `$${amount.toLocaleString("en-US")}`}).`
               : `${rule.name}: ${obl.title} — ${obl.summary}`,
         });
       }
@@ -349,7 +368,8 @@ export function buildMonthlyCommitments(obligations = []) {
     if (!/^\d{4}-\d{2}$/.test(ym)) continue;
     const entry = buckets.get(ym) || {
       month: ym,
-      totalCommitmentUsd: 0,
+      knownValueUsd: 0,
+      unknownValueCount: 0,
       renewalCount: 0,
       autoRenewalCount: 0,
       obligationCount: 0,
@@ -358,7 +378,10 @@ export function buildMonthlyCommitments(obligations = []) {
     entry.obligationCount += 1;
     entry.renewalCount += 1;
     if (obl.autoRenew) entry.autoRenewalCount += 1;
-    entry.totalCommitmentUsd += obl.contractValueUsd || 0;
+    const amount = knownValue(obl);
+    if (amount === null) entry.unknownValueCount += 1;
+    else entry.knownValueUsd = Math.round((entry.knownValueUsd + amount) * 100) / 100;
+    entry.totalCommitmentUsd = entry.unknownValueCount ? null : entry.knownValueUsd;
     if (!entry.matters.includes(obl.docId)) entry.matters.push(obl.docId);
     buckets.set(ym, entry);
   }

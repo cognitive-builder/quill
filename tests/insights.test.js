@@ -84,6 +84,28 @@ test("My Work uses each approval's own assignee and SLA even when roles are shar
   assert.equal(other.soon, true);
 });
 
+test("protected queues separate the same display name, including legacy unbound items", () => {
+  const contracts = [
+    { id: "a", title: "Storage", owner: "Alex", ownerUsername: "alex.one",
+      approvals: [{ id: "step", approverRole: "legal", status: "pending", assignee: "Alex", assigneeUsername: "alex.two" }] },
+    { id: "b", title: "Archive", owner: "Alex", ownerUsername: "alex.two" },
+    { id: "old", title: "Old", owner: "Alex" },
+  ];
+  const docs = records(buildPortfolioRiskMap(contracts).points, buildApproverBoard(contracts), [
+    { docId: "a", category: "payment", id: "invoice", status: "open", owner: "Alex", ownerUsername: "alex.one" },
+  ]);
+  const tasks = workItems(docs);
+  const mine = (username) => assignedTo(tasks, "Alex", username).map((item) => item.id).sort();
+  assert.deepEqual(mine("alex.one"), ["a", "invoice"]);
+  assert.deepEqual(mine("alex.two"), ["b", "step"]);
+  assert.deepEqual(mine(null), []);
+  assert.deepEqual(mine("alex"), []);
+  assert.ok(assignedTo(tasks, "Alex", "alex.two").every((item) => item.owner === "Alex · @alex.two"));
+  for (const user of ["alex.one", "alex.two", "alex", null]) {
+    assert.deepEqual(homePriorities(tasks, "Alex", user), assignedTo(tasks, "Alex", user));
+  }
+});
+
 test("Home and My Work prioritize unannounced changes even when the same matter has overdue approvals", () => {
   const docs = records([
     { docId: "mine", title: "My review", owner: "Alex", lifecycleState: "draft" },

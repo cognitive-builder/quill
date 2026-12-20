@@ -32,7 +32,7 @@ import {
 } from "lucide-react";
 import { Avatar, Icon, response, useDesk } from "./ui.jsx";
 import { locationFor, pageParams, taskRoute } from "./navigation.js";
-import { homePriorities, matterReference, records, workItems } from "./insights-data.js";
+import { accountLabel, homePriorities, matterReference, records, workItems } from "./insights-data.js";
 import { Contracts, Dashboard, MyWork } from "./insights.jsx";
 import Assistant from "./assistant.jsx";
 import NotificationBell from "./notifications.jsx";
@@ -83,7 +83,7 @@ const date = (value, options = { month: "short", day: "numeric" }) =>
 const words = (value) => value?.replaceAll("_", " ");
 
 export function Sidebar({ compact = false }) {
-  const { name, doc, role, protectedMode, route, navOpen, setNavOpen, navigate, manageAccess, show, ask } =
+  const { name, username, doc, role, protectedMode, route, navOpen, setNavOpen, navigate, manageAccess, show, ask } =
     useDesk();
   function item([key, label, I]) {
     const active = route.view === key;
@@ -155,7 +155,7 @@ export function Sidebar({ compact = false }) {
           {(!compact || navOpen) && (
             <span>
               <b>{name}</b>
-              <small>{protectedMode ? `Workspace ${role}` : "Local demo"}</small>
+              <small>{protectedMode ? `@${username} · ${role}` : "Local demo"}</small>
             </span>
           )}
         </button>
@@ -269,7 +269,7 @@ function Section({ title, view, params, children }) {
 }
 
 function Home() {
-  const { name, role, navigate, openDoc, upload } = useDesk();
+  const { name, username, role, protectedMode, navigate, openDoc, upload } = useDesk();
   const [expanded, setExpanded] = useState(false);
   const [data, waiting] = useResources("/api/portfolio", "/api/v1/obligations", "/api/list");
   if (!data) return waiting;
@@ -282,14 +282,14 @@ function Home() {
   const items = workItems(docs);
   const pending = items.filter((i) => i.type === "approval");
   const returned = recent.filter((d) => d.hasReturn);
-  const priorities = homePriorities(items, name).map((item) => {
+  const priorities = homePriorities(items, name, username).map((item) => {
     const approval = item.type === "approval";
     const obligation = item.type === "obligation";
     const hidden = item.type === "assignment" && item.doc.hiddenRedlineCount > 0;
     const { title, docId } = item.doc;
     const ref = matterReference(item.doc);
     return {
-      id: docId, title, detail: `${ref} · ${item.title}`, target: item.target,
+      key: `${docId}:${item.type}:${item.id}`, id: docId, title, detail: `${ref} · ${item.title}`, target: item.target,
       tag: hidden ? "Returned" : item.overdue ? "Overdue" : approval ? "Approval" : obligation ? "Deadline" : "Review",
       icon: hidden ? CircleAlert : approval ? CheckCheck : obligation ? CalendarClock : FileText,
       tone: hidden || item.overdue ? "red" : approval || obligation ? "amber" : "blue",
@@ -315,6 +315,7 @@ function Home() {
               day: "numeric",
               year: "numeric",
             })}
+            {protectedMode && ` · @${username}`}
           </span>
           <h1>
             Good {mood}, {name.trim().split(/\s+/)[0]}
@@ -336,7 +337,7 @@ function Home() {
       <div className="wsBrief">
         <div className="wsBriefLabel">
           <Feather size={19} />
-          Daily brief
+          {protectedMode ? "Workspace brief" : "Daily brief"}
         </div>
         {[
           [horizon.urgent.length, "Urgent items", "portfolio", { tab: "risk" }],
@@ -354,10 +355,10 @@ function Home() {
         ))}
       </div>
       <div className="wsGrid">
-        <Section title="Today’s priorities" view="work" params={{ scope: "all" }}>
-          {(expanded ? priorities : priorities.slice(0, 4)).map(({ id, title, tag, tone, icon: I, detail, target }) => (
+        <Section title={protectedMode ? "My priorities" : "Today’s priorities"} view="work" params={{ scope: protectedMode ? "me" : "all" }}>
+          {(expanded ? priorities : priorities.slice(0, 4)).map(({ key, id, title, tag, tone, icon: I, detail, target }) => (
             <button
-              key={id}
+              key={key}
               className="wsRow"
               data-matter-id={id}
               onClick={() => navigate(...target)}
@@ -378,7 +379,9 @@ function Home() {
               {expanded ? "Show fewer" : `Show all ${priorities.length} priorities`}
             </button>
           )}
-          {!priorities.length && <p className="wsEmpty">No pending approvals or urgent reviews.</p>}
+          {!priorities.length && <p className="wsEmpty">
+            {protectedMode ? "No open items assigned to you." : "No pending approvals or urgent reviews."}
+          </p>}
         </Section>
         <Section title="Renewal deadlines" view="obligations">
           {renewals.slice(0, 4).map((o) => {
@@ -392,7 +395,7 @@ function Home() {
                 <span className="wsText">
                   <b>{o.title}</b>
                   <small>
-                    {o.needsReview ? "Review deadline" : o.autoRenew ? "Opt-out deadline" : "Renewal decision"} · {o.owner}
+                    {o.needsReview ? "Review deadline" : o.autoRenew ? "Opt-out deadline" : "Renewal decision"} · {accountLabel(o.owner, o.ownerUsername)}
                   </small>
                 </span>
                 <ChevronRight />
@@ -408,7 +411,7 @@ function Home() {
               <span className="wsText">
                 <b>{d.title}</b>
                 <small>
-                  {matterReference({ ...d, docId: d.id })} · {d.owner || "Unassigned"} · v{d.revision} · {date(d.updatedAt || d.createdAt)}
+                  {matterReference({ ...d, docId: d.id })} · {accountLabel(d.owner, d.ownerUsername)} · v{d.revision} · {date(d.updatedAt || d.createdAt)}
                 </small>
               </span>
               <span className="wsTag">{words(points.get(d.id)?.lifecycleState)}</span>

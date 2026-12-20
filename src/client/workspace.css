@@ -74,7 +74,7 @@
   border-radius: 8px;
   font-weight: 500;
   font-size: 13px;
-  min-height: 37px;
+  min-height: 44px;
   padding: 7px 12px;
 }
 .wsSidebar a + a {
@@ -105,6 +105,8 @@
   color: #a4b5d0;
   display: block;
   font-size: 11px;
+  white-space: normal;
+  overflow-wrap: anywhere;
 }
 .wsRail {
   grid-area: rail;
@@ -211,6 +213,7 @@
 .wsWelcome {
   margin-bottom: 22px;
   flex-wrap: wrap;
+  overflow-wrap: anywhere;
 }
 .wsWelcome h1 {
   margin: 5px 0 0;
@@ -294,6 +297,7 @@
   color: var(--blue);
   padding: 5px 0 5px 6px;
   font-size: 12px;
+  min-height: 44px;
 }
 .wsCard > button.blueText {
   min-height: 44px;
@@ -453,6 +457,26 @@
   }
 }
 @media (max-width: 720px) {
+  .ws :is(.wsTop, .wsWelcome, .wpActions, .clmTabs, .clmFeedRow, .clmCardHead, .insSegments, .pfTable) button,
+  .wsOpen button {
+    min-width: 44px;
+    min-height: 44px;
+  }
+  .wsTop .wsCrumbs {
+    min-width: 0;
+  }
+  .wsTop .wsCrumbs b {
+    white-space: nowrap;
+    text-overflow: ellipsis;
+    overflow: hidden;
+  }
+  .wsTop .wsSearch {
+    justify-content: center;
+  }
+  .wsTop .notificationBell span {
+    top: 1px;
+    right: 0;
+  }
   .wsGrid,
   .wsBooks {
     grid-template-columns: 1fr;

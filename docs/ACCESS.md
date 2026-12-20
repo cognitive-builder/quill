@@ -23,13 +23,13 @@ Run commands in the Quill folder with Node.js 22 or newer after `npm ci`. Keep a
 
 ## Accounts, privacy and activity
 
-Use **Workspace access** in the document menu or select the role badge. Under **People**, enter a unique username and display name, passphrase and role. Give credentials directly to the account holder. Do not put them in links. Owners can change or disable other accounts; this ends those sessions. There is no recovery service, passphrase reset or identity provider. Preserve the owner credentials; a second trusted owner can create replacement accounts.
+Use **Workspace access** in the document menu or select the role badge. Under **People**, enter a unique username, a display name, passphrase and role. Different accounts may share a display name. Check the `@username` when assigning work. Give credentials directly to the account holder. Do not put them in links. Owners can change or disable other accounts; this ends those sessions. There is no recovery service, passphrase reset or identity provider. Preserve the owner credentials; a second trusted owner can create replacement accounts.
 
 | Role     | Access                                                                                                                                         |
 | -------- | ---------------------------------------------------------------------------------------------------------------------------------------------- |
 | Viewer   | Read accessible matters, internal threads, versions and saved policies. No document writes.                                                 |
-| Reviewer | Also comment, reply, resolve, propose, run reviews, decide, undo, escalate, sync Word, import, create samples, send rounds and review returns. |
-| Owner    | Also approve escalations, save policies, rename matters, manage accounts, retention, activity, cited AI answers, and the AI usage log.     |
+| Reviewer | Also review, edit and decide document changes, sync Word, import, create samples, manage rounds and act on assigned work. |
+| Owner    | Also approve escalated edits, assign work, save policies, rename matters and manage accounts, retention, activity and cited AI. |
 
 Everyone is internal to this workspace. “Private” means internal to the matter, not hidden from other workspace accounts. Internal notes are not meant for export. Read access does not prevent copying. Imported files and Word can supply their own revision or comment labels; these are not verified identities. Live workspace actions and presence use the signed-in account.
 
@@ -40,6 +40,13 @@ For a separate trust boundary, set `QUILL_DATA` to a different empty folder befo
 **Activity** shows the latest 1,000 events, newest first, including sign-ins, document/version reads, changes, access administration, cited-AI toggles, AI assist, project reads, workspace-precedent reads, and deletion. It records usernames, timestamps, action summaries and applicable review IDs, not document text, Brief questions, provider keys, or passwords. It is a local operational log, not an immutable or comprehensive compliance record. Client-side exports are not observed. In file mode document and activity writes are separate. PostgreSQL commits them together.
 
 The **AI usage log** is metadata only: actor, action, review id, provider label, and prompt version. Separately, Ask Quill saves questions, answers and citations per protected account. The demo shares conversation history. Deleting a review clears conversations that depend on that review.
+
+## Assigning protected work
+
+- A new matter belongs to its creator. In **Approvals → Matter decisions**, a workspace owner can change the matter owner and assign each required approval role to an eligible owner or reviewer with access. Unassigned approvals block signature and activation. A vendor inferred from text can trigger review, but a directory vendor and business unit must be confirmed for metadata verification.
+- The matter owner or a workspace owner can manage the lifecycle, save routing and extract obligations. Editing a document still invalidates decisions that no longer apply. Only the assigned account can approve, request revisions or resolve a request. A protected email token also requires that account’s sign-in. Restricted matters do not accept email tokens at all. The unprotected demo alone supports a token without a session. Quill does not send mail.
+- New obligations inherit the matter owner. Later changes to the matter owner do not transfer existing obligations. Use **Obligations → Manage** to reassign one. Only the assignee can complete, reopen, set the invoice date or change the note. In-app reminders and **My priorities** use the same identity as **My Work → Assigned to me**; the workspace brief and **All work** cover all visible contracts.
+- Legacy labels are never converted into accounts by name. Review older matters, save current routes and assign open work. Replacing an approver supersedes the affected request, related downstream decisions and outstanding links. Losing edit access clears assignments; restoring access does not automatically restore them. A workspace owner can assign themselves; this is not an independent dual-control or external identity system.
 
 ## Retention and storage
 

@@ -141,16 +141,30 @@ test("a clause approval follows its scoped terms, represented party and assignme
     clauses: [{ id: "ip", text: "Provider owns the deliverables." }, { id: "notice", text: "By mail." }],
     changes: [{ clauseId: "ip", ruleId: "ownership", status: "tracked", position: "Fallback", after: "Client has a license." }],
   };
-  const [step] = evaluateApprovals(doc);
-  doc.approvals = applyApprovalDecision([{ ...step, assigneeUsername: "alex" }], {
-    stepId: step.id, decision: "approved", actor: step.assignee,
+  const accounts = [{ username: "alex", name: "Alex Morgan" }, { username: "other", name: "Alex Morgan" }];
+  const unassigned = evaluateApprovals(doc, { accounts });
+  assert.equal(unassigned[0].assignee, null);
+  assert.throws(() => applyApprovalDecision(unassigned, {
+    stepId: unassigned[0].id, decision: "approved", actor: "alex",
+  }), { status: 403 });
+  doc.approverUsernames = { [unassigned[0].approverRole]: "alex" };
+  const [step] = evaluateApprovals(doc, { accounts });
+  assert.throws(() => applyApprovalDecision([step], {
+    stepId: step.id, decision: "approved", actor: "other",
+  }), { status: 403 });
+  doc.approvals = applyApprovalDecision([step], {
+    stepId: step.id, decision: "approved", actor: "alex",
   });
   doc.clauses[1].text = "Electronic notice permitted.";
-  assert.deepEqual(evaluateApprovals(doc), doc.approvals);
-  const switched = evaluateApprovals({ ...doc, settings: { party: "Provider" } });
+  assert.deepEqual(evaluateApprovals(doc, { accounts }), doc.approvals);
+  const reassigned = evaluateApprovals({ ...doc, approverUsernames: { [step.approverRole]: "other" } }, { accounts });
+  assert.equal(reassigned[0].assignee, step.assignee);
+  assert.notEqual(reassigned[0].id, step.id);
+  assert.equal(reassigned[1].previousStatus, "approved");
+  const switched = evaluateApprovals({ ...doc, settings: { party: "Provider" } }, { accounts });
   assert.equal(switched[0].status, "pending");
   doc.changes[0].after = "Client has a revocable license.";
-  assert.equal(evaluateApprovals(doc)[0].status, "pending");
+  assert.equal(evaluateApprovals(doc, { accounts })[0].status, "pending");
 });
 
 test("reassigning Legal or adding an upstream dependency invalidates the GC decision", () => {

@@ -7,9 +7,11 @@ const instant = (s) =>
 
 // The trigger time and source, not a mutable title, assignee or review
 // revision, identify an occurrence. Never persist the display fields.
-function reminders(tenantId, store, documents = store.documents()) {
+function reminders(tenantId, store, documents = store.documents(), recipient = null) {
   const titles = new Map();
   const jobs = new Map();
+  const addressed = (username) => !store.protectedMode ||
+    (Boolean(username) && (!recipient || recipient.username === username));
   function add(kind, docId, sourceId, label, dueAt, fireAt) {
     if (!sourceId || !fireAt) return;
     const id = key(tenantId, kind, docId, sourceId, fireAt);
@@ -18,7 +20,7 @@ function reminders(tenantId, store, documents = store.documents()) {
   for (const doc of documents) {
     titles.set(doc.id, doc.title);
     for (const step of doc.approvals || []) {
-      if (step.status !== "pending") continue;
+      if (step.status !== "pending" || !addressed(step.assigneeUsername)) continue;
       const label = step.approverLabel || "Approval";
       const due = instant(step.slaDueAt);
       add("approval", doc.id, step.id, label, due, due);
@@ -26,7 +28,7 @@ function reminders(tenantId, store, documents = store.documents()) {
     }
   }
   for (const item of store.readCollection("obligations", [])) {
-    if (!titles.has(item.docId) || !["open", "in_progress"].includes(item.status)) continue;
+    if (!titles.has(item.docId) || !addressed(item.ownerUsername) || !["open", "in_progress"].includes(item.status)) continue;
     const due = instant(item.dueDate);
     const label = item.category?.replaceAll("_", " ") || "Obligation";
     add("obligation", item.docId, item.id, label, due, instant(item.alertAt) || due);
@@ -91,7 +93,7 @@ export async function inbox(client, tenantId, store, actor, body = null) {
     ids = new Set(rows.map((row) => row.contract_id));
     for (const row of rows) delivered.set(row.job_id, Boolean(row.read_at));
   }
-  const jobs = reminders(tenantId, store, visibleDocuments(store, ids));
+  const jobs = reminders(tenantId, store, visibleDocuments(store, ids), actor);
   let receipts;
   if (!client) {
     // Disk demos have no worker. Derive due items on demand, storing only receipts.

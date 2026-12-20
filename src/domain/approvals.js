@@ -81,6 +81,7 @@ export function evaluateApprovals(
     playbook = null,
     businessUnit = null,
     vendor = null,
+    accounts = null,
     dealVariables = {},
     existingSteps = doc?.approvals || [],
     reissueStepId = null,
@@ -192,7 +193,7 @@ export function evaluateApprovals(
       clauseId: null,
       ruleId: "deal_value_threshold",
       predicate: policy.earlyEscalationValueUsd,
-      logicCondition: `Auto-route triggered: Contract value $${vars.contractValueUsd.toLocaleString()} >= BU threshold $${policy.earlyEscalationValueUsd.toLocaleString()} (${policy.inheritedFrom})`,
+      logicCondition: `Auto-route triggered: Contract value $${vars.contractValueUsd.toLocaleString()} >= policy threshold $${policy.earlyEscalationValueUsd.toLocaleString()} (${policy.inheritedFrom})`,
     });
   }
 
@@ -226,7 +227,7 @@ export function evaluateApprovals(
         clauseId: null,
         ruleId: "vendor_risk_score",
         predicate: policy.earlyEscalationRiskScore,
-        logicCondition: `Auto-route triggered: Vendor risk score ${vendor.riskScore} >= BU escalation cutoff ${policy.earlyEscalationRiskScore}`,
+        logicCondition: `Auto-route triggered: Vendor risk score ${vendor.riskScore} >= escalation cutoff ${policy.earlyEscalationRiskScore} (${policy.inheritedFrom})`,
       });
     }
   }
@@ -254,10 +255,14 @@ export function evaluateApprovals(
     const req = required.get(role);
     const deps = req.dependsOnRoles.filter((r) => r !== role && required.has(r)).map(reconcile);
     const blocked = deps.some((s) => s.status !== "approved");
+    // Only the unprotected demo uses role labels as assignees. A display
+    // name (even a unique one today) cannot establish an account binding.
+    const account = accounts?.find((u) => u.username === doc.approverUsernames?.[role]);
     const route = {
       reviewId: doc.id,
       approverRole: role,
-      assignee: req.assignee,
+      assignee: accounts ? account?.name ?? null : req.assignee,
+      ...(accounts && { assigneeUsername: account?.username ?? null }),
       scopeType: req.scopeType,
       clauseIds: req.clauseIds.sort(),
       ruleIds: req.ruleIds.sort(),
@@ -336,6 +341,10 @@ export function applyApprovalDecision(
   const current = steps[idx];
   if (current.status === "superseded") {
     fail("This approval step has been superseded.", 409);
+  }
+  if (Object.hasOwn(current, "assigneeUsername") &&
+      (!current.assigneeUsername || current.assigneeUsername !== actor)) {
+    fail("Only the assigned account can decide this approval.", 403);
   }
   if (current.status === "waiting_dependency" ||
       current.dependsOnStepIds?.some((id) => !steps.some((s) => s.id === id && s.status === "approved"))) {
@@ -429,10 +438,13 @@ export function buildApproverBoard(docs = [], nowMs = Date.now()) {
         approverRole: step.approverRole,
         approverLabel: step.approverLabel || step.approverRole,
         assignee: step.assignee || null,
+        assigneeUsername: step.assigneeUsername ?? null,
         items: [],
       };
       // One role can have different assignees in different business units.
-      if (col.assignee !== step.assignee) col.assignee = null;
+      if (col.assignee !== step.assignee || col.assigneeUsername !== (step.assigneeUsername ?? null)) {
+        col.assignee = col.assigneeUsername = null;
+      }
       const requested = Date.parse(step.requestedAt);
       const waitMs = Number.isFinite(requested) ? Math.max(0, nowMs - requested) : 0;
       const waitingDays = Math.round((waitMs / 86_400_000) * 10) / 10;
@@ -442,6 +454,7 @@ export function buildApproverBoard(docs = [], nowMs = Date.now()) {
         reviewId: doc.id,
         title: doc.title,
         assignee: step.assignee || null,
+        assigneeUsername: step.assigneeUsername ?? null,
         slaDueAt: step.slaDueAt || null,
         businessUnitId: doc.businessUnitId || null,
         vendorId: doc.vendorId || null,

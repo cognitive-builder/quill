@@ -4,6 +4,7 @@ import { chromium } from "playwright";
 import assert from "node:assert/strict";
 import { readFile } from "node:fs/promises";
 import { readDocx } from "../src/domain/docx.js";
+import { protectedWorkflow } from "./protected-browser.js";
 
 const origin = process.env.QUILL_URL || "http://localhost:4173";
 const browser = await chromium.launch(process.env.CHROME ? { executablePath: process.env.CHROME } : {});
@@ -656,6 +657,7 @@ try {
   const mixedId = await checkMixedReturn(a);
   await checkReviewExceptions(a, mixedId);
   assert.deepEqual(errors, []);
+  await protectedWorkflow(browser);
 } finally {
   await browser.close();
 }

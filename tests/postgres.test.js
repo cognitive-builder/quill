@@ -10,6 +10,7 @@ import { Client } from "pg";
 import { Workspace } from "../src/server/access.js";
 import { openHandler } from "../src/server/server.js";
 import { openPostgres } from "../src/server/postgres.js";
+import { processNotifications } from "../src/server/notifications.js";
 import { create } from "../src/server/state.js";
 
 let databaseUrl = process.env.QUILL_TEST_DATABASE_URL;
@@ -272,3 +273,125 @@ integration(
     await call(`approvals?id=${doc.id}`, { type: "mintEmailToken", stepId: "unused" }, 403);
   },
 );
+
+integration("assignment, decisions and reminders follow accounts across processes, never display names", async (t) => {
+  const config = workspace(t, true);
+  const owner = { username: "admin", name: "Workspace owner", password: "test owner passphrase" };
+  const reviewer = { username: "alex.one", role: "reviewer", name: "Alex Lee", password: "test reviewer passphrase" };
+  const other = { ...reviewer, username: "alex.two" };
+  await Workspace.init(config, owner);
+  const admin = await start(t, config);
+  await admin("login", owner);
+  const inferred = await admin("lifecycle?id=sample");
+  assert.equal(inferred.vendorSource, "inferred");
+  const samplePoint = (await admin("portfolio")).riskMap.points[0];
+  assert.equal(samplePoint.vendorId, inferred.vendor.id);
+  assert.equal(samplePoint.vendorSource, "inferred");
+  const unit = { businessUnitId: "bu-assessment-platforms", verifiedMetadata: true };
+  assert.equal((await admin("lifecycle?id=sample", unit)).gate.verifiedMetadata, false);
+  assert.equal((await admin("lifecycle?id=sample", { vendorId: inferred.vendor.id })).gate.verifiedMetadata, true);
+  assert.equal((await admin("lifecycle?id=sample", { vendorId: null })).gate.verifiedMetadata, false);
+  for (const user of [reviewer, other]) await admin("access", { type: "add", ...user });
+  const user = await start(t, config);
+  const second = await start(t, config);
+  await user("login", reviewer);
+  await second("login", other);
+  const { id, ownerUsername } = await user("action", { action: { type: "sample" } });
+  assert.equal(ownerUsername, reviewer.username);
+  const route = `approvals?id=${id}`;
+  const assign = `assignments?id=${id}`;
+  const obs = `v1/obligations?docId=${id}`;
+  const setMatter = { kind: "matter", username: other.username, expectedUsername: reviewer.username };
+  await second(assign, setMatter, 403);
+  await admin(assign, setMatter);
+  await admin(assign, setMatter, 409);
+  assert.equal((await user("list")).find((d) => d.id === id).ownerUsername, other.username);
+  const preview = await admin(route);
+  assert.deepEqual(preview.accounts.map((u) => u.username), ["admin", "alex.one", "alex.two"]);
+  assert.deepEqual(Object.keys(preview.accounts[0]).sort(), ["name", "username"]);
+  assert.equal((await user(route)).accounts, undefined);
+  assert.equal((await user(obs)).accounts, undefined);
+  const overview = `v1/obligations?contextId=${id}`;
+  assert.equal((await user(overview)).canExtract, false);
+  assert.equal((await second(overview)).canExtract, true);
+  await user(route, { type: "evaluate" }, 403);
+  await user(`lifecycle?id=${id}`, { to: "internal_review" }, 403);
+  await user(obs, { type: "extract", docId: id }, 403);
+  const step = preview.approvals.find((s) => s.status === "pending");
+  assert.equal(step.assigneeUsername, null);
+  const bindStep = (s, username) => ({
+    kind: "approval", username, expectedUsername: s.assigneeUsername, stepId: s.id, expectedStatus: s.status,
+  });
+  const decide = (stepId) => ({ type: "decide", stepId, decision: "approved", author: "admin" });
+  const { stepId } = await admin(assign, bindStep(step, reviewer.username));
+  assert.notEqual(stepId, step.id);
+  await admin(assign, bindStep(step, other.username), 409);
+  const current = (await user(route)).approvals.find((s) => s.id === stepId);
+  assert.equal(current.assigneeUsername, reviewer.username);
+  const board = (await second("approvals/board")).columns.flatMap((col) => col.items);
+  assert.equal(board.find((s) => s.stepId === stepId).assigneeUsername, reviewer.username);
+  await admin(route, decide(stepId), 403);
+  await second(route, decide(stepId), 403);
+  await user(route, { ...decide(stepId), channel: "email_link" }, 400);
+  await admin(route, { type: "nudge", stepId });
+  const { emailLink } = await admin(route, { type: "mintEmailToken", stepId });
+  await second("approvals/email", { token: emailLink.token }, 403);
+
+  const store = await openPostgres(config, (store) => store);
+  t.after(() => store.storage.pool.end());
+  const tick = () => store.storage.transaction(() =>
+    processNotifications(store.storage.tx.client, store.storage.tenantId, store));
+  await tick();
+  const notice = (await user("notifications")).notifications.find((n) => n.sourceId === stepId);
+  assert.ok(notice && !notice.read);
+  assert.equal((await second("notifications")).unread, 0);
+  await second("notifications", { type: "read", id: notice.id }, 404);
+  const next = await admin(assign, bindStep(current, other.username));
+  assert.equal((await user("notifications")).unread, 0, "no stale reminder before worker tick");
+  await user("approvals/email", { token: emailLink.token }, 409);
+  await user(route, decide(next.stepId), 403);
+  const { approvals } = await second(route, decide(next.stepId));
+  const approved = approvals.find((s) => s.id === next.stepId);
+  assert.equal(approved.decidedBy, other.username);
+  await admin(assign, bindStep(approved, reviewer.username), 409);
+  await admin(assign, bindStep({ ...current, id: next.stepId, assigneeUsername: other.username }, reviewer.username), 409);
+
+  const extract = () => second("v1/obligations", { type: "extract", docId: id });
+  const [duty] = (await extract()).extracted;
+  assert.equal(duty.ownerUsername, other.username);
+  const bindDuty = { kind: "obligation", username: reviewer.username, expectedUsername: other.username, obligationId: duty.id };
+  await admin(assign, bindDuty);
+  await admin(assign, bindDuty, 409);
+  assert.equal((await extract()).extracted[0].ownerUsername, reviewer.username);
+  const update = { type: "update", obligationId: duty.id, status: "completed" };
+  await second(obs, update, 403);
+  await admin(obs, update, 403);
+  await user(obs, { ...update, owner: "Alex Lee" }, 403);
+  await user(obs, update);
+  assert.equal((await admin(obs)).obligations.find((o) => o.id === duty.id).updatedBy, reviewer.username);
+  await user(obs, { ...update, status: "open" });
+
+  // Restoring visibility must never restore authorization or a grant made
+  // before removal, even when an old session belongs to a different process.
+  await admin("matter-access", { docId: id, restricted: true, grants: [reviewer.username] });
+  await second(route, null, 404);
+  const restricted = await admin(route);
+  assert.equal(restricted.ownerUsername, null);
+  assert.equal(restricted.approvals.find((s) => s.id === next.stepId).previousStatus, "approved");
+  assert.deepEqual(restricted.accounts.map((u) => u.username), ["admin", "alex.one"]);
+  await admin(assign, { ...setMatter, expectedUsername: null }, 400);
+  await admin("matter-access", { docId: id, restricted: false });
+  const unassigned = (await second(route)).approvals.find((s) => s.approverRole === current.approverRole);
+  assert.equal(unassigned.assigneeUsername, null);
+  assert.equal(unassigned.status, "pending");
+  await second(route, decide(unassigned.id), 409);
+  const last = await admin(assign, bindStep(unassigned, reviewer.username));
+  await admin("access", { type: "role", username: reviewer.username, role: "viewer" });
+  assert.equal((await admin(obs)).obligations.find((o) => o.id === duty.id).ownerUsername, null);
+  await admin(assign, { ...setMatter, username: reviewer.username, expectedUsername: null }, 400);
+  await admin("access", { type: "role", username: reviewer.username, role: "reviewer" });
+  await user(route, null, 401);
+  await user("login", reviewer);
+  await user(route, decide(last.stepId), 409);
+  await user(obs, update, 403);
+});

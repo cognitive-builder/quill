@@ -4,6 +4,7 @@ import { extractDealMetrics, scoreDocumentRisk } from "./risk.js";
 import { hiddenRedlines } from "./rounds.js";
 import { starterMsa } from "./playbook.js";
 import { buildApproverBoard } from "./approvals.js";
+import { matchVendorForDoc } from "./vendors.js";
 import { automaticRenewalQuery, renewalTerms, termStatements } from "./terms.js";
 import { compareHiddenChanges, rankBrief } from "./priorities.js";
 
@@ -27,6 +28,7 @@ function contractRef(doc) {
     title: doc.title || doc.matter || doc.id,
     matter: doc.matter || doc.title || doc.id,
     owner: doc.owner || doc.lifecycle?.owner || null,
+    ...(Object.hasOwn(doc, "ownerUsername") && { ownerUsername: doc.ownerUsername }),
   };
 }
 
@@ -56,14 +58,18 @@ export function buildPortfolioRiskMap(docs = [], { vendors = [], businessUnits =
   for (const doc of docs) {
     const { risk, metrics, hiddenCount, hiddenIssueId } = docRiskSummary(doc);
     const buId = doc.businessUnitId || doc.settings?.buId || null;
-    const vendorId = doc.vendorId || doc.settings?.vendorId || null;
-    const vendor = vendorId ? vendorById.get(vendorId) : null;
+    const savedVendor = doc.vendorId || doc.settings?.vendorId;
+    const vendor = vendorById.get(savedVendor) || matchVendorForDoc(doc, vendors || []);
+    const vendorId = vendor?.id || savedVendor || null;
+    const changes = (doc.changes || []).filter((c) => c.status === "proposed" || c.status === "tracked");
+    const walkAways = risk.clauseScores.filter((c) => c.rung === "walk_away");
     points.push({
       ...contractRef(doc),
       buId,
       buName: buId ? buById.get(buId)?.name || buId : "Unassigned",
       vendorId,
       vendorName: vendor ? vendor.legalName || vendor.name || vendorId : null,
+      vendorSource: !vendor ? null : savedVendor === vendor.id ? "recorded" : "inferred",
       lifecycleState: doc.lifecycle?.state || "draft",
       slaDueAt: doc.lifecycle?.slaDueAt || null,
       ballInCourt: doc.lifecycle?.ballInCourt || "legal",
@@ -74,8 +80,9 @@ export function buildPortfolioRiskMap(docs = [], { vendors = [], businessUnits =
       quadrant: quadrantFor(metrics.contractValueUsd, risk.overallScore),
       hiddenRedlineCount: hiddenCount,
       hiddenIssueId,
-      openChangeCount: (doc.changes || []).filter((c) => c.status === "proposed" || c.status === "tracked").length,
-      walkAwayCount: (risk.clauseScores || []).filter((c) => c.rung === "walk_away").length,
+      openChangeCount: changes.length,
+      walkAwayCount: walkAways.length,
+      reviewClauseId: walkAways[0]?.clauseId || metrics.uncappedCitations[0]?.clauseId || changes[0]?.clauseId,
       updatedAt: doc.updatedAt || doc.versions?.at(-1)?.createdAt || null,
     });
   }
@@ -162,11 +169,13 @@ export function buildHorizonBrief(docs = [], { now = new Date() } = {}) {
     if (walkAways.length > 0) {
       const rules = [...new Set(walkAways.map((c) => c.ruleId))].sort().join(", ").replaceAll("_", " ");
       flag(doc, "walk_away_risk", "high", `Walk-away risk: ${rules}`,
-        `${walkAways.length} ${walkAways.length === 1 ? "clause breaches" : "clauses breach"} the walk-away threshold for ${rules} (risk ${risk.overallScore}/100).`);
+        `${walkAways.length} ${walkAways.length === 1 ? "clause breaches" : "clauses breach"} the walk-away threshold for ${rules} (risk ${risk.overallScore}/100).`,
+        null, { task: "clause", sourceId: walkAways[0].clauseId });
     }
     if (metrics.uncapped && !walkAways.some((c) => c.ruleId === "liability")) {
       flag(doc, "unlimited_liability", "high", "Review unlimited liability wording",
-        "Unlimited liability wording detected. Check which party it covers, its scope and any exceptions.");
+        "Unlimited liability wording detected. Check which party it covers, its scope and any exceptions.",
+        null, { task: "clause", sourceId: metrics.uncappedCitations[0].clauseId });
     }
 
     for (const step of pendingSteps) {

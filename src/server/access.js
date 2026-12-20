@@ -78,6 +78,13 @@ function identity({ username, name, role }) {
   return { username, name, role };
 }
 
+// Never promote a legacy display label into an access-bearing account. Keep
+// the original as historical context when the record is next persisted.
+function normalizeOwner(record) {
+  if (Object.hasOwn(record, "ownerUsername")) return record;
+  return { ...record, legacyOwner: record.owner, owner: null, ownerUsername: null };
+}
+
 function validatePassword(password) {
   check(
     typeof password === "string" && password.trim().length >= 12 && password.length <= 256,
@@ -220,7 +227,15 @@ export class Workspace {
 
   load(id) {
     check(this.has(id), "Document not found", 404);
-    return this.read(this.docFile(id));
+    const doc = this.read(this.docFile(id));
+    if (!this.protectedMode) return doc;
+    for (const step of doc.approvals || []) {
+      if (step.assignee && !step.assigneeUsername && ["pending", "waiting_dependency"].includes(step.status)) {
+        step.legacyAssignee = step.assignee;
+        step.assignee = null;
+      }
+    }
+    return normalizeOwner(doc);
   }
 
   *documents() {
@@ -242,7 +257,10 @@ export class Workspace {
     if (!this.exists(file)) {
       return typeof fallback === "function" ? fallback() : structuredClone(fallback);
     }
-    return this.read(file);
+    const value = this.read(file);
+    return this.protectedMode && name === "obligations"
+      ? value.map((item) => item.owner ? normalizeOwner(item) : item)
+      : value;
   }
 
   writeCollection(name, data) {
@@ -448,7 +466,10 @@ export class Workspace {
     const token = this.token(req);
     const session = this.sessions.get(token);
     if (session && session.expires <= this.now()) this.revoke(token);
-    const user = this.meta.users.find((u) => u.username === this.sessions.get(token)?.username);
+    const active = this.sessions.get(token);
+    const user = active && this.meta.users.find((u) =>
+      u.username === active.username && u.role !== "disabled" && (u.sessionVersion || 0) === active.version);
+    if (active && !user) this.revoke(token);
     return { protectedMode: true, ...(user && identity(user)) };
   }
 
@@ -493,7 +514,9 @@ export class Workspace {
     this.log(user, "Signed in");
     this.revoke(this.token(req));
     const token = randomBytes(32).toString("hex");
-    this.sessions.set(token, { username: user.username, expires: this.now() + lifetime });
+    this.sessions.set(token, {
+      username: user.username, version: user.sessionVersion || 0, expires: this.now() + lifetime,
+    });
     this.cookie(req, res, token);
     return { protectedMode: true, ...identity(user) };
   }
@@ -517,8 +540,8 @@ export class Workspace {
     const owner = this.require(req, true);
     const { users } = this.meta;
     check(
-      !users.some((u) => u.username === user.username || u.name.toLowerCase() === user.name.toLowerCase()),
-      "That username or display name is already in use.",
+      !users.some((u) => u.username === user.username),
+      "That username is already in use.",
       409,
     );
     this.log(owner, `Added ${user.username} as ${user.role}`, null, { users: [...users, user] });
@@ -529,7 +552,7 @@ export class Workspace {
     const { users } = this.meta;
     const target = users.find((u) => u.username === username);
     check(target && username !== owner.username, "Select another account.");
-    const next = users.map((u) => (u === target ? { ...u, role } : u));
+    const next = users.map((u) => (u === target ? { ...u, role, sessionVersion: (u.sessionVersion || 0) + 1 } : u));
     this.log(owner, `Changed ${username} to ${role}`, null, { users: next });
     for (const [token, session] of this.sessions) if (session.username === username) this.revoke(token);
   }

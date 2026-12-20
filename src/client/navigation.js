@@ -14,6 +14,7 @@ export function taskRoute(kind, id, sourceId) {
   if (kind === "approval") return ["approvals", { id, tab: "approvals", stepId: sourceId }];
   if (kind === "obligation") return ["obligations", { id, obligationId: sourceId }];
   if (kind === "hidden_redline") return ["review", { id, panel: "rounds", issue: sourceId }];
+  if (kind === "clause" && sourceId) return ["review", { id, clause: sourceId }];
   return ["review", { id }];
 }
 

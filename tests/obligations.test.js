@@ -78,6 +78,25 @@ test("Layer 6 Obligations: extracts renewal opt-out, payment, security SLA, comp
   assert.equal(jan2027.autoRenewalCount, 1);
 });
 
+test("unknown renewal amounts never become zero or silently complete a partial total", () => {
+  const notice = { category: "renewal", status: "open", renewalDate: "2027-04-01", dueDate: "2027-03-01" };
+  for (const value of [null, 0, undefined]) {
+    const row = { ...notice, docId: "missing", contractValueUsd: value };
+    const [unknown] = buildMonthlyCommitments([row]);
+    assert.equal(unknown.totalCommitmentUsd, null);
+    assert.equal(unknown.unknownValueCount, 1);
+    const [mixed] = buildMonthlyCommitments([row, { ...notice, docId: "known", contractValueUsd: 102.35 }]);
+    assert.equal(mixed.totalCommitmentUsd, null);
+    assert.equal(mixed.knownValueUsd, 102.35);
+    assert.equal(mixed.renewalCount, 2);
+    const [alert] = evaluateStandingAlerts([row], [{ category: "renewal", enabled: true, leadDays: 10 }], {
+      now: new Date("2027-02-28"),
+    });
+    assert.match(alert.message, /value unknown/);
+    assert.equal(alert.contractValueUsd, null);
+  }
+});
+
 test("Layer 6 Obligations: schedules durable renewal_obligation_watch timers in WorkflowRuntime", async () => {
   const folder = fs.mkdtempSync(path.join(os.tmpdir(), "quill-obl-wf-"));
   const runtime = createWorkflowRuntime({ kind: "local", folder });

@@ -155,19 +155,34 @@ test("Finding #3: domain-separated HMAC secret, email-approval provenance + webh
     const evalData = await evalRes.json();
     const pending = evalData.approvals.find((s) => s.status === "pending");
     assert.ok(pending, "Expected at least one pending approval step");
+    const assignment = await fetch(`${baseUrl}/api/assignments?id=sample`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json", Cookie: ownerCookie },
+      body: JSON.stringify({
+        kind: "approval", stepId: pending.id, expectedStatus: "pending", username: "owner", expectedUsername: null,
+      }),
+    });
+    assert.equal(assignment.status, 200);
+    const { stepId } = await assignment.json();
 
     const mintRes = await fetch(`${baseUrl}/api/approvals?id=sample`, {
       method: "POST",
       headers: { "Content-Type": "application/json", Cookie: ownerCookie },
-      body: JSON.stringify({ type: "mintEmailToken", stepId: pending.id }),
+      body: JSON.stringify({ type: "mintEmailToken", stepId }),
     });
     const mintData = await mintRes.json();
     assert.ok(mintData.emailLink?.token);
 
-    // Decide via zero-login email link (NO Cookie header!)
-    const decideRes = await fetch(`${baseUrl}/api/approvals/email`, {
+    // In a protected workspace a link is not a replacement for sign-in.
+    const anonymous = await fetch(`${baseUrl}/api/approvals/email`, {
       method: "POST",
       headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ token: mintData.emailLink.token, decision: "approved" }),
+    });
+    assert.equal(anonymous.status, 401);
+    const decideRes = await fetch(`${baseUrl}/api/approvals/email`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json", Cookie: ownerCookie },
       body: JSON.stringify({ token: mintData.emailLink.token, decision: "approved", note: "Signed off via email" }),
     });
     assert.equal(decideRes.status, 200);
@@ -177,7 +192,7 @@ test("Finding #3: domain-separated HMAC secret, email-approval provenance + webh
     const provData = await provRes.json();
     assert.equal(provData.verification.valid, true);
     assert.ok(
-      provData.entries.some((e) => e.eventType === "approvals.email_decide"),
+      provData.entries.some((e) => e.eventType === "approvals.email_decide" && e.actor === "owner"),
       "Expected approvals.email_decide in provenance ledger",
     );
 
@@ -194,14 +209,14 @@ test("Finding #3: domain-separated HMAC secret, email-approval provenance + webh
     for (let i = 0; i < 20; i += 1) {
       const r = await fetch(`${baseUrl}/api/approvals/email`, {
         method: "POST",
-        headers: { "Content-Type": "application/json" },
+        headers: { "Content-Type": "application/json", Cookie: ownerCookie },
         body: JSON.stringify({ token: "bad.token" }),
       });
       assert.equal(r.status, 401);
     }
     const throttled = await fetch(`${baseUrl}/api/approvals/email`, {
       method: "POST",
-      headers: { "Content-Type": "application/json" },
+      headers: { "Content-Type": "application/json", Cookie: ownerCookie },
       body: JSON.stringify({ token: "bad.token" }),
     });
     assert.equal(throttled.status, 429);

@@ -63,7 +63,7 @@ function arrayBufferToBase64(buffer) {
   return btoa(binary);
 }
 
-function App({ role = "owner", protectedMode = false, name: login, manageAccess }) {
+function App({ role = "owner", protectedMode = false, name: login, username, manageAccess }) {
   const current = useRef(null),
     citationRef = useRef(null),
     bridge = useRef(null),
@@ -413,6 +413,7 @@ function App({ role = "owner", protectedMode = false, name: login, manageAccess 
     openDoc,
     role,
     protectedMode,
+    username: protectedMode ? username || null : undefined,
     manageAccess,
     send,
     wordSelection,

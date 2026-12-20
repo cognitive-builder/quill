@@ -13,7 +13,7 @@ import {
 } from "lucide-react";
 import { response, useDesk } from "./ui.jsx";
 import { taskRoute } from "./navigation.js";
-import { matterReference, riskBand, valueSourceLabel } from "./insights-data.js";
+import { accountLabel, matterReference, riskBand, valueSourceLabel } from "./insights-data.js";
 import { riskLayout } from "./risk-layout.js";
 import ReviewExceptions from "./review-exceptions.jsx";
 import "./portfolio.css";
@@ -25,8 +25,8 @@ const QUADRANT_META = {
   standard: { label: "Standard", pill: "ok", color: "#1f9d6c" },
 };
 
-function contractDetail({ title, matter, owner, docId }) {
-  return [matter !== title && matter, owner, docId !== title && docId].filter(Boolean).join(" · ");
+function contractDetail({ title, matter, owner, ownerUsername, docId }) {
+  return [matter !== title && matter, owner && accountLabel(owner, ownerUsername), docId !== title && docId].filter(Boolean).join(" · ");
 }
 
 function contractLabel(contract) {

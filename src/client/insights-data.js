@@ -27,6 +27,10 @@ export const focusLabels = {
 export const label = (s) => s.replaceAll("_", " ").replace(/^./, (c) => c.toUpperCase());
 const fold = (s) => (s || "").trim().toLowerCase();
 
+export function accountLabel(name, username) {
+  return username ? `${name} · @${username}` : name || "Unassigned";
+}
+
 export function matterReference({ title, matter, docId }) {
   return matter && matter !== title ? matter : `Matter ${docId.slice(0, 8)}`;
 }
@@ -47,7 +51,7 @@ export function records(points, columns, obligations) {
     unit: p.buId || "unassigned",
     buName: p.buName || p.buId || "Unassigned",
     stage: p.lifecycleState || "draft",
-    owner: p.owner?.trim() || "",
+    owner: accountLabel(p.owner?.trim(), p.ownerUsername),
     vendor: p.vendorId || "unassigned",
     risk: riskBand(p.overallRiskScore),
     value: Number.isFinite(p.contractValueUsd) && p.contractValueUsd > 0 ? p.contractValueUsd : null,
@@ -63,7 +67,7 @@ export function records(points, columns, obligations) {
         ...step,
         role: col.approverRole,
         label: col.approverLabel || label(col.approverRole),
-        assignee: step.assignee || col.assignee,
+        assignee: accountLabel(step.assignee || col.assignee, step.assigneeUsername),
       });
     }
   }
@@ -171,7 +175,8 @@ export function workItems(docs, today = new Date().toISOString().slice(0, 10)) {
     const soon = !overdue && days <= 7;
     const rank = priorityRank({ ...options, overdue, today: days === 0, soon, highRisk: doc.risk === "high" });
     const target = options.target || taskRoute(type, doc.docId, id);
-    items.push({ doc, type, id, owner, title, due, days, overdue, soon, rank, target });
+    items.push({ doc, type, id, owner, ownerUsername: options.ownerUsername, title,
+      due, undatedLabel: options.undatedLabel, days, overdue, soon, rank, target });
   }
   for (const d of docs) {
     const revision = d.approvals.find((s) => s.status === "revision_requested");
@@ -183,10 +188,12 @@ export function workItems(docs, today = new Date().toISOString().slice(0, 10)) {
       if (revision) action = "Address requested revisions";
       if (d.hiddenRedlineCount) action = "Check hidden redlines";
       add(d, "assignment", d.docId, d.owner, action, d.slaDueAt, {
+        ownerUsername: d.ownerUsername,
         critical: d.hiddenRedlineCount > 0,
         urgent: revision || d.walkAwayCount || d.uncapped,
         target: d.hiddenRedlineCount ? taskRoute("hidden_redline", d.docId, d.hiddenIssueId)
           : revision ? taskRoute("approval", d.docId, revision.stepId)
+          : d.reviewClauseId ? taskRoute("clause", d.docId, d.reviewClauseId)
           : action === assignmentActions.approval ? taskRoute("approval", d.docId)
           : undefined,
       });
@@ -195,11 +202,13 @@ export function workItems(docs, today = new Date().toISOString().slice(0, 10)) {
       if (s.status !== "pending") continue;
       const age = s.waitingDays >= 1 ? ` · Waiting ${s.waitingDays}d` : "";
       add(d, "approval", s.stepId, s.assignee, `${s.label} approval${age}`, s.slaDueAt,
-        { pastSla: s.overdue, urgent: s.waitingDays >= 1 });
+        { ownerUsername: s.assigneeUsername, pastSla: s.overdue, urgent: s.waitingDays >= 1 });
     }
     for (const o of d.obligations) {
       const title = o.category === "renewal" ? (o.autoRenew ? "Auto-renewal notice" : "Renewal decision") : label(o.category);
-      add(d, "obligation", o.id, o.owner, title, o.dueDate);
+      add(d, "obligation", o.id, accountLabel(o.owner, o.ownerUsername), title, o.dueDate,
+        { ownerUsername: o.ownerUsername, undatedLabel: o.needsReview ? "Needs review"
+          : o.paymentTrigger ? `Awaiting ${o.paymentTrigger}` : "No fixed date" });
     }
   }
   return items.sort((a, b) =>
@@ -210,11 +219,16 @@ export function workItems(docs, today = new Date().toISOString().slice(0, 10)) {
   );
 }
 
-export function assignedTo(items, name) {
+export function assignedTo(items, name, username) {
+  // Only an unprotected demo (undefined) may match a free-text name.
+  if (username !== undefined) return items.filter((item) => username && item.ownerUsername === username);
   return items.filter((item) => fold(name) && fold(item.owner) === fold(name));
 }
 
-export function homePriorities(items, name) {
+export function homePriorities(items, name, username) {
+  // In a signed-in workspace every personal task needs its own destination,
+  // even when a teammate has a more urgent action on the same contract.
+  if (username !== undefined) return assignedTo(items, name, username);
   const mine = new Set(assignedTo(items, name));
   const eligible = items.filter((item) => item.rank <= 1 || item.type === "approval" || mine.has(item));
   // The same sorting as My Work, with ownership a tiebreaker only inside

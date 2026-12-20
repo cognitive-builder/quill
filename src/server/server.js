@@ -8,6 +8,7 @@ import { check, Workspace } from "./access.js";
 import { seedDemoWorkspace } from "./demo.js";
 import { assistant, forgetAssistantDocument } from "./assistant.js";
 import {
+  assignableAccounts,
   approvalRuntimeInfo,
   checkEmailApprovalAccess,
   checkMatterRoute,
@@ -79,6 +80,7 @@ import {
   upsertCounterpartyProfile,
 } from "../domain/memory.js";
 import { runDealDeskCopilot } from "../domain/agent.js";
+import { managesMatter, mayDecide } from "../domain/assignments.js";
 import { reconcileObligations, scheduleRenewalWatch } from "../domain/obligations.js";
 import { appendProvenanceEntry, createProvenanceLedger } from "../domain/provenance.js";
 import { dispatchWebhookEvent, handleV1Api } from "./api.js";
@@ -155,6 +157,7 @@ function describe(doc) {
     updatedAt: doc.updatedAt || versions.at(-1).createdAt,
     matter,
     owner,
+    ownerUsername: doc.ownerUsername,
     lastRound,
     round: lastRound,
     hasReturn: Boolean(rounds?.at(-1)?.returns?.length),
@@ -213,10 +216,16 @@ export function createHandler(options) {
     const saved = settings.playbookId && !settings.playbookId.startsWith("starter:")
       ? [...store.documents()].flatMap((item) => item.policies || [])
       : [];
+    const businessUnit = getBusinessUnits().find((b) => b.id === doc.businessUnitId) || null;
+    const vendor = matchVendorForDoc(doc, getVendors());
+    const vendorSource = !vendor ? null : vendor.id === doc.vendorId ? "recorded" : "inferred";
     return {
-      businessUnit: getBusinessUnits().find((b) => b.id === doc.businessUnitId) || null,
-      vendor: matchVendorForDoc(doc, getVendors()),
+      businessUnit,
+      vendor,
+      vendorSource,
+      verifiedMetadata: Boolean(businessUnit && vendorSource === "recorded"),
       playbook: resolvePlaybook(settings, saved),
+      accounts: assignableAccounts(store, doc.id),
       existingSteps: doc.approvals || [],
       now: new Date(store.now()).toISOString(),
     };
@@ -301,7 +310,12 @@ export function createHandler(options) {
       promptVersion,
     });
   };
-  const sample = () => create("sample", null, store.meta?.users.find((u) => u.role === "owner")?.name);
+  const sample = () => {
+    const owner = store.meta?.users.find((u) => u.role === "owner");
+    const doc = create("sample", null, owner?.name);
+    if (owner) doc.ownerUsername = owner.username;
+    return doc;
+  };
   store.onRevoke = (token) => {
     for (const set of clients.values())
       for (const client of set)
@@ -310,7 +324,11 @@ export function createHandler(options) {
           client.res.end();
         }
   };
-  function save(doc) {
+  function save(doc, creator) {
+    if (store.protectedMode && creator) {
+      doc.ownerUsername = creator.username;
+      doc.owner = creator.name;
+    }
     // Decisions and routing changes are updates even when there was no text
     // revision. Keep the version timestamp separate for the retention policy.
     doc.updatedAt = new Date(store.now()).toISOString();
@@ -372,6 +390,14 @@ export function createHandler(options) {
 
   async function dispatch(req, res, url, tx) {
     const workflowRuntime = localRuntime || tx?.runtime;
+    async function notifyRequests(doc, previous) {
+      const pending = new Set(previous.filter((s) => s.status === "pending").map((s) => s.id));
+      const added = doc.approvals.filter((s) => s.status === "pending" && !pending.has(s.id) &&
+        (!store.protectedMode || s.assigneeUsername));
+      if (added.length) await emitWebhook("approval.requested", {
+        docId: doc.id, title: doc.title, pendingSteps: added.map((s) => s.approverRole),
+      });
+    }
     async function refreshApprovalRoute(doc, steps, entering = false) {
       const previous = doc.approvals || [];
       const changed = steps.length !== previous.length || steps.some((s, i) =>
@@ -379,6 +405,42 @@ export function createHandler(options) {
       );
       if (entering || changed) doc.approvalWorkflowId = await syncApprovalWorkflow(workflowRuntime, doc, steps);
       setApprovals(doc, steps);
+      await notifyRequests(doc, previous);
+    }
+    // Removing access is permanent for existing assignments. Granting the
+    // account access again must not resurrect a decision or old email link.
+    async function withdrawAssignments(affected) {
+      const eligible = new Map();
+      for (const doc of affected) {
+        const allowed = new Set(assignableAccounts(store, doc.id).map((u) => u.username));
+        eligible.set(doc.id, allowed);
+        let changed = false;
+        if (doc.ownerUsername && !allowed.has(doc.ownerUsername)) {
+          doc.ownerUsername = doc.owner = null;
+          changed = true;
+        }
+        let reroute = false;
+        for (const [role, username] of Object.entries(doc.approverUsernames || {})) {
+          if (!allowed.has(username)) {
+            delete doc.approverUsernames[role];
+            reroute = true;
+          }
+        }
+        if (reroute && !["active", "cancelled", "terminated", "expired"].includes(doc.lifecycle?.state)) {
+          await refreshApprovalRoute(doc, evaluateApprovals(doc, approvalInputs(doc)));
+        }
+        if (changed || reroute) save(doc);
+      }
+      const obligations = getObligations();
+      let changed = false;
+      for (const item of obligations) {
+        const allowed = eligible.get(item.docId);
+        if (allowed && item.ownerUsername && !allowed.has(item.ownerUsername)) {
+          item.ownerUsername = item.owner = null;
+          changed = true;
+        }
+      }
+      if (changed) store.writeCollection("obligations", obligations);
     }
     async function decideApproval(doc, steps, { stepId, decision, actor, channel, note }, user) {
       const approvals = applyApprovalDecision(steps, {
@@ -390,10 +452,11 @@ export function createHandler(options) {
       const workflow = await workflowRuntime.signalWorkflow(doc.approvalWorkflowId, "approvalDecision", signal);
       setApprovals(doc, approvals);
       save(doc);
+      await notifyRequests(doc, steps);
       if (user) store.log(user, "approvals:decide", doc.id);
       recordProvenance({
         docId: doc.id,
-        eventType: user ? "approvals.decide" : "approvals.email_decide",
+        eventType: channel === "email_link" ? "approvals.email_decide" : "approvals.decide",
         actor,
         outputSummary: `Approval decision "${decision}" on step ${stepId} (${remainingOpen} open)`,
         metadata: signal,
@@ -441,12 +504,15 @@ export function createHandler(options) {
         await requestBody(req, 4096);
         return json(store.logout(req, res));
       }
-      // Zero-login HMAC-signed single-use email-link approval endpoint (authenticated solely by signed token)
+      // A signed link is sufficient only in the local demo. A protected
+      // workspace also requires the live session of its assigned account.
       if (post && route === "/api/approvals/email") {
         const nowMs = store.now();
         emailApprovalFailures = emailApprovalFailures.filter((at) => at > nowMs - 60_000);
         check(emailApprovalFailures.length < 20, "Too many invalid approval link attempts. Try again in a minute.", 429);
         const body = await requestBody(req, 16_384);
+        const recipient = store.protectedMode ? store.require(req) : null;
+        if (recipient) store.authorize(recipient, "round");
         const token = typeof body.token === "string" ? body.token : "";
         let doc;
         let steps;
@@ -459,7 +525,9 @@ export function createHandler(options) {
           doc = store.load(claims.reviewId);
           steps = evaluateApprovals(doc, approvalInputs(doc));
           step = savedApproval(doc, steps, claims.stepId);
-          check(step.status === "pending" && step.emailTokenDigest && claims.assignee === step.assignee,
+          check(!recipient || mayDecide(recipient, step.assigneeUsername),
+            "Only the assigned account can decide this approval.", 403);
+          check(step.status === "pending" && step.emailTokenDigest && claims.assignee === (step.assigneeUsername || step.assignee),
             "This approval link is no longer active.", 409);
           verifyEmailApprovalToken(token, {
             secret,
@@ -476,10 +544,10 @@ export function createHandler(options) {
         const result = await decideApproval(doc, steps, {
           stepId: step.id,
           decision: body.decision ?? "approved",
-          actor: step.assignee || "Email Approver",
+          actor: recipient?.username || step.assignee || "Email Approver",
           channel: "email_link",
           note: typeof body.note === "string" ? body.note : "",
-        });
+        }, recipient);
         return json({ ok: true, reviewId: doc.id, ...result });
       }
       const actor = store.require(req);
@@ -494,6 +562,7 @@ export function createHandler(options) {
       if (route === "/api/matter-access" && (post || req.method === "GET")) {
         const body = post ? await requestBody(req, 65_536) : null;
         const result = matterPermissions(store, store.require(req, true), body);
+        if (body) await withdrawAssignments([store.load(body.docId)]);
         if (body) store.afterCommit(() => {
           for (const client of clients.get(body.docId) || []) client.res.end();
         });
@@ -569,6 +638,7 @@ export function createHandler(options) {
               break;
             case "role":
               store.setRole(owner, body);
+              await withdrawAssignments(store.documents());
               break;
             case "retention":
               check(
@@ -793,7 +863,7 @@ export function createHandler(options) {
         // immediately before writing either the matter or the session.
         const sessions = getWorkflowSessions();
         if (source) check(sessions.find((s) => s.id === source.id)?.revision === source.revision, stale, 409);
-        if (createdDoc) save(createdDoc);
+        if (createdDoc) save(createdDoc, user);
         const next = updatingIntake
           ? sessions.map((s) => (s.id === session.id ? session : s))
           : [session, ...sessions];
@@ -807,6 +877,55 @@ export function createHandler(options) {
         return json(pushingIntake ? { session } : { session, artifacts });
       }
       const id = url.searchParams.get("id") || "sample";
+      if (post && route === "/api/assignments") {
+        check(store.protectedMode, "Account assignments require a protected workspace.", 403);
+        const body = await requestBody(req, 4096);
+        const owner = store.require(req, true);
+        const doc = store.load(id);
+        const account = assignableAccounts(store, id).find((u) => u.username === body.username);
+        check(account, "Choose an active owner or reviewer with access to this matter.");
+        check(["matter", "approval", "obligation"].includes(body.kind), "Choose an assignment type.");
+        const current = (username) => check(body.expectedUsername === (username ?? null),
+          "The assignment changed. Refresh before assigning again.", 409);
+        let target = id;
+        let stepId;
+        if (body.kind === "obligation") {
+          const obligations = getObligations();
+          const item = obligations.find((row) => row.docId === id && row.id === body.obligationId);
+          check(item, "Obligation not found.", 404);
+          current(item.ownerUsername);
+          item.ownerUsername = account.username;
+          item.owner = account.name;
+          item.updatedAt = new Date(store.now()).toISOString();
+          item.updatedBy = owner.username;
+          target = item.id;
+          store.writeCollection("obligations", obligations);
+        } else {
+          if (body.kind === "matter") {
+            current(doc.ownerUsername);
+            doc.owner = account.name;
+            doc.ownerUsername = account.username;
+          } else {
+            const inputs = approvalInputs(doc);
+            const step = evaluateApprovals(doc, inputs).find((s) => s.id === body.stepId);
+            check(step && isOpenApproval(step) && step.status === body.expectedStatus,
+              "This approval changed. Refresh before assigning again.", 409);
+            current(step.assigneeUsername);
+            target = step.approverRole;
+            doc.approverUsernames = { ...doc.approverUsernames, [target]: account.username };
+            await refreshApprovalRoute(doc, evaluateApprovals(doc, inputs));
+            stepId = doc.approvals.find((s) => s.approverRole === target && s.status !== "superseded").id;
+          }
+          save(doc);
+        }
+        const summary = `Assigned ${body.kind} ${target} to @${account.username}`;
+        store.log(owner, summary, id);
+        recordProvenance({
+          docId: id, eventType: `assignment.${body.kind}`, actor: owner.username, outputSummary: summary,
+          metadata: { target, previous: body.expectedUsername, username: account.username },
+        });
+        return json({ username: account.username, stepId });
+      }
       if (req.method === "GET" && documentReads.has(route)) {
         const doc = store.load(id);
         if (route === "/api/events") {
@@ -874,23 +993,28 @@ export function createHandler(options) {
           const gate = checkActivationGate(doc, {
             approvals: evaluateApprovals(doc, inputs),
             attachments: linked.attachments,
-            verifiedMetadata: Boolean(doc.lifecycle?.activationGate?.verifiedMetadata || (bu && vendor)),
+            verifiedMetadata: inputs.verifiedMetadata,
           });
-          lifecycle.activationGate = { ...lifecycle.activationGate, approvalsComplete: gate.approvalsComplete };
+          lifecycle.activationGate = { ...lifecycle.activationGate, approvalsComplete: gate.approvalsComplete, verifiedMetadata: gate.verifiedMetadata };
           return json({
             lifecycle,
             gate,
             businessUnit: bu,
             vendor,
+            vendorSource: inputs.vendorSource,
             policy,
             dealVariables: doc.dealVariables || {},
             dealMetrics: extractDealMetrics(doc),
           });
         }
         if (route === "/api/approvals") {
-          const steps = evaluateApprovals(doc, approvalInputs(doc));
+          const inputs = approvalInputs(doc);
+          const steps = evaluateApprovals(doc, inputs);
           return json({
             approvals: steps,
+            ...(inputs.accounts && actor.role === "owner" && { accounts: inputs.accounts }),
+            owner: doc.owner,
+            ownerUsername: doc.ownerUsername,
             workflow: approvalWorkflow(workflowRuntime, doc, steps),
             runtime: approvalRuntimeInfo(store, workflowRuntime),
           });
@@ -1342,6 +1466,7 @@ export function createHandler(options) {
         check(store.has(id), "Document not found", 404);
         const body = await requestBody(req, 65_536);
         let doc = store.load(id);
+        check(managesMatter(user, doc.ownerUsername), "Only the matter or workspace owner can update the lifecycle.", 403);
         if (body.businessUnitId !== undefined) doc = { ...doc, businessUnitId: body.businessUnitId || null };
         if (body.vendorId !== undefined) doc = { ...doc, vendorId: body.vendorId || null };
         if (body.dealVariables && typeof body.dealVariables === "object") {
@@ -1352,6 +1477,9 @@ export function createHandler(options) {
         }
         const inputs = approvalInputs(doc);
         const { businessUnit: bu, vendor } = inputs;
+        check(!body.businessUnitId || bu, "Choose a business unit from the workspace directory.");
+        check(!body.vendorId || inputs.vendorSource === "recorded", "Choose a vendor from the workspace directory.");
+        if (doc.lifecycle?.activationGate) doc.lifecycle.activationGate.verifiedMetadata = inputs.verifiedMetadata;
         const approvals = evaluateApprovals(doc, inputs);
         const policy = resolveEffectivePolicy(undefined, bu);
         const linked = loadLinkedProject(id);
@@ -1366,7 +1494,7 @@ export function createHandler(options) {
             now: inputs.now,
             approvals,
             attachments: linked.attachments,
-            verifiedMetadata: Boolean(body.verifiedMetadata || (bu && vendor)),
+            verifiedMetadata: inputs.verifiedMetadata,
             overrideGate: Boolean(body.overrideGate),
           });
           doc = { ...doc, lifecycle };
@@ -1417,10 +1545,11 @@ export function createHandler(options) {
           gate: checkActivationGate(doc, {
             approvals,
             attachments: linked.attachments,
-            verifiedMetadata: Boolean(body.verifiedMetadata || (bu && vendor)),
+            verifiedMetadata: inputs.verifiedMetadata,
           }),
           businessUnit: bu,
           vendor,
+          vendorSource: inputs.vendorSource,
           policy,
         });
       }
@@ -1430,14 +1559,23 @@ export function createHandler(options) {
         check(store.has(id), "Document not found", 404);
         const body = await requestBody(req, 65_536);
         const doc = store.load(id);
-        const inputs = approvalInputs(doc);
-        let steps = evaluateApprovals(doc, inputs);
         const type = body.type || "evaluate";
         check(["evaluate", "decide", "nudge", "mintEmailToken"].includes(type), "Unknown approval action.");
+        const manages = managesMatter(user, doc.ownerUsername);
+        if (type === "evaluate") check(manages, "Only the matter or workspace owner can save routing.", 403);
         if (type === "mintEmailToken") checkEmailApprovalAccess(store, doc.id);
+        const inputs = approvalInputs(doc);
+        let steps = evaluateApprovals(doc, inputs);
         const step = type === "evaluate" ? null : savedApproval(doc, steps, body.stepId);
         let emailLink = null;
+        if (store.protectedMode && step) {
+          check(step.assigneeUsername, "A workspace owner must assign this step first.", 409);
+          const assigned = mayDecide(user, step.assigneeUsername);
+          if (type === "decide") check(assigned, "Only the assigned account can decide this approval.", 403);
+          else check(assigned || manages, "Only the assignee or an owner can manage reminders and links.", 403);
+        }
         if (type === "decide") {
+          check(body.channel !== "email_link", "Use a signed approval link for email decisions.");
           let stepId = step.id;
           // A reviewer may explicitly resolve a revision request on unchanged
           // terms. Record a new grant rather than overwriting the earlier refusal.
@@ -1450,7 +1588,7 @@ export function createHandler(options) {
           return json(await decideApproval(doc, steps, {
             stepId,
             decision: body.decision,
-            actor: user.name || body.author || "Approver",
+            actor: user.username || body.author || "Approver",
             channel: body.channel || "web",
             note: body.note || "",
           }, user));
@@ -1462,7 +1600,7 @@ export function createHandler(options) {
           emailLink = mintEmailApprovalToken({
             reviewId: doc.id,
             stepId: step.id,
-            assignee: step.assignee,
+            assignee: step.assigneeUsername || step.assignee,
             secret: store.approvalSecret(),
             now: store.now(),
           });
@@ -1473,22 +1611,17 @@ export function createHandler(options) {
         if (type === "nudge") {
           await workflowRuntime.signalWorkflow(doc.approvalWorkflowId, "nudgeApprover", { stepId: step.id });
         }
+        const previous = doc.approvals || [];
         setApprovals(doc, steps);
         save(doc);
+        await notifyRequests(doc, previous);
         store.log(user, `approvals:${type}`, doc.id);
         recordProvenance({
           docId: doc.id,
           eventType: `approvals.${type}`,
-          actor: user.name || body.author || "Approver",
+          actor: user.username || body.author || "Approver",
           outputSummary: `Approval action ${type} (${steps.filter(isOpenApproval).length} open)`,
         });
-        if (type === "evaluate" && steps.some((s) => s.status === "pending")) {
-          await emitWebhook("approval.requested", {
-            docId: doc.id,
-            title: doc.title,
-            pendingSteps: steps.filter((s) => s.status === "pending").map((s) => s.approverRole),
-          });
-        }
         return json({
           approvals: steps,
           ...(emailLink && { emailLink }),
@@ -1523,7 +1656,7 @@ export function createHandler(options) {
         const bytes = Buffer.from(body.dataBase64, "base64");
         const parsed = await readPdf(bytes, typeof body.name === "string" ? body.name : "document.pdf");
         const doc = create(randomUUID(), parsed, author);
-        save(doc);
+        save(doc, user);
         store.log(user, `import-pdf · v${doc.revision}`, doc.id);
         return json(view(doc));
       }
@@ -1661,7 +1794,7 @@ export function createHandler(options) {
         if (doc.approvals?.length || ["approval", "signature"].includes(doc.lifecycle?.state)) {
           await refreshApprovalRoute(doc, evaluateApprovals(doc, approvalInputs(doc)));
         }
-        save(doc);
+        save(doc, ["import", "sample"].includes(nextAction.type) ? user : null);
         store.log(user, `${nextAction.type} · v${doc.revision}`, doc.id);
         if (nextAction.type === "run" || route === "/api/first-pass") {
           recordProvenance({

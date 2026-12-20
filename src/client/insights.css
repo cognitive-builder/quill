@@ -339,7 +339,7 @@
 }
 .insDoc strong { font-size: 13px; font-weight: 590; line-height: 1.4; }
 .insDoc small + small { color: var(--ins-blue); font-weight: 510; }
-.insOwner { gap: 7px; font-size: 12px; color: #40516c; }
+.insOwner { gap: 7px; font-size: 12px; color: #40516c; min-width: 0; overflow-wrap: anywhere; }
 .insOwner span[aria-hidden] {
   display: inline-grid;
   place-items: center;
@@ -413,7 +413,7 @@
   .insDetail:last-child { grid-column: 1 / -1; min-height: auto; }
   .insNav { gap: 6px; padding-block: 6px; }
   .insTabs { gap: 0 15px; }
-  .insTabs button { min-height: 42px; }
+  .insTabs button, .insPage .insLink, .insTask .insDoc { min-height: 44px; }
   .insTask { grid-template-columns: 2fr 1fr .8fr 1fr; gap: 8px 14px; }
   .insTask .insDoc { grid-column: span 2; }
   .insTask .insOwner { grid-column: span 2; padding-left: 43px; }
