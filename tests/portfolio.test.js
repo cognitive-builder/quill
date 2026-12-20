@@ -140,6 +140,61 @@ test("Risk map, brief and hidden-only search agree about unresolved redlines", (
   assert.equal(buildPortfolioRiskMap([]).averageRiskScore, null);
 });
 
+test("portfolio coverage is independent for value, score, modeled exposure and plotted contracts", () => {
+  const docs = [
+    { id: "draft", clauses: [{ id: "a", text: "Maintain $5,000,000 of insurance." }] },
+    { id: "priced", dealVariables: { contractValueUsd: 2_000_000 } },
+    { id: "signal", clauses: [{ id: "b", text: "Fees: $50,000. Provider accepts unlimited liability." }] },
+    { id: "reviewed", clauses: [{ id: "c", text: "Payment Net 30." }], rules: [{ clauseId: "c", ruleId: "payment", outcome: "Passed" }] },
+  ];
+  const map = buildPortfolioRiskMap(docs);
+  assert.equal(map.totalContracts, 4);
+  assert.equal(map.valuedCount, 2);
+  assert.equal(map.inferredValueCount, 1);
+  assert.equal(map.totalPortfolioValueUsd, 2_050_000);
+  assert.equal(map.scoredCount, 2);
+  assert.equal(map.averageRiskScore, 50);
+  assert.equal(map.totalEstimatedExposureUsd, null);
+  assert.equal(map.estimatedExposureCount, 0);
+  assert.equal(map.points[0].quadrant, "high_risk_low_value");
+  assert.equal(map.points[0].contractValueSource, "inferred");
+  assert.ok(map.points.slice(1).every((p) => p.quadrant == null));
+  assert.equal(Object.values(map.quadrants).reduce((sum, n) => sum + n), 1);
+  for (const compact of [false, true]) {
+    const layout = riskLayout(map.points, compact);
+    assert.deepEqual(layout.points.map((p) => p.docId), ["signal"]);
+    assert.equal(layout.markers.length, 1);
+    assert.equal(layout.maxVal, 250_000);
+  }
+
+  const ids = (filters) => searchRepository(docs, "", filters).results.map((r) => r.docId).sort();
+  assert.deepEqual(ids({ maxRisk: 44 }), ["reviewed"]);
+  assert.deepEqual(ids({ minRisk: 0 }), ["reviewed", "signal"]);
+  assert.deepEqual(ids({ minValueUsd: 0 }), ["priced", "signal"]);
+  assert.deepEqual(ids({ minValueUsd: 100_000 }), ["priced"]);
+  const draft = searchRepository(docs).results.find((r) => r.docId === "draft");
+  assert.equal(draft.overallRiskScore, null);
+  assert.equal(draft.contractValueUsd, null);
+  const brief = buildHorizonBrief(docs, { now });
+  assert.equal(brief.urgent.length, 1);
+  assert.match(brief.urgent[0].summary, /unlimited liability/i);
+  assert.equal(brief.waitingInternal.find((d) => d.docId === "draft").overallRiskScore, null);
+});
+
+test("no observation differs from a partial estimate; unlimited risk never gets a dollar ceiling", () => {
+  const unpriced = { id: "draft", clauses: [{ id: "p", text: "The penalty is $60,000." }] };
+  const empty = buildPortfolioRiskMap([unpriced]);
+  assert.equal(empty.averageRiskScore, null);
+  assert.equal(empty.totalPortfolioValueUsd, null);
+  assert.equal(empty.totalEstimatedExposureUsd, null);
+  assert.deepEqual(riskLayout(empty.points, false).markers, []);
+  const unlimited = { ...contract("uncapped"), clauses: [{ id: "p1", text: "Fees: $90K. Liability is unlimited." }] };
+  const mixed = buildPortfolioRiskMap([unpriced, contract("bounded", "payment"), unlimited]);
+  assert.equal(mixed.estimatedExposureCount, 1);
+  assert.equal(mixed.totalEstimatedExposureUsd, 18_000);
+  assert.equal(buildHorizonBrief([unlimited], { now }).urgent.length, 1);
+});
+
 test("Repeated titles remain individually reachable beyond the old search and risk limits", () => {
   const docs = Array.from({ length: 45 }, (_, i) => contract(String(i)));
   assert.deepEqual(buildPortfolioRiskMap(docs).points.map((p) => p.docId), docs.map((d) => d.id));

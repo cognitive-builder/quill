@@ -29,6 +29,25 @@ test("portfolio and repository share bounds and preserve unassigned and missing-
   assert.deepEqual(sortDocs(docs, "value", "desc").map((d) => d.docId), ["a", "c", "b"]);
 });
 
+test("an imported fee is labeled separately from entered value; unassessed is not low", () => {
+  const map = buildPortfolioRiskMap([
+    { id: "unknown", clauses: [{ id: "p", text: "Insurance requirement: $5,000,000." }] },
+    { id: "fee", clauses: [{ id: "p", text: "Fees are $50,000. Provider assumes unlimited liability." }] },
+    { id: "entered", dealVariables: { contractValueUsd: 110_000 }, rules: [{ outcome: "Passed" }] },
+  ]);
+  const docs = records(map.points, [], []);
+  const ids = (filters) => docs.filter((d) => matches(d, filters)).map((d) => d.docId);
+  assert.deepEqual(ids({ value: "known" }), ["fee", "entered"]);
+  assert.deepEqual(ids({ value: "inferred", risk: "high" }), ["fee"]);
+  assert.deepEqual(ids({ value: "metadata", risk: "low" }), ["entered"]);
+  assert.deepEqual(ids({ value: "unknown", risk: "unscored" }), ["unknown"]);
+  assert.deepEqual(ids({ risk: "low" }), ["entered"]);
+  for (const direction of ["asc", "desc"]) {
+    assert.equal(sortDocs(docs, "overallRiskScore", direction).at(-1).docId, "unknown");
+  }
+  assert.match(workItems(docs)[0].title, /unlimited liability/i);
+});
+
 test("a role filter and a status filter must match the same approval, and only actionable steps enter My Work", () => {
   const docs = records(points, [
     { approverRole: "finance", assignee: "Alex", items: [

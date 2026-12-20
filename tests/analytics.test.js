@@ -105,6 +105,25 @@ test("No observations yields null rates and durations, not perfect compliance or
   assert.equal(roi.deflectionRatePct, null);
 });
 
+test("unreviewed liability alerts are not playbook outcomes and an escalated review counts once", () => {
+  const draft = { id: "msa", clauses: [{ id: "cap", text: "Fees are $50,000. Provider accepts unlimited liability." }] };
+  const preview = computeLegalOpsRoi([draft]);
+  assert.equal(preview.playbookAdherence.totalClausesEvaluated, 0);
+  assert.equal(preview.playbookAdherence.withinPlaybookPct, null);
+  assert.equal(preview.heatmap[0].clauses.liability.avgRisk, null);
+
+  const rule = { clauseId: "cap", ruleId: "liability", outcome: "Flagged" };
+  const reviewed = computeLegalOpsRoi([{
+    ...draft,
+    rules: [rule],
+    findings: [rule],
+    changes: [{ ...rule, id: "edit", status: "proposed", escalated: true }],
+  }]);
+  assert.equal(reviewed.playbookAdherence.totalClausesEvaluated, 1);
+  assert.equal(reviewed.playbookAdherence.withinPlaybookPct, 0);
+  assert.equal(reviewed.heatmap[0].clauses.liability.walkAways, 1);
+});
+
 test("Edits, incomplete reviews, revoked signatures and invalid timestamps do not contribute cycles", () => {
   const start = { to: "internal_review", at: "2026-01-05T12:00:00Z" };
   const end = { to: "signature", at: "2026-01-08T12:00:00Z" };

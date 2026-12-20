@@ -103,7 +103,7 @@ function parseIsoDate(raw) {
 }
 
 function extractBuiltin(doc, columnId) {
-  const metrics = extractDealMetrics(doc);
+  const metrics = ["contract_value", "liability_cap", "risk_tags"].includes(columnId) && extractDealMetrics(doc);
   const fullText = (doc?.clauses || []).map((c) => c.text || "").join("\n");
 
   if (columnId === "counterparty") {
@@ -128,14 +128,13 @@ function extractBuiltin(doc, columnId) {
   }
 
   if (columnId === "contract_value") {
-    const citation = findMatchCitation(
-      doc,
-      /(?:\$|USD\s*)\d+(?:,\d{3})*(?:\.\d+)?(?:\s*(?:million|thousand|M|K)\b)?/i,
-    );
-    const value = metrics.contractValueUsd
-      ? `$${metrics.contractValueUsd.toLocaleString("en-US")}`
-      : null;
-    return { value, confidence: value ? 0.9 : 0.35, citation };
+    const { contractValueUsd, contractValueSource, contractValueCitation } = metrics;
+    return {
+      value: contractValueUsd == null ? null : `$${contractValueUsd.toLocaleString("en-US")}`,
+      contractValueSource,
+      confidence: contractValueSource === "metadata" ? 0.9 : contractValueSource === "inferred" ? 0.75 : 0.35,
+      citation: contractValueCitation,
+    };
   }
 
   if (columnId === "auto_renewal") {
@@ -149,9 +148,9 @@ function extractBuiltin(doc, columnId) {
   }
 
   if (columnId === "liability_cap") {
-    const citation = findMatchCitation(
+    const citation = metrics.uncappedCitations[0] || findMatchCitation(
       doc,
-      /(?:aggregate|total|maximum|unlimited)?\s*liability[^.\n]{0,140}(?:exceed|limited\s+to|capped\s+at|unlimited|fees\s+paid)[^.\n]{0,80}/i,
+      /(?:aggregate|total|maximum)?\s*liability[^.\n]{0,140}(?:exceed|limited\s+to|capped\s+at|fees\s+paid)[^.\n]{0,80}/i,
     );
     let value = null;
     if (metrics.uncapped) value = "Uncapped / Unlimited";
@@ -181,8 +180,11 @@ function extractBuiltin(doc, columnId) {
     const renewal = renewalTerms(termStatements(doc));
     let firstCitation = renewal.autoRenew ? renewal.citation : null;
     if (renewal.autoRenew) tags.push("auto_renewal");
+    if (metrics.uncapped) {
+      tags.push("uncapped_liability");
+      firstCitation ||= metrics.uncappedCitations[0];
+    }
     const checks = [
-      ["uncapped_liability", /\bunlimited\s+liability\b|\bno\s+limit(?:ation)?\s+of\s+liability\b/i],
       ["unilateral_amendment", /\b(?:modify|amend|change)\s+this\s+agreement\s+at\s+any\s+time\b|\bsole\s+discretion\b[^.\n]{0,40}\b(?:amend|modify|terms)\b/i],
       ["broad_indemnity", /\bindemnify[^.\n]{0,80}\b(?:any\s+and\s+all|arising\s+out\s+of\s+or\s+relating\s+to)\b/i],
       ["ip_assignment", /\bhereby\s+assigns?\s+all\s+right,\s*title\b|\bwork\s+made\s+for\s+hire\b/i],
@@ -259,6 +261,7 @@ export function extractMatrixCell(doc, column) {
   const extracted = result || extractCustomColumn(doc, column);
   return {
     value: extracted.value ?? (column.type === "multi_tag" ? [] : null),
+    ...("contractValueSource" in extracted && { contractValueSource: extracted.contractValueSource }),
     confidence: extracted.confidence ?? 0.5,
     citation: verifyCitation(doc, extracted.citation),
     status: "extracted",

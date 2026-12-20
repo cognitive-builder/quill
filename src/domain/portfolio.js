@@ -23,12 +23,21 @@ function contractRef(doc) {
 }
 
 function quadrantFor(valueUsd, riskScore) {
-  const highValue = (valueUsd || 0) >= 100_000;
+  if (!Number.isFinite(valueUsd) || !Number.isFinite(riskScore)) return null;
+  const highValue = valueUsd >= 100_000;
   const highRisk = riskScore >= 65;
   if (highValue && highRisk) return "critical_high_value";
   if (!highValue && highRisk) return "high_risk_low_value";
   if (highValue && !highRisk) return "high_value_low_risk";
   return "standard";
+}
+
+function valueFields({ contractValueUsd, contractValueSource }) {
+  return { contractValueUsd, contractValueSource };
+}
+
+function sumUsd(rows, key) {
+  return rows.length ? rows.reduce((sum, row) => sum + Math.round(row[key] * 100), 0) / 100 : null;
 }
 
 export function buildPortfolioRiskMap(docs = [], { vendors = [], businessUnits = [] } = {}) {
@@ -38,8 +47,6 @@ export function buildPortfolioRiskMap(docs = [], { vendors = [], businessUnits =
 
   for (const doc of docs) {
     const { risk, metrics, hiddenCount } = docRiskSummary(doc);
-    const valueUsd = metrics.contractValueUsd || 0;
-    const score = risk.overallScore || 0;
     const buId = doc.businessUnitId || doc.settings?.buId || null;
     const vendorId = doc.vendorId || doc.settings?.vendorId || null;
     const vendor = vendorId ? vendorById.get(vendorId) : null;
@@ -52,18 +59,24 @@ export function buildPortfolioRiskMap(docs = [], { vendors = [], businessUnits =
       lifecycleState: doc.lifecycle?.state || "draft",
       slaDueAt: doc.lifecycle?.slaDueAt || null,
       ballInCourt: doc.lifecycle?.ballInCourt || "legal",
-      contractValueUsd: valueUsd,
-      overallRiskScore: score,
-      estimatedExposureUsd: risk.totalExposureUsd || 0,
-      quadrant: quadrantFor(valueUsd, score),
+      ...valueFields(metrics),
+      overallRiskScore: risk.overallScore,
+      uncapped: metrics.uncapped,
+      estimatedExposureUsd: risk.totalExposureUsd,
+      quadrant: quadrantFor(metrics.contractValueUsd, risk.overallScore),
       hiddenRedlineCount: hiddenCount,
       openChangeCount: (doc.changes || []).filter((c) => c.status === "proposed" || c.status === "tracked").length,
       walkAwayCount: (risk.clauseScores || []).filter((c) => c.rung === "walk_away").length,
-      updatedAt: doc.updatedAt || null,
+      updatedAt: doc.updatedAt || doc.versions?.at(-1)?.createdAt || null,
     });
   }
 
-  points.sort((a, b) => b.overallRiskScore - a.overallRiskScore || b.contractValueUsd - a.contractValueUsd);
+  points.sort((a, b) =>
+    (b.overallRiskScore ?? -1) - (a.overallRiskScore ?? -1) || (b.contractValueUsd ?? -1) - (a.contractValueUsd ?? -1)
+  );
+  const valued = points.filter((p) => Number.isFinite(p.contractValueUsd));
+  const estimated = points.filter((p) => Number.isFinite(p.estimatedExposureUsd));
+  const scored = points.filter((p) => Number.isFinite(p.overallRiskScore));
 
   const quadrants = {
     critical_high_value: points.filter((p) => p.quadrant === "critical_high_value").length,
@@ -75,10 +88,14 @@ export function buildPortfolioRiskMap(docs = [], { vendors = [], businessUnits =
   return {
     generatedAt: new Date().toISOString(),
     totalContracts: points.length,
-    totalPortfolioValueUsd: points.reduce((s, p) => s + p.contractValueUsd, 0),
-    totalEstimatedExposureUsd: points.reduce((s, p) => s + p.estimatedExposureUsd, 0),
-    averageRiskScore: points.length
-      ? Math.round(points.reduce((s, p) => s + p.overallRiskScore, 0) / points.length)
+    valuedCount: valued.length,
+    inferredValueCount: valued.filter((p) => p.contractValueSource === "inferred").length,
+    totalPortfolioValueUsd: sumUsd(valued, "contractValueUsd"),
+    estimatedExposureCount: estimated.length,
+    totalEstimatedExposureUsd: sumUsd(estimated, "estimatedExposureUsd"),
+    scoredCount: scored.length,
+    averageRiskScore: scored.length
+      ? Math.round(scored.reduce((s, p) => s + p.overallRiskScore, 0) / scored.length)
       : null,
     quadrants,
     points,
@@ -118,7 +135,7 @@ export function buildHorizonBrief(docs = [], { now = new Date() } = {}) {
       readyToActivate.push({
         docId: doc.id,
         title: doc.title || doc.matter || doc.id,
-        contractValueUsd: metrics.contractValueUsd || 0,
+        ...valueFields(metrics),
       });
       if (state === "executed") continue;
     }
@@ -137,6 +154,10 @@ export function buildHorizonBrief(docs = [], { now = new Date() } = {}) {
       flag(doc, "walk_away_risk", "high", `Walk-away risk: ${rules}`,
         `${walkAways.length} ${walkAways.length === 1 ? "clause breaches" : "clauses breach"} the walk-away threshold for ${rules} (risk ${risk.overallScore}/100).`);
     }
+    if (metrics.uncapped && !walkAways.some((c) => c.ruleId === "liability")) {
+      flag(doc, "unlimited_liability", "high", "Review unlimited liability wording",
+        "Unlimited liability wording detected. Check which party it covers, its scope and any exceptions.");
+    }
 
     for (const step of pendingSteps) {
       const ageHours = Math.floor((nowMs - Date.parse(step.requestedAt)) / 3_600_000);
@@ -154,14 +175,14 @@ export function buildHorizonBrief(docs = [], { now = new Date() } = {}) {
         docId: doc.id,
         title: doc.title || doc.matter || doc.id,
         state,
-        contractValueUsd: metrics.contractValueUsd || 0,
+        ...valueFields(metrics),
       });
     } else {
       waitingInternal.push({
         docId: doc.id,
         title: doc.title || doc.matter || doc.id,
         state,
-        overallRiskScore: risk.overallScore || 0,
+        overallRiskScore: risk.overallScore,
         pendingApprovals: pendingSteps.length,
       });
     }
@@ -189,7 +210,7 @@ export function buildHorizonBrief(docs = [], { now = new Date() } = {}) {
       ? `${urgent.length} urgent ${urgent.length === 1 ? "issue" : "issues"} across ${urgentIds.size} ${
           urgentIds.size === 1 ? "contract" : "contracts"
         }; ${waitingInternal.length} internal, ${waitingCounterparty.length} with counterparty.`
-      : `All clear on urgent blockers; ${waitingInternal.length} matter(s) in internal queue, ${readyToActivate.length} ready to activate.`,
+      : `No urgent issues detected; ${waitingInternal.length} matter(s) in internal queue, ${readyToActivate.length} ready to activate.`,
     urgent,
     urgentContractCount: urgentIds.size,
     waitingInternal,
@@ -216,9 +237,9 @@ export function searchRepository(docs = [], query = "", filters = {}) {
     if (filters.buId && buId !== filters.buId) continue;
     if (filters.vendorId && vendorId !== filters.vendorId) continue;
     if (filters.lifecycleState && state !== filters.lifecycleState) continue;
-    if (typeof filters.minRisk === "number" && (risk.overallScore || 0) < filters.minRisk) continue;
-    if (typeof filters.maxRisk === "number" && (risk.overallScore || 0) > filters.maxRisk) continue;
-    if (typeof filters.minValueUsd === "number" && (metrics.contractValueUsd || 0) < filters.minValueUsd) continue;
+    if (Number.isFinite(filters.minRisk) && (risk.overallScore == null || risk.overallScore < filters.minRisk)) continue;
+    if (Number.isFinite(filters.maxRisk) && (risk.overallScore == null || risk.overallScore > filters.maxRisk)) continue;
+    if (Number.isFinite(filters.minValueUsd) && (metrics.contractValueUsd == null || metrics.contractValueUsd < filters.minValueUsd)) continue;
     if (filters.hasHiddenRedlines === true && hiddenCount === 0) continue;
 
     let bestCitation = null;
@@ -263,15 +284,15 @@ export function searchRepository(docs = [], query = "", filters = {}) {
       buId,
       vendorId,
       lifecycleState: state,
-      contractValueUsd: metrics.contractValueUsd || 0,
-      overallRiskScore: risk.overallScore || 0,
+      ...valueFields(metrics),
+      overallRiskScore: risk.overallScore,
       hiddenRedlineCount: hiddenCount,
       citation: bestCitation,
       score,
     });
   }
 
-  results.sort((a, b) => b.score - a.score || b.overallRiskScore - a.overallRiskScore);
+  results.sort((a, b) => b.score - a.score || (b.overallRiskScore ?? -1) - (a.overallRiskScore ?? -1));
   const limit = Number(filters.limit) > 0 ? Number(filters.limit) : results.length;
   return {
     query: String(query || ""),

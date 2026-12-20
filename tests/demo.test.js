@@ -94,6 +94,11 @@ test("saved contracts have editable revisions, identifiable parties and real ris
   const map = buildPortfolioRiskMap(docs, { vendors, businessUnits });
   assert.ok(Object.values(map.quadrants).every((count) => count > 0));
   assert.ok(map.points.every((p) => p.vendorName && p.buName !== "Unassigned" && p.contractValueUsd > 0));
+  assert.equal(map.totalPortfolioValueUsd, docs.reduce((total, doc) => total + doc.dealVariables.contractValueUsd, 0));
+  assert.equal(map.inferredValueCount, 0);
+  const drafts = map.points.filter((p) => p.lifecycleState === "draft");
+  assert.ok(drafts.length && drafts.every((p) => p.overallRiskScore == null && p.quadrant == null));
+  assert.ok(map.points.some((p) => p.lifecycleState === "active" && p.overallRiskScore === 10));
   assert.ok(map.points.some((p) => p.walkAwayCount && p.estimatedExposureUsd));
   assert.ok(map.points.some((p) => p.overallRiskScore >= 45 && p.overallRiskScore < 65));
   assert.ok(map.points.some((p) => p.hiddenRedlineCount > 0 && p.lifecycleState === "internal_review"));
@@ -103,6 +108,9 @@ test("saved contracts have editable revisions, identifiable parties and real ris
     assert.equal(cells.counterparty.value, doc.settings.providerName);
     assert.equal(cells.effective_date.value, doc.dealVariables.effectiveDate);
     assert.ok(cells.contract_value.citation);
+    assert.equal(cells.contract_value.contractValueSource, "metadata");
+    const cited = doc.clauses.find((c) => c.id === cells.contract_value.citation.clauseId);
+    assert.match(cited.text, /fees for the initial term|total contract value/i);
     assert.equal(doc.versions.length, doc.revision);
     assert.equal(doc.versions[0].createdAt, doc.createdAt);
     assert.ok(doc.versions.every((v) => v.snapshot.length && v.createdAt <= doc.updatedAt));

@@ -9,14 +9,14 @@ import {
 import { useDesk } from "./ui.jsx";
 import {
   assignedTo, bands, focusLabels, label, matches, matchesApproval, matchesRenewal,
-  playbookStats, records, sortDocs, sortKeys, stages, workItems,
+  playbookStats, records, sortDocs, sortKeys, stages, valueSourceLabel, workItems,
 } from "./insights-data.js";
 import "./insights.css";
 
 const count = (n) => n.toLocaleString("en-US");
 const qty = (n, noun) => `${count(n)} ${noun}${n === 1 ? "" : "s"}`;
 const percent = (n, total) => total ? `${Math.round(100 * n / total)}%` : "—";
-const usd = new Intl.NumberFormat("en-US", { style: "currency", currency: "USD", maximumFractionDigits: 0 });
+const usd = new Intl.NumberFormat("en-US", { style: "currency", currency: "USD", minimumFractionDigits: 0 });
 const compact = new Intl.NumberFormat("en-US", {
   style: "currency", currency: "USD", notation: "compact", maximumFractionDigits: 2,
 });
@@ -154,6 +154,7 @@ function Overview({ docs, drill, errors }) {
   const n = docs.length;
   const active = selectRows(docs, { stage: "active" }).length;
   const valued = selectRows(docs, { value: "known" });
+  const inferred = selectRows(valued, { value: "inferred" }).length;
   const total = sum(valued, "value");
   const scored = docs.filter((d) => d.risk !== "unscored").length;
   const high = selectRows(docs, { risk: "high" }).length;
@@ -165,7 +166,7 @@ function Overview({ docs, drill, errors }) {
         note={`${count(active)} of ${count(n)} active`} onClick={() => drill()} />
       <Metric icon={CircleDollarSign} tone="teal" title="Portfolio value" exact={money(total)}
         number={total ? compact.format(total) : "—"}
-        note={total ? `${valued.length} of ${n} valued · USD` : "No values recorded"}
+        note={valued.length ? `${valued.length} of ${n} valued · ${inferred} inferred` : "No values available"}
         onClick={() => drill({ value: "known" })} />
       <Metric icon={ShieldAlert} tone="red" title="High risk" number={scored ? count(high) : "—"}
         note={scored ? `${percent(high, scored)} of ${count(scored)} scored · 65+` : "No risk scores"}
@@ -422,8 +423,11 @@ const missingSource = ({ focus, approver, month }, errors) =>
 
 function exportCsv(docs) {
   const cells = [
-    ["Contract", "Matter", "Vendor", "Business unit", "Owner", "Stage", "Risk / 100", "Value (USD)", "Updated"],
-    ...docs.map((d) => [d.title, d.matter, d.vendorName, d.buName, d.owner, label(d.stage), d.overallRiskScore, d.value, d.updatedAt]),
+    ["Contract", "Matter", "Vendor", "Business unit", "Owner", "Stage", "Risk / 100", "Value (USD)", "Value source", "Updated"],
+    ...docs.map((d) => [
+      d.title, d.matter, d.vendorName, d.buName, d.owner, label(d.stage),
+      d.overallRiskScore, d.value, valueSourceLabel(d.contractValueSource), d.updatedAt,
+    ]),
   ];
   function quote(value) {
     const text = String(value ?? "").replaceAll('"', '""');
@@ -460,7 +464,9 @@ function Filters({ docs, filters, update, clear }) {
     risk: ["All risk levels", bands.map((b) => [b.id, b.label])],
     owner: ["All owners", [...new Set(docs.map((d) => d.owner || "Unassigned"))].sort().map((o) => [o, o])],
     vendor: ["All vendors", options(docs, "vendor", "vendorName").map(([id, name]) => [id, id === "unassigned" ? "No vendor" : name])],
-    value: ["Any value", [["known", "Value recorded"], ["unknown", "Value missing"]]],
+    value: ["Any value", [
+      ["known", "Value available"], ["metadata", "Recorded value"], ["inferred", "Inferred value"], ["unknown", "Value missing"],
+    ]],
     focus: ["All activity", Object.entries(focusLabels)],
     approver: ["All approvers", options(docs.flatMap((d) => d.approvals), "role", "label")],
     month: ["All renewal months", [...new Set(docs.flatMap((d) => d.renewals.map((r) => r.renewalDate?.slice(0, 7))))]
@@ -521,7 +527,7 @@ function Owner({ name }) {
 function Score({ doc }) {
   return (
     <span className={"insScore ins-" + doc.risk}>
-      {label(doc.risk)} {doc.overallRiskScore}
+      {doc.risk === "unscored" ? "Unscored" : `${label(doc.risk)} ${doc.overallRiskScore}`}
     </span>
   );
 }
@@ -587,6 +593,7 @@ function ContractsTable({ rows, sort, direction, update }) {
                   <span>
                     <strong>{d.title}</strong>
                     <small>{d.vendorName || d.vendorId || "No vendor"}</small>
+                    {d.uncapped && <small>Review unlimited liability wording</small>}
                     <MatchDetail doc={d} route={route} />
                   </span>
                 </button>
@@ -595,7 +602,10 @@ function ContractsTable({ rows, sort, direction, update }) {
               <td><Owner name={d.owner} /></td>
               <td><span className={"insBadge ins-" + d.stage}>{label(d.stage)}</span></td>
               <td><Score doc={d} /></td>
-              <td title={money(d.value)}>{money(d.value)}</td>
+              <td title={d.value == null ? "Value unknown" : money(d.value)}>
+                {money(d.value)}
+                {d.contractValueSource && <small>{valueSourceLabel(d.contractValueSource)}</small>}
+              </td>
               <td>{dateLabel(d.updatedAt)}</td>
             </tr>
           ))}

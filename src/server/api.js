@@ -294,8 +294,9 @@ export async function handleV1Api({
           lifecycleState: d.lifecycle?.state || "draft",
           ballInCourt: d.lifecycle?.ballInCourt || "legal",
           overallRiskScore: risk.overallScore,
-          contractValueUsd: risk.dealMetrics?.contractValueUsd || 0,
-          updatedAt: d.updatedAt,
+          contractValueUsd: risk.dealMetrics.contractValueUsd,
+          contractValueSource: risk.dealMetrics.contractValueSource,
+          updatedAt: d.updatedAt || d.versions?.at(-1)?.createdAt || null,
         };
       }),
     });

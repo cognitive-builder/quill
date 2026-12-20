@@ -1,13 +1,16 @@
 // Share space between the two value ranges instead of compressing every
 // small contract into a few pixels when a multi-million-dollar deal appears.
-export function riskLayout(points, compact) {
+export function riskLayout(contracts, compact) {
+  // Keep marker and keyboard indices aligned. Missing coordinates belong in
+  // the table only; they must not affect the scale or occupy a quadrant.
+  const points = contracts.filter((p) => Number.isFinite(p.contractValueUsd) && Number.isFinite(p.overallRiskScore));
   const W = compact ? 320 : 680;
   const H = compact ? 276 : 182;
   const pad = { l: 32, r: 14, t: 10, b: 26 };
   const innerW = W - pad.l - pad.r;
   const innerH = H - pad.t - pad.b;
   const threshold = 100_000;
-  const maxVal = points.reduce((max, p) => Math.max(max, p.contractValueUsd || 0), 250_000);
+  const maxVal = points.reduce((max, p) => Math.max(max, p.contractValueUsd), 250_000);
   const splitX = pad.l + innerW * 0.4;
   const splitY = pad.t + innerH * 0.35;
   const radius = compact ? 11 : 5.5;
@@ -18,8 +21,8 @@ export function riskLayout(points, compact) {
   // keyboard sequence retain every contract even if a quadrant is full.
   const slots = new Map();
   const markers = points.map(({ contractValueUsd, overallRiskScore }) => {
-    const value = Math.max(0, contractValueUsd || 0);
-    const risk = Math.max(0, Math.min(100, overallRiskScore || 0));
+    const value = Math.max(0, contractValueUsd);
+    const risk = Math.max(0, Math.min(100, overallRiskScore));
     const highValue = value >= threshold;
     const highRisk = risk >= 65;
     const x = highValue
@@ -44,5 +47,5 @@ export function riskLayout(points, compact) {
     const [cell] = cells.splice(nearest, 1);
     return { x, y, cx: cell?.cx ?? x, cy: cell?.cy ?? y };
   });
-  return { W, H, pad, innerW, innerH, maxVal, splitX, splitY, radius, markers };
+  return { W, H, pad, innerW, innerH, maxVal, splitX, splitY, radius, points, markers };
 }

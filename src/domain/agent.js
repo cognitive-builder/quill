@@ -153,11 +153,14 @@ function executeTool(tool, input, ctx) {
         return { docId: doc.id, clauseId: clause.id, start: 0, end, quote: clause.text.slice(0, end) };
       })
       .filter(Boolean);
+    const score = risk.overallScore == null ? "Risk unscored" : `Risk score ${risk.overallScore}/100`;
+    const exposure = risk.overallScore != null && risk.dealMetrics.contractValueUsd != null
+      ? risk.totalExposureUsd : null;
     return {
-      summary: `Risk score ${risk.overallScore}/100, estimated exposure $${(risk.totalExposureUsd || 0).toLocaleString("en-US")}, ${risk.missingClauseHints.length} missing-clause hint(s).`,
+      summary: `${score}, ${exposure == null ? "exposure unknown" : `estimated exposure $${exposure.toLocaleString("en-US")}`}, ${risk.missingClauseHints.length} missing-clause hint(s).`,
       data: {
         overallRiskScore: risk.overallScore,
-        estimatedExposureUsd: risk.totalExposureUsd,
+        estimatedExposureUsd: exposure,
         acceptCandidates: risk.acceptCandidates.length,
         missingClauseHints: risk.missingClauseHints.map((h) => h.title),
       },

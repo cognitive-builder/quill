@@ -28,8 +28,9 @@ import {
 import { Icon, Menu, Diff, Avatar, useDesk, reference, headingFor, shortTime, word } from "./ui.jsx";
 import { checkConsistency } from "../domain/consistency.js";
 import { buildScopeDisclosure, checkHygiene } from "../domain/hygiene.js";
-import { computePlaybookScorecard } from "../domain/playbook.js";
-import { scoreDocumentRisk } from "../domain/risk.js";
+import { computePlaybookScorecard, starterMsa } from "../domain/playbook.js";
+import { reviewFindings, scoreDocumentRisk } from "../domain/risk.js";
+import { riskBand, valueSourceLabel } from "./insights-data.js";
 import { hiddenRedlines } from "../domain/rounds.js";
 
 function Comment({ item }) {
@@ -332,6 +333,7 @@ export default function Review() {
     filterBy,
     act,
     focus,
+    reveal,
     selected,
     setDrawer,
     propose,
@@ -350,13 +352,19 @@ export default function Review() {
   const hygiene = useMemo(() => checkHygiene(doc), [doc]);
   const scopeDisclosure = useMemo(() => buildScopeDisclosure(doc), [doc]);
   const hidden = useMemo(() => hiddenRedlines(doc), [doc]);
-  const risk = useMemo(() => scoreDocumentRisk(doc), [doc]);
-  const scorecard = useMemo(() => computePlaybookScorecard(doc), [doc]);
+  const playbook = useMemo(() => doc.settings?.playbook || starterMsa(), [doc.settings?.playbook]);
+  const risk = useMemo(() => scoreDocumentRisk(doc, { playbook }), [doc, playbook]);
+  const { contractValueSource, contractValueUsd, contractValueCitation, uncappedCitations } = risk.dealMetrics;
+  const riskTone = { high: "high", medium: "med", low: "low" }[riskBand(risk.overallScore)];
+  const scorecard = useMemo(
+    () => computePlaybookScorecard({ ...doc, findings: reviewFindings(doc) }, playbook),
+    [doc, playbook],
+  );
   const riskByChangeId = useMemo(
     () => new Map(risk.clauseScores.filter((s) => s.changeId).map((s) => [s.changeId, s])),
     [risk],
   );
-  const checksCount = consistency.summary.total + hygiene.summary.total + risk.missingClauseHints.length;
+  const checksCount = consistency.summary.total + hygiene.summary.total + risk.missingClauseHints.length + uncappedCitations.length;
   const tabs = {
     Suggestions: suggestions.length,
     Changes: tracked.length,
@@ -594,6 +602,17 @@ export default function Review() {
         </div>
       )}
       <div ref={list} className="cards">
+        {(checks || proposals || changes) && uncappedCitations.map((citation) => (
+          <article key={citation.clauseId} className="checkCard high">
+            <div className="line">
+              <strong>Unlimited liability wording</strong>
+              <button className="issueSource" title="Show liability wording" onClick={() => reveal(citation)}>
+                {reference(doc, citation.clauseId)} <ArrowUpRight size={14} />
+              </button>
+            </div>
+            <p>Check which party bears the risk, its scope and any exceptions. Exposure cannot be estimated.</p>
+          </article>
+        ))}
         {checks ? (
           <div className="checksPanel">
             <section className="checksSection">
@@ -709,44 +728,47 @@ export default function Review() {
             <section className="checksSection">
               <div className="scorecardHeader">
                 <h4>Playbook Scorecard &amp; Deal Risk</h4>
-                <span
-                  className={
-                    "riskScorePill " + (risk.overallScore >= 75 ? "high" : risk.overallScore >= 45 ? "med" : "low")
-                  }
-                >
-                  Risk {risk.overallScore}/100
+                <span className={riskTone ? `riskScorePill ${riskTone}` : "clmPill neutral"}>
+                  {riskTone ? `Risk ${risk.overallScore}/100` : "Unscored"}
                 </span>
               </div>
               <div className="scorecardBar">
                 <div className="scorecardRow" style={{ justifyContent: "space-between" }}>
-                  <span>
-                    <strong>
-                      {scorecard.withinPlaybook}/{scorecard.evaluated || scorecard.totalRules}
-                    </strong>{" "}
-                    within playbook ({scorecard.passRate}%)
-                  </span>
-                  {risk.dealMetrics.contractValueUsd > 0 && (
+                  {scorecard.evaluated ? (
                     <span>
-                      <strong>${risk.dealMetrics.contractValueUsd.toLocaleString()}</strong>
+                      <strong>{scorecard.withinPlaybook}/{scorecard.evaluated}</strong>{" "}
+                      within playbook ({scorecard.passRate}%)
+                    </span>
+                  ) : <span>No scored playbook rules</span>}
+                  {contractValueUsd == null ? <span>Value unknown</span> : (
+                    <span>
+                      {valueSourceLabel(contractValueSource)} value: <strong>${contractValueUsd.toLocaleString("en-US")}</strong>
+                      {contractValueCitation && (
+                        <button className="issueSource" aria-label="Show value source" onClick={() => reveal(contractValueCitation)}>
+                          <ArrowUpRight size={14} />
+                        </button>
+                      )}
                     </span>
                   )}
                 </div>
-                <div className="clmBarTrack" aria-label="Playbook adherence">
-                  <div
-                    className={
-                      "clmBarFill " +
-                      (scorecard.passRate >= 80 ? "emerald" : scorecard.passRate >= 50 ? "amber" : "rose")
-                    }
-                    style={{ width: `${Math.max(4, scorecard.passRate)}%` }}
-                  />
-                </div>
+                {scorecard.evaluated > 0 && (
+                  <div className="clmBarTrack" aria-label="Playbook adherence">
+                    <div
+                      className={
+                        "clmBarFill " +
+                        (scorecard.passRate >= 80 ? "emerald" : scorecard.passRate >= 50 ? "amber" : "rose")
+                      }
+                      style={{ width: `${scorecard.passRate}%` }}
+                    />
+                  </div>
+                )}
                 {risk.acceptCandidates.length > 0 && (
                   <div className="scorecardRow">
                     <span className="acceptPill">{risk.acceptCandidates.length} Accept? candidate(s)</span>
                   </div>
                 )}
                 {risk.escalateEarly && (
-                  <p className="scopeMissing">Early escalation recommended based on deal value and clause risk.</p>
+                  <p className="scopeMissing">Escalate the flagged language for review.</p>
                 )}
               </div>
               {risk.missingClauseHints.map((hint) => (

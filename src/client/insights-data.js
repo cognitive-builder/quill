@@ -30,6 +30,10 @@ export function riskBand(score) {
   return score >= 65 ? "high" : score >= 45 ? "medium" : "low";
 }
 
+export function valueSourceLabel(source) {
+  return source === "metadata" ? "Recorded" : source === "inferred" ? "Inferred" : "";
+}
+
 export function records(points, columns, obligations) {
   const docs = points.map((p) => ({
     ...p,
@@ -39,7 +43,7 @@ export function records(points, columns, obligations) {
     owner: p.owner?.trim() || "",
     vendor: p.vendorId || "unassigned",
     risk: riskBand(p.overallRiskScore),
-    value: p.contractValueUsd > 0 ? p.contractValueUsd : null,
+    value: Number.isFinite(p.contractValueUsd) && p.contractValueUsd > 0 ? p.contractValueUsd : null,
     approvals: [],
     obligations: [],
     renewals: [],
@@ -82,7 +86,7 @@ export function matches(d, filters) {
   if (risk && d.risk !== risk) return false;
   if (vendor && d.vendor !== vendor) return false;
   if (owner && fold(d.owner || "Unassigned") !== fold(owner)) return false;
-  if (value && (d.value ? "known" : "unknown") !== value) return false;
+  if (value && (d.value == null ? value !== "unknown" : value !== "known" && value !== d.contractValueSource)) return false;
   if (q) {
     const text = [d.title, d.matter, d.docId, d.vendorName, d.buName, d.owner].join(" ").toLowerCase();
     if (!fold(q).split(/\s+/).every((word) => text.includes(word))) return false;
@@ -166,10 +170,11 @@ export function workItems(docs, today = new Date().toISOString().slice(0, 10)) {
     if (Object.hasOwn(assignmentActions, d.stage)) {
       let action = assignmentActions[d.stage];
       if (d.openChangeCount) action = `Review ${d.openChangeCount} open change${d.openChangeCount === 1 ? "" : "s"}`;
+      if (d.uncapped) action = "Review unlimited liability wording";
       if (d.walkAwayCount) action = "Resolve walk-away language";
       if (d.hiddenRedlineCount) action = "Check hidden redlines";
       if (revision) action = "Address requested revisions";
-      add(d, "assignment", d.docId, d.owner, action, d.slaDueAt, revision || d.hiddenRedlineCount || d.walkAwayCount);
+      add(d, "assignment", d.docId, d.owner, action, d.slaDueAt, revision || d.hiddenRedlineCount || d.walkAwayCount || d.uncapped);
     }
     for (const s of d.approvals) {
       if (s.status !== "pending") continue;
@@ -182,7 +187,7 @@ export function workItems(docs, today = new Date().toISOString().slice(0, 10)) {
     }
   }
   return items.sort((a, b) =>
-    a.rank - b.rank || a.days - b.days || b.doc.overallRiskScore - a.doc.overallRiskScore ||
+    a.rank - b.rank || a.days - b.days || (b.doc.overallRiskScore ?? -1) - (a.doc.overallRiskScore ?? -1) ||
     collator.compare(a.doc.title, b.doc.title)
   );
 }
