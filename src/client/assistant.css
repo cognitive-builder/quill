@@ -34,7 +34,8 @@
     0 14px 60px #121f3a30,
     0 2px 12px #121f3a0d;
 }
-.reviewWrap > .aqPanel {
+.reviewWrap > .aqPanel,
+.wsBody > .aqPanel {
   position: relative;
   inset: auto;
   z-index: auto;
@@ -43,6 +44,12 @@
   border: none;
   border-radius: 0;
   box-shadow: none;
+}
+.wsBody > .aqPanel {
+  width: min(450px, 46%);
+  flex-shrink: 0;
+  border-left: 1px solid #c5cde0;
+  overflow: hidden;
 }
 .aqBar,
 .aqFoot,
@@ -165,7 +172,7 @@
   padding: 24px 0;
   overflow: auto;
   scroll-padding-block: 18px;
-  border-bottom: 1px solid #e6ebf4;
+  border-bottom: 1px solid #b7c0d4;
   overscroll-behavior: contain;
 }
 .aqInner {
@@ -316,8 +323,13 @@
   white-space: normal;
   overflow-wrap: anywhere;
 }
-.aqSource {
+details:not([open]) > :not(summary) {
+  display: none;
+}
+button.aqSource {
   display: block;
+}
+.aqSource {
   margin-top: 10px;
   overflow-wrap: anywhere;
   width: 100%;
@@ -435,6 +447,7 @@
 .aqBottom select {
   padding: 7px;
   font-size: 12px;
+  width: 100%;
 }
 .aqInput {
   margin-top: 6px;
@@ -543,6 +556,15 @@
     padding: 7px;
   }
 }
+@media (max-width: 835px) {
+  .wsBody > .aqPanel {
+    position: absolute;
+    inset: 0;
+    width: 100%;
+    z-index: 3;
+    border-left: 0;
+  }
+}
 @media (max-width: 500px) {
   .aqPanel {
     inset: 0;
@@ -550,6 +572,11 @@
     border: 0;
     border-radius: 0;
     padding-bottom: env(safe-area-inset-bottom);
+  }
+  .wsBody > .aqPanel,
+  .reviewWrap > .aqPanel {
+    position: relative;
+    inset: auto;
   }
   .aqInput textarea {
     font-size: 16px;

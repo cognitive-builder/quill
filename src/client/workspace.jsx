@@ -32,7 +32,7 @@ import {
   X,
 } from "lucide-react";
 import { Avatar, Icon, response, useDesk } from "./ui.jsx";
-import { locationFor, pageParams, taskRoute } from "./navigation.js";
+import { assistantMatter, locationFor, pageParams, reviewMatter, taskRoute } from "./navigation.js";
 import { accountLabel, homePriorities, matterReference, records, workItems } from "./insights-data.js";
 import { Contracts, Dashboard, MyWork } from "./insights.jsx";
 import Assistant from "./assistant.jsx";
@@ -86,21 +86,26 @@ const words = (value) => value?.replaceAll("_", " ");
 export function Sidebar({ compact = false }) {
   const {
     name, username, doc, role, protectedMode, route, navOpen, setNavOpen, navigate, manageAccess, show, ask, assistantOpen,
+    lastReviewId,
   } = useDesk();
   function item([key, label, I]) {
     const active = route.view === key;
-    const params = pageParams(key, doc.id);
+    const deskId = reviewMatter(route, lastReviewId);
+    const params = key === "assistant" ? { id: assistantMatter(route) }
+      : key === "review" ? { id: deskId }
+      : pageParams(key, route.id);
     return (
       <a
         key={key}
         title={key === "assistant" ? "Ask Quill · Full page" : label}
         aria-label={label}
         aria-current={active ? "page" : undefined}
-        href={locationFor(key, params)}
+        href={key === "review" && !deskId ? locationFor("contracts") : locationFor(key, params)}
         onClick={(e) => {
           if (e.metaKey || e.ctrlKey || e.shiftKey || e.altKey) return;
           e.preventDefault();
-          navigate(key, params);
+          if (key === "review" && !deskId) navigate("contracts");
+          else navigate(key, params);
         }}
       >
         <I size={18} />
@@ -142,7 +147,13 @@ export function Sidebar({ compact = false }) {
               icon={GitCompareArrows}
               onClick={() => show({ type: "rounds" })}
             />
-            <Icon label="Ask Quill panel" icon={Sparkles} aria-expanded={assistantOpen} onClick={ask} />
+            <Icon
+              label="Ask Quill panel"
+              icon={Sparkles}
+              aria-expanded={assistantOpen}
+              aria-controls={assistantOpen ? "ask-quill-panel" : undefined}
+              onClick={ask}
+            />
           </>
         ) : (
           groups.map(([title, items]) => (
@@ -204,8 +215,9 @@ export function Workspace() {
             <button
               className="wsAsk"
               aria-label="Ask Quill panel"
-              title="Open Ask Quill in a side panel"
+              title={assistantOpen ? "Close Ask Quill" : "Open Ask Quill in a side panel"}
               aria-expanded={assistantOpen}
+              aria-controls={assistantOpen ? "ask-quill-panel" : undefined}
               onClick={ask}
             >
               <PanelRightOpen />
@@ -214,17 +226,20 @@ export function Workspace() {
           )}
           <NotificationBell />
         </div>
-        <div className="wsScroll">
-          <main className="wsContent">
-            {!ownTitle && <h1>{label}</h1>}
-            {Page ? (
-              <Page key={route.view} />
-            ) : (
-              <button className="outline" onClick={() => navigate("home")}>
-                Return home
-              </button>
-            )}
-          </main>
+        <div className="wsBody">
+          <div className="wsScroll">
+            <main className="wsContent">
+              {!ownTitle && <h1>{label}</h1>}
+              {Page ? (
+                <Page key={route.view} />
+              ) : (
+                <button className="outline" onClick={() => navigate("home")}>
+                  Return home
+                </button>
+              )}
+            </main>
+          </div>
+          {route.view !== "assistant" && assistantOpen && <Assistant panel />}
         </div>
       </div>
     </div>
@@ -450,7 +465,8 @@ function Home() {
 }
 
 function Playbooks() {
-  const { route, doc, show, navigate, setPlaybookDraft } = useDesk();
+  const { route, doc, show, navigate, setPlaybookDraft, lastReviewId } = useDesk();
+  const deskId = reviewMatter(route, lastReviewId);
   const [data, waiting] = useResources("/api/playbooks");
   if (!data) return waiting;
   const [books] = data;
@@ -482,14 +498,15 @@ function Playbooks() {
           <button
             onClick={() => {
               setPlaybookDraft(null);
-              navigate("review", { id: doc.id });
+              if (!deskId) return navigate("contracts");
+              navigate("review", { id: deskId });
               show({ type: "settings", book });
             }}
           >
             Use in Review Desk <ArrowRight />
           </button>
         </div>
-        <p className="wsEmpty">Current contract: {doc.title}</p>
+        <p className="wsEmpty">{deskId && doc.id === deskId ? `Current contract: ${doc.title}` : "Choose a contract in Review Desk to apply this playbook."}</p>
         {book.playbook.rules.map((rule) => (
           <details className="wsRule" key={rule.id}>
             <summary>

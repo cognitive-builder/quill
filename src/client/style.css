@@ -278,6 +278,9 @@ header .menu > button .fileMark {
   width: 21px;
   height: 21px;
 }
+header .phoneAction {
+  display: none;
+}
 .version {
   gap: 2px;
   background: #f0f3f8;
@@ -471,9 +474,12 @@ kbd {
 }
 .sections button.selected,
 .sections button.selected span {
-  background: #edf2ff;
-  color: #2851cd;
+  background: #dee8ff;
+  color: #1f43ad;
   font-weight: 615;
+}
+.sections button.selected {
+  box-shadow: inset 4px 0 #315bdb;
 }
 .sections .dot {
   margin-left: auto;
@@ -1307,6 +1313,19 @@ input[type="checkbox"] {
   header {
     padding: 0 12px;
   }
+  .desk header > button,
+  .desk header .menu > button {
+    min-width: 44px;
+    min-height: 44px;
+    flex-shrink: 0;
+  }
+  .desk header .dropdown {
+    max-height: calc(100dvh - var(--head) - 12px);
+    overflow-y: auto;
+  }
+  .desk header .dropdown button {
+    min-height: 44px;
+  }
   .tools {
     gap: 0;
     padding: 0 9px;
@@ -1420,6 +1439,26 @@ input[type="checkbox"] {
   }
   .form select {
     height: 41px;
+  }
+}
+@media (max-width: 520px) {
+  .tools button,
+  .tools .icon {
+    min-width: 44px;
+    min-height: 44px;
+  }
+  .desk header {
+    gap: 4px;
+    padding-inline: 8px;
+  }
+  .desk header .menu:first-child {
+    flex: 1;
+  }
+  .desk header > :is(.push, .share, .compare) {
+    display: none;
+  }
+  .desk header .phoneAction {
+    display: flex;
   }
 }
 @media (max-width: 400px) {

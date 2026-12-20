@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { readRoute, locationFor, pageParams, taskRoute } from "../src/client/navigation.js";
+import { assistantMatter, readRoute, locationFor, pageParams, reviewMatter, taskRoute } from "../src/client/navigation.js";
 
 test("Home has no hidden matter in its URL; legacy share links open the desk", () => {
   assert.deepEqual(readRoute(""), { view: "home" });
@@ -11,6 +11,27 @@ test("Home has no hidden matter in its URL; legacy share links open the desk", (
   });
   assert.equal(locationFor("home", pageParams("home", "matter-1")), "/");
   assert.equal(locationFor("review", pageParams("review", "matter-1")), "/?id=matter-1");
+});
+
+test("Review Desk resumes an explicit or last opened matter and never invents the sample", () => {
+  assert.equal(locationFor("review"), "/");
+  assert.equal(reviewMatter(readRoute(""), ""), undefined);
+  assert.equal(reviewMatter(readRoute("?view=contracts"), "demo-voice"), "demo-voice");
+  assert.equal(reviewMatter(readRoute("?id=nda"), "demo-voice"), "nda");
+  assert.equal(locationFor("review", { id: reviewMatter(readRoute(""), "") }), "/");
+  assert.equal(locationFor("contracts"), "/?view=contracts");
+});
+
+test("Ask Quill starts at portfolio scope unless a review, individual task or explicit link selects a matter", () => {
+  assert.equal(locationFor("assistant", pageParams("assistant", "sample")), "/?view=assistant");
+  for (const query of ["", "?view=portfolio&id=sample", "?view=dashboard", "?view=approvals&id=sample"]) {
+    assert.equal(assistantMatter(readRoute(query)), undefined);
+  }
+  for (const query of ["?id=nda", "?view=assistant&id=nda", "?view=approvals&id=nda&stepId=7",
+    "?view=obligations&id=nda&obligationId=8"]) {
+    const id = assistantMatter(readRoute(query));
+    assert.equal(locationFor("assistant", pageParams("assistant", "sample", { id })), "/?view=assistant&id=nda");
+  }
 });
 
 test("Page navigation replaces the current matter only when explicitly requested", () => {

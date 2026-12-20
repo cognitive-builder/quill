@@ -48,6 +48,11 @@
   color: #754611;
   font: 12.5px/1.55 Inter, system-ui, sans-serif;
 }
+.pendingEdit small {
+  display: block;
+  margin-top: 3px;
+  font-weight: 450;
+}
 .pendingEdit > div {
   margin-top: 3px;
   white-space: pre-wrap;

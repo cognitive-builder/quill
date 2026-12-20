@@ -85,7 +85,7 @@ export default function GovernancePage() {
   const { doc, route, navigate, openDoc } = useDesk();
   if (route.view === "vendors") return <VendorDirectory />;
 
-  const id = route.id || doc?.id;
+  const id = route.id;
   const tab = tabs.some(([key]) => key === route.tab) ? route.tab : "board";
   const matterTab = tab === "approvals" || tab === "lifecycle";
   const revision = doc && doc.id === id ? doc.revision : null;

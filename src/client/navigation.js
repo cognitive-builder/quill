@@ -18,8 +18,22 @@ export function taskRoute(kind, id, sourceId) {
   return ["review", { id }];
 }
 
+// A workspace page may have a loaded review in the background. Only a desk,
+// an explicit assistant link or an individual task selects a contract to ask about.
+export function assistantMatter(route) {
+  return route.view === "review" || route.view === "assistant" ||
+    (route.view === "approvals" && route.stepId) || (route.view === "obligations" && route.obligationId)
+    ? route.id : undefined;
+}
+
+// Review Desk resumes an explicit matter or the last desk opened in this session.
+// A background sample loaded for Home is not a selected contract.
+export function reviewMatter(route, lastReviewId) {
+  return route.id || lastReviewId || undefined;
+}
+
 export function pageParams(view, docId, params = {}) {
-  const scoped = ["review", "approvals", "portfolio", "playbooks", "obligations", "assistant"].includes(view);
+  const scoped = ["review", "approvals", "portfolio", "playbooks", "obligations"].includes(view);
   return { ...(scoped && { id: docId }), ...params };
 }
 
@@ -29,7 +43,6 @@ export function locationFor(view, params = {}) {
   for (const [key, value] of Object.entries(params)) {
     if (key !== "view" && value != null && value !== "") search.set(key, value);
   }
-  if (view === "review" && !search.has("id")) search.set("id", "sample");
   return search.size ? `/?${search}` : "/";
 }
 
@@ -44,7 +57,9 @@ export function useNavigation(close, current) {
     return () => window.removeEventListener("popstate", apply);
   }, []);
   function navigate(view, params = {}, { replace = false, keepDialog = false } = {}) {
-    const next = locationFor(view, pageParams(view, current.current?.id, params));
+    // Keep a matter only when this page or the caller already named one.
+    // The review loaded behind Home is not a workspace selection.
+    const next = locationFor(view, pageParams(view, params.id || readRoute().id, params));
     if (next !== location.pathname + location.search) {
       history[replace ? "replaceState" : "pushState"](null, "", next);
     }

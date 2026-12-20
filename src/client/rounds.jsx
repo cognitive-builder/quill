@@ -309,7 +309,13 @@ function Inspector({ round, result, issue, canEdit, busy, submit }) {
           </button>
         )}
       </div>
-      {issue.details.length > 0 && <b className="roundDelta">{issue.details.join(" · ")}</b>}
+      {issue.details.length > 0 && (
+        <div className="roundDelta">
+          {issue.details.map((detail) => (
+            <b key={detail}>{detail}</b>
+          ))}
+        </div>
+      )}
       {isResolvedReturnIssue(issue) && (
         <small>{outcomes[decision]} · This decision is recorded. See Current draft for the result.</small>
       )}

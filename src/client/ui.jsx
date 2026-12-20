@@ -82,8 +82,25 @@ export function Modal({ title, children, wide = false }) {
   const ref = useRef(null);
   useEffect(() => {
     const dlg = ref.current;
+    const opener = document.activeElement;
     dlg.showModal();
-    return () => dlg.close();
+    return () => {
+      dlg.close();
+      const restore = () => {
+        const active = document.activeElement;
+        if (active && active !== document.body && active !== document.documentElement && !active.closest("dialog"))
+          return;
+        const useful = opener?.isConnected && opener !== document.body && opener !== document.documentElement;
+        const fallback = document.querySelector(".sections button.selected") ||
+          document.querySelector(".paper .focus") ||
+          document.querySelector("header .menu > button") ||
+          document.querySelector("[aria-label='Ask Quill panel']");
+        (useful ? opener : fallback)?.focus?.({ preventScroll: true });
+      };
+      restore();
+      requestAnimationFrame(restore);
+      setTimeout(restore, 0);
+    };
   }, []);
   return (
     <dialog
@@ -134,9 +151,15 @@ export function Diff({ before = "", after = "", brief = false }) {
   });
 }
 export function PendingEdit({ status, change, id, className = "" }) {
+  const tracked = status === "tracked";
   return (
     <div className={`pendingEdit ${className}`} id={id} role="note">
-      <strong>{status === "tracked" ? "Tracked edit" : "Proposed edit"} · Not accepted</strong>
+      <strong>{tracked ? "Tracked edit" : "Proposed edit"} · Not accepted</strong>
+      <small>
+        {tracked
+          ? "This citation is accepted text. The tracked edit stays in the draft until someone accepts it."
+          : "This citation is accepted text. The proposed edit is a suggestion and is not in the draft yet."}
+      </small>
       {change && <div><Diff before={change.before} after={change.after} brief /></div>}
     </div>
   );

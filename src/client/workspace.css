@@ -191,6 +191,17 @@
 .wsAsk:hover {
   background: #e9e6ff;
 }
+.wsAsk[aria-expanded="true"] {
+  background: #5147ba;
+  color: white;
+}
+.wsBody {
+  display: flex;
+  position: relative;
+  min-height: 0;
+  flex: 1;
+  overflow: hidden;
+}
 .wsScroll {
   overflow: auto;
   flex: 1;
@@ -338,6 +349,28 @@
   display: block;
   overflow: hidden;
   text-overflow: ellipsis;
+}
+.wsBody:has(> .aqPanel) .wsGrid {
+  grid-template-columns: 1fr;
+}
+.wsBody:has(> .aqPanel) .wsBrief {
+  grid-template-columns: 1fr 1fr;
+  row-gap: 12px;
+}
+.wsBody:has(> .aqPanel) .wsBriefLabel {
+  grid-column: 1 / -1;
+  justify-content: flex-start;
+  padding-left: 14px;
+}
+.wsBody:has(> .aqPanel) .wsBrief button:nth-of-type(odd) {
+  border-left: none;
+}
+.wsBody:has(> .aqPanel) .wsText b,
+.wsBody:has(> .aqPanel) .wsText small,
+.wsBody:has(> .aqPanel) .wsBrief button span {
+  overflow: visible;
+  text-overflow: unset;
+  white-space: normal;
 }
 .wsText b {
   font-weight: 590;

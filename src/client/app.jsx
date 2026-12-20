@@ -66,12 +66,14 @@ function arrayBufferToBase64(buffer) {
 function App({ role = "owner", protectedMode = false, name: login, username, manageAccess }) {
   const current = useRef(null),
     citationRef = useRef(null),
+    assistantLauncher = useRef(null),
     bridge = useRef(null),
     timer = useRef(null),
     uploader = useRef(null);
   const [doc, setDoc] = useState(null),
     [name, setName] = useState(login || initialName);
   const [id, setId] = useState(params.get("id") || "sample");
+  const [lastReviewId, setLastReviewId] = useState(params.get("id") || "");
   const [online, setOnline] = useState(false),
     [people, setPeople] = useState([]);
   const [modal, show] = useState(null),
@@ -92,14 +94,35 @@ function App({ role = "owner", protectedMode = false, name: login, username, man
   const [highlightId, setHighlightId] = useState("");
   const author = useRef(name);
   const [search, find] = useState(null);
-  const close = () => show(null);
-  const { route, navigate } = useNavigation(close, current);
+  const { route, navigate } = useNavigation(() => show(null), current);
   const [navOpen, setNavOpen] = useState(false);
   const [assistantOpen, setAssistantOpen] = useState(false);
   const [assistantThread, setAssistantThread] = useState("");
   const [assistantAnchor, setAssistantAnchor] = useState(null);
+  const [assistantTransfer, setAssistantTransfer] = useState(null);
   const reviewing = !word && route.view === "review";
-  const requestedId = word ? id : route.id || id;
+  const boundId = word ? id : route.id;
+  const requestedId = boundId || id;
+  function close() {
+    // Dismissing a linked return should not reopen it on reload or insert
+    // another history entry between the review and its originating queue.
+    if (reviewing && route.panel === "rounds") {
+      navigate("review", { id: requestedId, clause: selected }, { replace: true });
+      const restore = () =>
+        (document.querySelector(".sections button.selected") ||
+          document.querySelector(".paper .focus") ||
+          document.querySelector("header .menu > button"))?.focus({ preventScroll: true });
+      restore();
+      requestAnimationFrame(restore);
+      setTimeout(restore, 0);
+    } else show(null);
+  }
+  function closeAssistant() {
+    setAssistantOpen(false);
+    const opener = assistantLauncher.current;
+    if (opener?.isConnected && document.activeElement?.closest(".aqPanel")) opener.focus({ preventScroll: true });
+    assistantLauncher.current = null;
+  }
   function setDrawer(open) {
     if (open) setAssistantOpen(false);
     setDrawerOpen(open);
@@ -155,7 +178,7 @@ function App({ role = "owner", protectedMode = false, name: login, username, man
         find(null);
         setDrawer(false);
         setNavOpen(false);
-        setAssistantOpen(false);
+        closeAssistant();
       }
     };
     window.addEventListener("keydown", listener);
@@ -219,6 +242,12 @@ function App({ role = "owner", protectedMode = false, name: login, username, man
   useEffect(() => {
     if (!reviewing) setAssistantOpen(false);
   }, [route.view]);
+  useEffect(() => {
+    if (reviewing && route.id) setLastReviewId(route.id);
+  }, [reviewing, route.id]);
+  useEffect(() => {
+    if (!word && route.view === "review" && !route.id) navigate("contracts", {}, { replace: true });
+  }, [route.view, route.id]);
   useEffect(() => {
     if (word || !route.id || current.current?.id === requestedId) return;
     const controller = new AbortController();
@@ -373,7 +402,7 @@ function App({ role = "owner", protectedMode = false, name: login, username, man
       toast(e.message);
     }
   }
-  if (!doc || doc.id !== requestedId)
+  if (!doc || (boundId && doc.id !== requestedId))
     return (
       <main className="loading">
         <Feather /> {error || "Opening Quill…"}
@@ -389,15 +418,24 @@ function App({ role = "owner", protectedMode = false, name: login, username, man
     setNavOpen,
     assistantOpen,
     setAssistantOpen,
+    closeAssistant,
+    assistantTransfer,
+    setAssistantTransfer,
+    lastReviewId,
+    chooseMatter: (next) => {
+      if (next && next !== current.current?.id) setId(next);
+    },
     assistantThread,
     assistantAnchor,
     setAssistantThread: (threadId) => {
       setAssistantAnchor(null);
       setAssistantThread(threadId);
     },
-    ask: () => {
+    ask: (event) => {
+      if (assistantOpen) return closeAssistant();
+      assistantLauncher.current = event.currentTarget;
       setDrawer(false);
-      setAssistantOpen(!assistantOpen);
+      setAssistantOpen(true);
     },
     act,
     name,
@@ -507,7 +545,7 @@ function App({ role = "owner", protectedMode = false, name: login, username, man
                 aria-label="Close side panel"
                 onClick={() => {
                   setDrawer(false);
-                  setAssistantOpen(false);
+                  closeAssistant();
                 }}
               />
             )}
@@ -520,7 +558,6 @@ function App({ role = "owner", protectedMode = false, name: login, username, man
       ) : (
         <Workspace />
       )}
-      {!word && !reviewing && route.view !== "assistant" && assistantOpen && <Assistant panel />}
       {modal && <Dialogs key={modal.type} />}
       {notice && !modal && (
         <div className="toast" role="status">
@@ -630,6 +667,12 @@ function Header() {
         <button onClick={() => navigate("contracts")}>
           <FolderOpen /> All documents
         </button>
+        <button className="phoneAction" onClick={() => show({ type: "share" })}>
+          <UserPlus /> Share review
+        </button>
+        <button className="phoneAction" onClick={() => show({ type: "compare" })}>
+          <ArrowLeftRight /> Compare versions
+        </button>
         <button disabled={role === "viewer"} onClick={upload}>
           <FileUp /> Open DOCX
         </button>
@@ -695,6 +738,7 @@ function Header() {
         className="wsMenuBtn"
         label="Ask Quill panel"
         aria-expanded={assistantOpen}
+        aria-controls={assistantOpen ? "ask-quill-panel" : undefined}
         onClick={ask}
       />
       <button className="version" onClick={() => show({ type: "history" })}>
@@ -788,10 +832,12 @@ function Outline() {
                 : h.id;
             const c = doc.changes.find((c) => openChange(c) && c.clauseId === dest);
             const parts = h.text.match(/^(\d+(?:\.\d+)*)\.\s+(.*)$/);
+            const current = search ? h.id === selected : active === h.id;
             return (
               <button
                 key={h.id}
-                className={(search ? h.id === selected : active === h.id) ? "selected" : ""}
+                className={current ? "selected" : ""}
+                aria-current={current ? "location" : undefined}
                 onClick={() => jump(dest)}
               >
                 <span>{parts?.[1] || pos + 1}</span>

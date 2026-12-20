@@ -98,7 +98,11 @@ dialog.wide:has(.rounds) {
   font-size: 16px;
 }
 .roundDelta {
+  display: grid;
+  gap: 4px;
   color: #405783;
+  font-size: 14px;
+  line-height: 1.45;
 }
 .roundPair > div,
 .roundPreferred,

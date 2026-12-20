@@ -104,6 +104,13 @@ async function checkMixedReturn(page) {
   await visible(modal.getByText(/This decision is recorded/));
   assert.equal(await button(modal, "Accept").count(), 0);
   await noOverflow(page);
+  await page.keyboard.press("Escape");
+  await page.waitForURL((url) => url.searchParams.get("id") === returned.id && !url.searchParams.get("panel") && !url.searchParams.get("issue"));
+  assert.equal(await dialog(page).count(), 0);
+  await page.waitForFunction(() => document.activeElement && document.activeElement !== document.body);
+  assert.notEqual(await page.evaluate(() => document.activeElement?.tagName), "BODY");
+  await page.reload();
+  assert.equal(await dialog(page).count(), 0, "Dismissing a linked return must not reopen it");
   console.log("Mixed Word and silent edits, phone controls, saved counter and remaining count ✓");
   return returned.id;
 }
@@ -193,10 +200,15 @@ async function checkReviewExceptions(page, mixedId) {
     await visible(section.getByText(ref, { exact: false }));
   }
   await page.goto(`${origin}/?view=assistant`);
-  await click(page.locator(".aqScopes"), "Portfolio");
+  await visible(page.locator(".aqContext").getByText("Workspace portfolio"));
+  assert.equal(await page.locator(".aqScopes").getByRole("button", { name: "Portfolio", exact: true }).getAttribute("aria-pressed"), "true");
+  assert.equal(await page.locator(".aqContext").getByText("Master Services Agreement").count(), 0);
   await page.getByLabel("Question for Quill").fill("Which contracts renew automatically?");
   await click(page, "Send question");
   const review = page.locator(".aqTurn").last().locator(".reviewExceptions");
+  assert.ok(await review.locator(".aqSource").evaluateAll((buttons) =>
+    buttons.every((btn) => btn.getClientRects().length === 0)),
+  "Closed unresolved-contract links must stay hidden");
   await review.locator("summary").click();
   const rows = review.getByRole("button");
   assert.ok((await rows.count()) >= 2);
@@ -297,6 +309,12 @@ try {
   const nav = (label) =>
     a.getByRole("navigation", { name: "Main" }).getByRole("link", { name: label, exact: true }).click();
   await visible(a.getByRole("heading", { name: /Good (morning|afternoon|evening), Alex/ }));
+  const deskLink = a.getByRole("navigation", { name: "Main" }).getByRole("link", { name: "Review Desk", exact: true });
+  assert.equal(await deskLink.getAttribute("href"), "/?view=contracts");
+  await deskLink.click();
+  await heading(a, "Contracts");
+  assert.equal(new URL(a.url()).searchParams.get("id"), null);
+  await nav("Home");
   const { horizon, riskMap } = await (await fetch(`${origin}/api/portfolio`)).json();
   const returned = horizon.urgent.filter((entry) => entry.kind === "hidden_redline");
   if (returned.length) {
@@ -437,19 +455,58 @@ try {
   await visible(a.locator(".desk .stage"));
   await a.goBack();
   await nav("Home");
+  await visible(a.locator(".wsBrief"));
   const homeUrl = a.url();
   await click(a, "Ask Quill panel");
   await visible(a.locator(".aqPanel"));
+  await visible(a.locator(".wsBrief"));
+  assert.deepEqual(
+    await a.locator(".wsBrief button span").allInnerTexts(),
+    ["Urgent items", "Pending approvals", "With counterparties", "Open renewals"],
+  );
+  assert.ok(await a.locator(".wsBrief").evaluate((brief) => {
+    const label = brief.querySelector(".wsBriefLabel").getBoundingClientRect();
+    const buttons = [...brief.querySelectorAll("button")].map((btn) => btn.getBoundingClientRect());
+    return buttons.length === 4 &&
+      buttons.every((box) => box.top >= label.bottom - 1) &&
+      Math.round(buttons[0].top) === Math.round(buttons[1].top) &&
+      Math.round(buttons[2].top) === Math.round(buttons[3].top) &&
+      buttons[0].left < buttons[1].left &&
+      buttons[2].left < buttons[3].left;
+  }), "Daily brief must keep Urgent, Pending, Counterparties, Renewals in order beside Ask Quill");
   assert.equal(a.url(), homeUrl);
   assert.equal(await button(a, "Ask Quill panel").getAttribute("aria-expanded"), "true");
-  const question = "What is the liability cap?";
+  assert.equal(await a.locator("#ask-quill-panel").count(), 1);
+  await a.waitForFunction(() => document.activeElement?.getAttribute("aria-label") === "Question for Quill");
+  assert.ok(await a.evaluate(() => {
+    const panel = document.querySelector(".aqPanel").getBoundingClientRect();
+    return ["Ask Quill panel", "Search contracts"].every((name) => {
+      const box = document.querySelector(`[aria-label="${name}"]`).getBoundingClientRect();
+      return box.bottom <= panel.top + 1 || box.right <= panel.left + 1;
+    });
+  }), "Home Ask Quill must leave the launcher and search usable");
+  assert.equal(await a.locator(".aqScopes").getByRole("button", { name: "Portfolio", exact: true }).getAttribute("aria-pressed"), "true");
+  await visible(a.locator(".aqContext").getByText("Workspace portfolio"));
+  assert.equal(await a.locator(".aqPanel").getByText("Master Services Agreement").count(), 0);
+  await click(a.locator(".aqScopes"), "Document");
+  await visible(a.getByLabel("Contract", { exact: true }));
+  assert.match(await a.locator(".aqContext").innerText(), /Choose a contract/);
+  await click(a.locator(".aqScopes"), "Portfolio");
+  await a.waitForFunction(() => document.activeElement?.getAttribute("aria-label") === "Question for Quill");
+  const draft = "Which contracts limit liability?";
+  await a.keyboard.type(draft);
+  assert.equal(await a.getByLabel("Question for Quill").inputValue(), draft);
+  await click(a, "Expand Ask Quill");
+  await heading(a, "Ask Quill");
+  assert.equal(new URL(a.url()).searchParams.get("view"), "assistant");
+  assert.equal(new URL(a.url()).searchParams.get("id"), null);
+  assert.equal(await a.getByLabel("Question for Quill").inputValue(), draft);
+  await a.waitForFunction(() => document.activeElement?.getAttribute("aria-label") === "Question for Quill");
+  const question = "Which contracts limit liability?";
   await a.getByLabel("Question for Quill").fill(question);
   await click(a, "Send question");
   const citation = a.getByTitle("Show exact quote in Review Desk").first();
   await visible(citation);
-  await click(a, "Expand Ask Quill");
-  await heading(a, "Ask Quill");
-  assert.equal(new URL(a.url()).searchParams.get("view"), "assistant");
   assert.equal(await a.locator(".aqPanel").count(), 0);
   await visible(a.locator(".aqPage").getByRole("log").getByText(question, { exact: true }));
   await a.getByLabel("Question for Quill").fill("Any exceptions?");
@@ -479,6 +536,28 @@ try {
   for (const action of ["Share", "Compare", "Export"]) await button(a, action).click({ trial: true });
   await click(a, "Close Ask Quill");
   await visible(a.locator(".desk .reviewWrap .review"));
+  const opened = new URL(a.url()).searchParams.get("id");
+  await nav("Home");
+  await deskLink.click();
+  await a.waitForURL((url) => url.searchParams.get("id") === opened);
+  await visible(a.locator(".desk .stage"));
+  assert.notEqual(opened, "sample");
+  await a.setViewportSize({ width: 390, height: 844 });
+  assert.ok(await a.evaluate(() =>
+    [...document.querySelectorAll(".desk header button")].filter((btn) => btn.offsetParent).every((btn) => {
+      const box = btn.getBoundingClientRect();
+      return box.width >= 44 && box.height >= 44;
+    })), "Review Desk header controls must be at least 44px on a phone");
+  assert.ok(await a.evaluate(() =>
+    [...document.querySelectorAll(".tools button")].filter((btn) => btn.offsetParent).every((btn) => {
+      const box = btn.getBoundingClientRect();
+      return box.width >= 44 && box.height >= 44;
+    })), "Review Desk toolbar controls must be at least 44px on a phone");
+  await a.getByTitle("Switch document").click();
+  await visible(a.locator(".desk header .dropdown").getByRole("button", { name: "Share review" }));
+  await visible(a.locator(".desk header .dropdown").getByRole("button", { name: "Compare versions" }));
+  await a.keyboard.press("Escape");
+  await a.setViewportSize({ width: 1440, height: 900 });
   await click(a, "Workspace navigation");
   await nav("Dashboard");
   await a.locator(".insMetric").filter({ hasText: "High risk" }).click();
