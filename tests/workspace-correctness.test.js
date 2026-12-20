@@ -1,0 +1,116 @@
+// Exercise the same persisted contract across consumers. A valid response
+// shape alone does not tell a reviewer whether the decision was correct.
+import assert from "node:assert/strict";
+import { once } from "node:events";
+import fs from "node:fs";
+import { createServer } from "node:http";
+import os from "node:os";
+import path from "node:path";
+import test from "node:test";
+import { playbookStats, records } from "../src/client/insights-data.js";
+import { buildApproverBoard, evaluateApprovals } from "../src/domain/approvals.js";
+import { addBusinessDaysIso } from "../src/domain/lifecycle.js";
+import { scoreDocumentRisk } from "../src/domain/risk.js";
+import { resolveEffectivePolicy } from "../src/domain/vendors.js";
+import { Workspace } from "../src/server/access.js";
+import { seedDemoWorkspace } from "../src/server/demo.js";
+import { createHandler } from "../src/server/server.js";
+
+async function setup(t) {
+  const folder = fs.mkdtempSync(path.join(os.tmpdir(), "quill-journey-"));
+  seedDemoWorkspace(new Workspace({ folder }), new Date("2026-12-20T15:30:00Z"));
+  const handler = createHandler({ folder, env: {} });
+  const server = createServer(handler).listen(0, "127.0.0.1");
+  await once(server, "listening");
+  t.after(async () => {
+    server.close();
+    await handler.dispose();
+    fs.rmSync(folder, { recursive: true, force: true });
+  });
+  return async (route, body, status = 200) => {
+    const res = await fetch(`http://127.0.0.1:${server.address().port}/api/${route}`, {
+      method: body ? "POST" : "GET",
+      headers: { "Content-Type": "application/json" },
+      body: body && JSON.stringify(body),
+    });
+    const result = await res.json();
+    assert.equal(res.status, status, `${route}: ${result.error || res.status}`);
+    return result;
+  };
+}
+
+test("a new agreement does not inherit its insurance limit as fees or Low as a default assessment", async (t) => {
+  const call = await setup(t);
+  async function create(title, text) {
+    const doc = { title, clauses: [{ id: "p", kind: "p", text }] };
+    return (await call("action", { author: "Counsel", action: { type: "import", doc } })).id;
+  }
+  const exposed = await create("Operations", "Fees are $50,000. Maintain $5,000,000 in insurance. Provider assumes unlimited liability.");
+  const unscored = await create("Draft", "The vendor shall maintain $5,000,000 in insurance.");
+  const { riskMap } = await call("portfolio");
+  const { contracts } = await call("v1/contracts");
+  const docs = records(riskMap.points, [], []);
+  for (const [id, expected, band] of [[exposed, 50_000, "high"], [unscored, null, "unscored"]]) {
+    const { risk } = await call(`risk?id=${id}`);
+    const api = contracts.find((d) => d.id === id);
+    const row = docs.find((d) => d.docId === id);
+    assert.equal(row.risk, band);
+    assert.ok(row.updatedAt);
+    assert.equal(row.value, expected);
+    assert.equal(api.contractValueUsd, expected);
+    assert.equal(api.contractValueSource, expected ? "inferred" : null);
+    assert.equal(risk.dealMetrics.contractValueUsd, expected);
+    assert.equal(api.overallRiskScore, risk.overallScore);
+    assert.equal(row.overallRiskScore, risk.overallScore);
+    assert.deepEqual((await call(`approvals?id=${id}`)).approvals, [], "no $5M Finance trigger");
+  }
+  const result = await call("copilot", { docId: unscored, question: "Assess risk." });
+  assert.match(result.answer, /unscored/i);
+  assert.doesNotMatch(result.answer, /null\/100|\$0/);
+});
+
+test("a cleared override restores text-based Finance routing; a pending insertion is not an accepted term", () => {
+  const price = { id: "p", kind: "p", text: "Total order value: USD 4 million. Liability shall be unlimited." };
+  const draft = { id: "order", revision: 1, dealVariables: { contractValueUsd: null }, clauses: [{ ...price, pendingInsert: true }] };
+  assert.equal(scoreDocumentRisk(draft).dealMetrics.contractValueUsd, null);
+  assert.equal(scoreDocumentRisk(draft).dealMetrics.uncapped, false);
+  assert.deepEqual(evaluateApprovals(draft), []);
+  const accepted = { ...draft, revision: 2, clauses: [price] };
+  assert.equal(scoreDocumentRisk(accepted).dealMetrics.contractValueUsd, 4_000_000);
+  accepted.approvals = evaluateApprovals(accepted);
+  const column = buildApproverBoard([accepted]).find((col) => col.approverRole === "finance_sox");
+  assert.equal(column.items[0].contractValueUsd, 4_000_000);
+  assert.equal(column.items[0].contractValueSource, "inferred");
+});
+
+test("the board, lifecycle and BU SLA agree for every routed demo step; re-extraction retains owners", async (t) => {
+  const call = await setup(t);
+  const units = await call("business-units");
+  const board = await call("approvals/board");
+  const steps = board.columns.flatMap((c) => c.items);
+  assert.ok(steps.length >= 9);
+  for (const item of steps) {
+    const { approvals } = await call(`approvals?id=${item.reviewId}`);
+    const { lifecycle } = await call(`lifecycle?id=${item.reviewId}`);
+    const step = approvals.find((s) => s.id === item.stepId);
+    const bu = units.find((u) => u.id === item.businessUnitId);
+    const days = resolveEffectivePolicy(undefined, bu).turnaroundTargetBusinessDays;
+    assert.equal(item.slaDueAt, addBusinessDaysIso(step.requestedAt, days));
+    assert.equal(step.slaDueAt, item.slaDueAt);
+    assert.equal(step.slaDueAt, lifecycle.slaDueAt);
+  }
+  const { obligations } = await call("v1/obligations");
+  const notices = obligations.filter((o) => o.category === "renewal");
+  assert.equal(notices.length, 7);
+  for (const item of notices) {
+    const { extracted } = await call("v1/obligations", { type: "extract", docId: item.docId });
+    const renewed = extracted.find((o) => o.id === item.id);
+    assert.equal(renewed.owner, item.owner);
+    assert.equal(renewed.dueDate, item.dueDate);
+  }
+  const { roi } = await call("v1/analytics/roi");
+  const dashboard = playbookStats(roi.heatmap);
+  assert.ok(dashboard.total > 0);
+  assert.equal(roi.playbookAdherence.totalClausesEvaluated, dashboard.total);
+  assert.equal(roi.playbookAdherence.withinPlaybookClauses, dashboard.within);
+});

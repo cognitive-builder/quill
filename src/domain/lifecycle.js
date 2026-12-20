@@ -87,22 +87,24 @@ export function defaultLifecycle(nowIso = new Date().toISOString(), turnaroundBu
 export function normalizeLifecycle(doc, policy = {}) {
   const current = doc?.lifecycle && typeof doc.lifecycle === "object" ? doc.lifecycle : null;
   if (!current || !LIFECYCLE_STATES.includes(current.state)) {
-    return defaultLifecycle(doc?.createdAt || new Date().toISOString(), policy.turnaroundTargetBusinessDays || 3);
+    return defaultLifecycle(doc?.createdAt || new Date().toISOString(), policy.turnaroundTargetBusinessDays ?? 3);
   }
   return {
-    ...defaultLifecycle(current.enteredStateAt, policy.turnaroundTargetBusinessDays || 3),
+    ...defaultLifecycle(current.enteredStateAt, policy.turnaroundTargetBusinessDays ?? 3),
     ...current,
     ballInCourt: current.ballInCourt || DEFAULT_BALL_IN_COURT[current.state] || "internal",
     history: Array.isArray(current.history) ? current.history : [],
   };
 }
 
-export function checkActivationGate(doc, { approvals = [], attachments = [], verifiedMetadata = false } = {}) {
+export function isOpenApproval(step) {
+  return step.status !== "approved" && step.status !== "superseded";
+}
+
+export function checkActivationGate(doc, { approvals = doc?.approvals, attachments = [], verifiedMetadata = false } = {}) {
   const hygiene = checkHygiene(doc, { attachments });
   const consistency = checkConsistency(doc);
-  const openApprovals = (approvals || []).filter(
-    (s) => s.status === "pending" || s.status === "waiting_dependency" || s.status === "revision_requested",
-  );
+  const openApprovals = (approvals || []).filter(isOpenApproval);
   const highConsistency = consistency.issues.filter((i) => i.severity === "high");
   const hasMetadata = Boolean(verifiedMetadata || doc?.lifecycle?.activationGate?.verifiedMetadata || (doc?.businessUnitId && doc?.vendorId));
   const blockers = [];
@@ -137,7 +139,7 @@ export function transitionLifecycle(
     reason = "",
     now = new Date().toISOString(),
     policy = {},
-    approvals = [],
+    approvals = doc?.approvals,
     attachments = [],
     verifiedMetadata = false,
     overrideGate = false,
@@ -170,9 +172,7 @@ export function transitionLifecycle(
 
   // Guards for sensitive transitions
   if (target === "signature") {
-    const openApprovals = (approvals || []).filter(
-      (s) => s.status === "pending" || s.status === "waiting_dependency" || s.status === "revision_requested",
-    );
+    const openApprovals = (approvals || []).filter(isOpenApproval);
     if (openApprovals.length > 0) {
       fail(`Complete all ${openApprovals.length} required approval(s) before moving to Signature.`, 409);
     }
@@ -191,7 +191,7 @@ export function transitionLifecycle(
     }
   }
 
-  const turnaroundDays = policy.turnaroundTargetBusinessDays || 3;
+  const turnaroundDays = policy.turnaroundTargetBusinessDays ?? 3;
   const entry = {
     from: current.state,
     to: target,

@@ -427,7 +427,7 @@ function Home() {
               <span className="wsText">
                 <b>{d.title}</b>
                 <small>
-                  {d.owner || "Unassigned"} · v{d.revision} · {date(d.createdAt)}
+                  {d.owner || "Unassigned"} · v{d.revision} · {date(d.updatedAt || d.createdAt)}
                 </small>
               </span>
               <span className="wsTag">{words(points.get(d.id)?.lifecycleState)}</span>

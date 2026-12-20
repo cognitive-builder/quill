@@ -261,6 +261,7 @@ function Matter({ id, revision, tab }) {
   if (waiting) return <LoadState source={waiting} />;
 
   const steps = approvals.data.approvals.filter((s) => s.status !== "superseded");
+  const previous = approvals.data.approvals.filter((s) => s.status === "superseded" && s.decidedAt);
   const open = steps.filter((s) => s.status !== "approved");
   // GET previews current rules. Decisions and reminders can only target saved steps.
   const saved = board.data.columns.flatMap((c) => c.items).filter((item) => item.reviewId === id);
@@ -280,18 +281,10 @@ function Matter({ id, revision, tab }) {
       });
     try {
       await post(endpoint, body);
-      if (body.to === "approval" && needsRouting) {
-        try {
-          await post("approvals", { type: "evaluate" });
-        } catch (e) {
-          throw new Error(`Moved to approval, but routing could not be saved. ${e.message}`);
-        }
-      }
       toast(message);
     } catch (e) {
       toast(e.message);
       setError(e.message);
-      if (body.to !== "approval") return;
     } finally {
       setBusy(false);
     }
@@ -345,6 +338,19 @@ function Matter({ id, revision, tab }) {
           {steps.map((step) => (
             <Decision key={step.id} step={step} {...controls} canEdit={canEdit && !needsRouting} />
           ))}
+          {previous.length > 0 && (
+            <details className="clmCard">
+              <summary>Earlier decisions · {previous.length} superseded</summary>
+              <p className="clmSub">These decisions do not apply to the current terms.</p>
+              {previous.map((step) => (
+                <p key={step.id}>
+                  {step.approverLabel} · v{step.revision} · {words(step.previousStatus || step.status)}
+                  {" · "}{step.decidedBy} · {shortTime(step.decidedAt)}
+                  {step.decisionNote && ` · ${step.decisionNote}`}
+                </p>
+              ))}
+            </details>
+          )}
         </>
       ) : (
         <Lifecycle
@@ -361,10 +367,11 @@ function Matter({ id, revision, tab }) {
 function Decision({ step, canEdit, busy, run }) {
   const [note, setNote] = useState("");
   const pending = step.status === "pending";
+  const revision = step.status === "revision_requested";
   const decide = (decision) =>
     run(
       "approvals",
-      { type: "decide", stepId: step.id, decision, note: note.trim() },
+      { type: "decide", stepId: step.id, decision, note: note.trim(), resolveRevision: revision },
       decision === "approved" ? `${step.approverLabel} approval recorded` : "Revision requested",
     );
   return (
@@ -384,40 +391,34 @@ function Decision({ step, canEdit, busy, run }) {
       ) : (
         step.slaDueAt && <p className="clmSub">Due {shortTime(step.slaDueAt)}</p>
       )}
-      {canEdit && (pending || step.status === "revision_requested") && (
+      {revision && (
+        <p className="wpNotice">
+          Revise the terms in Review and re-evaluate routing, or explain why the current terms now meet the request.
+        </p>
+      )}
+      {canEdit && (pending || revision) && (
         <div className="wpActions">
           <input
             aria-label={`Decision note for ${step.approverLabel}`}
-            placeholder="Decision note (optional)"
+            placeholder={revision ? "Resolution (required)" : "Decision note (optional)"}
             value={note}
             maxLength={1000}
             disabled={busy}
             onChange={(e) => setNote(e.target.value)}
           />
-          <button type="button" className="primary" disabled={busy} onClick={() => decide("approved")}>
-            <Check /> Approve
+          <button type="button" className="primary" disabled={busy || (revision && !note.trim())} onClick={() => decide("approved")}>
+            <Check /> {revision ? "Resolve and approve" : "Approve"}
           </button>
-          {pending && (
-            <>
-              <button
-                type="button"
-                className="outline"
-                disabled={busy}
-                onClick={() => decide("revision_requested")}
-              >
-                <RotateCcw /> Request revision
-              </button>
-              <button
-                type="button"
-                disabled={busy}
-                onClick={() =>
-                  run("approvals", { type: "nudge", stepId: step.id }, "Reminder logged · No email sent")
-                }
-              >
-                <Bell /> Log reminder ({step.nudgeCount || 0})
-              </button>
-            </>
-          )}
+          {pending && <button type="button" className="outline" disabled={busy} onClick={() => decide("revision_requested")}>
+            <RotateCcw /> Request revision
+          </button>}
+          {pending && <button
+            type="button"
+            disabled={busy}
+            onClick={() => run("approvals", { type: "nudge", stepId: step.id }, "Reminder logged · No email sent")}
+          >
+            <Bell /> Log reminder ({step.nudgeCount || 0})
+          </button>}
         </div>
       )}
     </article>
@@ -454,7 +455,7 @@ function Lifecycle({ id, data, approvalsOpen, canEdit, busy, run }) {
       {
         businessUnitId: unit || null,
         vendorId: vendor || null,
-        dealVariables: { contractValueUsd: Number(value) },
+        dealVariables: { contractValueUsd: value === "" ? null : Number(value) },
       },
       "Matter details saved",
     );
@@ -553,12 +554,20 @@ function Lifecycle({ id, data, approvalsOpen, canEdit, busy, run }) {
               Contract value (USD)
               <input
                 type="number"
-                min="0"
+                min="0.01"
                 step="0.01"
+                placeholder="No override"
                 value={value}
                 disabled={disabled}
                 onChange={(e) => setValue(e.target.value)}
               />
+              <span className="clmSub">
+                {data.dealMetrics?.contractValueSource === "inferred"
+                  ? `Inferred from contract: $${data.dealMetrics.contractValueUsd.toLocaleString("en-US")}`
+                  : data.dealMetrics?.contractValueSource === "metadata"
+                    ? "Recorded amount takes precedence. Clear to use the contract."
+                    : "No clear price found in the contract."}
+              </span>
             </label>
           </div>
           {canEdit && (

@@ -3,11 +3,44 @@
 // `dbos` (Postgres-backed @dbos-inc/dbos-sdk), and `temporal` (@temporalio/*).
 
 import path from "node:path";
+import { randomUUID } from "node:crypto";
+import { isOpenApproval } from "../domain/lifecycle.js";
 import { LocalDurableRuntime } from "./workflows/local-adapter.js";
 import { DbosWorkflowRuntime } from "./workflows/dbos-adapter.js";
 import { TemporalWorkflowRuntime } from "./workflows/temporal-adapter.js";
 
 export const SUPPORTED_RUNTIMES = ["local", "dbos", "temporal"];
+
+const activeStepIds = (steps) => steps.filter((s) => s.status !== "superseded").map((s) => s.id).sort();
+
+export function approvalWorkflow(runtime, doc, steps) {
+  const wf = runtime.getWorkflow(doc.approvalWorkflowId || `approval-${doc.id}`);
+  // A read-only preview must not advertise an earlier cycle's result.
+  if (wf && steps && JSON.stringify(wf.input.stepIds) !== JSON.stringify(activeStepIds(steps))) return null;
+  return wf;
+}
+
+// Workflow ids are idempotency keys. Preserve finished cycles in the journal,
+// and retire obsolete timers before starting a replacement for the new scope.
+export async function syncApprovalWorkflow(runtime, doc, steps) {
+  const previous = approvalWorkflow(runtime, doc);
+  const open = steps.filter(isOpenApproval);
+  const stepIds = activeStepIds(steps);
+  const slaDueAt = open.map((s) => s.slaDueAt).sort()[0] || null;
+  if (previous?.status === "running") {
+    if (open.length && previous.input.slaDueAt === slaDueAt &&
+        JSON.stringify(previous.input.stepIds) === JSON.stringify(stepIds)) return previous.workflowId;
+    await runtime.cancelWorkflow(previous.workflowId, "Approval requirements changed");
+  }
+  if (!open.length) return previous?.workflowId || null;
+  const workflowId = previous ? `approval-${doc.id}-${randomUUID()}` : `approval-${doc.id}`;
+  await runtime.startWorkflow("contract_approval_cycle", {
+    workflowId,
+    input: { reviewId: doc.id, title: doc.title, stepIds, slaDueAt },
+    initialState: { remainingOpen: open.length },
+  });
+  return workflowId;
+}
 
 export function registerClmWorkflows(runtime) {
   // 1) Contract Approval Lifecycle Workflow
@@ -23,15 +56,17 @@ export function registerClmWorkflows(runtime) {
       return { complete: false };
     },
     onSignal: async (_ctx, wf, signalName, payload) => {
+      if (wf.status !== "running") throw Object.assign(new Error("Approval cycle has ended."), { status: 409 });
       if (signalName === "approvalDecision") {
-        const remaining = Number(payload.remainingOpen ?? 0);
+        const complete = payload.decision === "approved" && payload.remainingOpen === 0;
+        const remaining = complete ? 0 : Math.max(1, Number(payload.remainingOpen) || 1);
         return {
           statePatch: {
-            lastDecision: payload,
+            lastDecision: { ...payload, remainingOpen: remaining },
             remainingOpen: remaining,
           },
-          complete: remaining === 0,
-          result: remaining === 0 ? { outcome: "all_approved", completedAt: new Date().toISOString() } : null,
+          complete,
+          result: complete ? { outcome: "all_approved", completedAt: new Date().toISOString() } : null,
         };
       }
       if (signalName === "cancelApproval" || signalName === "revokeSignature") {

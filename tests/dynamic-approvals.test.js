@@ -88,6 +88,105 @@ test("evaluateApprovals routes Finance/SOX, Privacy/DPO, InfoSec, and GC with de
   assert.ok(board.some((col) => col.approverRole === "finance_sox" && col.pendingCount === 1));
 });
 
+test("Finance decisions bind value, scope and wording, not comments; retired requests never revive", () => {
+  const doc = {
+    id: "msa", revision: 1, dealVariables: { contractValueUsd: 1_500_000, termMonths: 24 },
+    clauses: [{ id: "cap", kind: "p", text: "Liability is capped at the annual fees." }],
+  };
+  const [first] = evaluateApprovals(doc);
+  const approved = applyApprovalDecision([first], {
+    stepId: first.id, decision: "approved", actor: "Finance", note: "Annual cap accepted",
+  });
+  const commented = {
+    ...doc, revision: 2, comments: [{ clauseId: "cap", text: "Thanks." }],
+    dealVariables: { termMonths: 24, contractValueUsd: 1_500_000 },
+  };
+  assert.deepEqual(evaluateApprovals(commented, { existingSteps: approved }), approved);
+
+  const changed = { ...doc, dealVariables: { ...doc.dealVariables, contractValueUsd: 3_000_000 } };
+  const [revalued] = evaluateApprovals(changed, { existingSteps: approved });
+  assert.equal(revalued.status, "pending", "a metadata change need not increment the review revision");
+  assert.notEqual(revalued.id, first.id);
+  const proposal = { clauseId: "cap", ruleId: "liability", status: "proposed", after: "Liability is unlimited." };
+  const expanded = { ...changed, revision: 2, changes: [proposal] };
+  const routed = evaluateApprovals(expanded, { existingSteps: approved });
+  assert.deepEqual(routed[0].clauseIds, ["cap"]);
+  assert.equal(routed[0].status, "pending");
+  assert.equal(routed[0].decidedAt, null);
+  assert.notEqual(routed[0].id, first.id);
+  assert.equal(routed[1].id, first.id);
+  assert.equal(routed[1].status, "superseded");
+  assert.equal(routed[1].previousStatus, "approved");
+  assert.equal(routed[1].decisionNote, "Annual cap accepted");
+  assert.equal(routed[1].revision, 1);
+  assert.throws(() => applyApprovalDecision(routed, { stepId: first.id, decision: "approved" }), /superseded/);
+
+  const revision = applyApprovalDecision(routed, { stepId: routed[0].id, decision: "revision_requested" });
+  const amended = { ...expanded, changes: [{ ...proposal, after: "Liability is capped at twice annual fees." }] };
+  const rerouted = evaluateApprovals(amended, { existingSteps: revision });
+  assert.equal(rerouted[0].status, "pending");
+  assert.equal(rerouted[1].previousStatus, "revision_requested");
+  assert.deepEqual(evaluateApprovals(amended, { existingSteps: rerouted }), rerouted);
+  const removed = evaluateApprovals({ ...doc, dealVariables: { contractValueUsd: 100 } }, { existingSteps: rerouted });
+  assert.ok(removed.every((step) => step.status === "superseded"));
+  const restored = evaluateApprovals(doc, { existingSteps: removed });
+  assert.equal(restored[0].status, "pending");
+  assert.equal(restored.length, 4);
+  assert.equal(new Set(restored.map((step) => step.id)).size, restored.length);
+});
+
+test("reassigning Legal or adding an upstream dependency invalidates the GC decision", () => {
+  const businessUnit = seedBusinessUnits()[0];
+  const doc = {
+    id: "purchase",
+    clauses: [{ id: "cap", text: "Annual cap" }, { id: "ip", text: "Ownership" }],
+    changes: [{ ruleId: "liability", clauseId: "cap", status: "tracked", after: "No cap", escalated: true }],
+  };
+  const [original] = evaluateApprovals(doc, { businessUnit });
+  const approved = applyApprovalDecision([original], { stepId: original.id, decision: "approved" });
+  doc.changes.push({ ruleId: "ownership", clauseId: "ip", status: "proposed", after: "License", position: "Fallback" });
+  const steps = evaluateApprovals(doc, { businessUnit, existingSteps: approved });
+  const [gc, legal] = steps;
+  assert.notEqual(gc.id, original.id);
+  assert.equal(gc.status, "waiting_dependency");
+  assert.deepEqual(gc.dependsOnStepIds, [legal.id]);
+  const unlocked = applyApprovalDecision(steps, { stepId: legal.id, decision: "approved" });
+  const signed = applyApprovalDecision(unlocked, { stepId: gc.id, decision: "approved" });
+  const next = evaluateApprovals(doc, {
+    businessUnit: { ...businessUnit, legalLead: "New lead" }, existingSteps: signed,
+  });
+  assert.equal(next[1].assignee, "New lead");
+  assert.equal(next[1].status, "pending");
+  assert.notEqual(next[1].id, legal.id);
+  assert.notEqual(next[0].id, gc.id);
+  assert.equal(next[0].status, "waiting_dependency");
+  assert.deepEqual(next[0].dependsOnStepIds, [next[1].id]);
+  assert.equal(next.filter((s) => s.status === "superseded").length, 3);
+});
+
+test("approval SLAs run from the original request in business days, including after a policy update", () => {
+  const doc = { id: "services", dealVariables: { contractValueUsd: 2_000_000 } };
+  const friday = "2026-12-18T12:00:00.000Z";
+  const businessUnit = seedBusinessUnits()[0];
+  const [step] = evaluateApprovals(doc, { businessUnit, now: friday });
+  assert.equal(step.slaDueAt, "2026-12-23T12:00:00.000Z");
+  const old = { ...step, slaDueAt: "2026-12-21T12:00:00.000Z", emailTokenDigest: "outstanding", nudgeCount: 1 };
+  const now = "2026-12-21T13:00:00.000Z";
+  businessUnit.policyOverrides.turnaroundTargetBusinessDays = 2;
+  const [corrected] = evaluateApprovals(doc, { existingSteps: [old], businessUnit, now });
+  assert.equal(corrected.id, step.id);
+  assert.equal(corrected.requestedAt, friday);
+  assert.equal(corrected.slaDueAt, "2026-12-22T12:00:00.000Z");
+  assert.equal(corrected.emailTokenDigest, "outstanding");
+  const [fresh, retired] = evaluateApprovals(doc, {
+    businessUnit, existingSteps: [corrected], dealVariables: { termMonths: 36 }, now,
+  });
+  assert.equal(fresh.requestedAt, now);
+  assert.equal(fresh.nudgeCount, 0);
+  assert.equal(fresh.emailTokenDigest, null);
+  assert.equal(retired.emailTokenDigest, null);
+});
+
 test("single-use HMAC email approval tokens verify cleanly and block replay, tamper, and expiry", () => {
   const secret = "super-secret-workspace-key-32chars-min";
   const now = Date.now();

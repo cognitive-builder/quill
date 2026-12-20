@@ -6,6 +6,19 @@ import path from "node:path";
 import { createWorkflowRuntime } from "../src/server/workflow-runtime.js";
 import { TEMPORAL_WORKFLOW_MAP } from "../src/server/workflows/temporal-adapter.js";
 
+test("a revision request cannot complete a workflow even with a legacy zero-open signal", async () => {
+  const rt = createWorkflowRuntime({ kind: "local" });
+  const { workflowId } = await rt.startWorkflow("contract_approval_cycle");
+  const revision = await rt.signalWorkflow(workflowId, "approvalDecision", {
+    stepId: "finance", decision: "revision_requested", remainingOpen: 0,
+  });
+  assert.equal(revision.status, "running");
+  assert.equal(revision.result, null);
+  assert.equal(revision.state.remainingOpen, 1);
+  const unknown = await rt.signalWorkflow(workflowId, "approvalDecision", { stepId: "legal", decision: "approved" });
+  assert.equal(unknown.status, "running", "completion requires an explicit count");
+});
+
 test("LocalDurableRuntime persists JSONL journal, memoizes steps across restarts, handles signals, timers, and batch concurrency", async (t) => {
   const root = fs.mkdtempSync(path.join(os.tmpdir(), "quill-wf-local-"));
   t.after(() => fs.rmSync(root, { recursive: true, force: true }));

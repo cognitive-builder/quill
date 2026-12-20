@@ -25,7 +25,7 @@ import { hiddenRedlines } from "../domain/rounds.js";
 import { collectFirstPass } from "../domain/firstpass.js";
 import { buildPreflightProof, composeCoverEmail } from "../domain/handoff.js";
 import { lookupPrecedent, PRECEDENT_LABEL } from "../domain/precedent.js";
-import { scoreDocumentRisk } from "../domain/risk.js";
+import { extractDealMetrics, scoreDocumentRisk } from "../domain/risk.js";
 import {
   matchVendorForDoc,
   resolveEffectivePolicy,
@@ -34,7 +34,7 @@ import {
   validateBusinessUnit,
   validateVendorProfile,
 } from "../domain/vendors.js";
-import { checkActivationGate, normalizeLifecycle, transitionLifecycle } from "../domain/lifecycle.js";
+import { checkActivationGate, isOpenApproval, normalizeLifecycle, transitionLifecycle } from "../domain/lifecycle.js";
 import {
   applyApprovalDecision,
   buildApproverBoard,
@@ -43,7 +43,7 @@ import {
   nudgeApprovalStep,
   verifyEmailApprovalToken,
 } from "../domain/approvals.js";
-import { createWorkflowRuntime } from "./workflow-runtime.js";
+import { approvalWorkflow, createWorkflowRuntime, syncApprovalWorkflow } from "./workflow-runtime.js";
 import {
   createWorkflowSession,
   pushSessionToWorkflow,
@@ -152,6 +152,7 @@ function describe(doc) {
     title,
     revision,
     createdAt: versions.at(-1).createdAt,
+    updatedAt: doc.updatedAt || versions.at(-1).createdAt,
     matter,
     owner,
     lastRound,
@@ -207,6 +208,36 @@ export function createHandler(options) {
     store.readCollection("business-units", () => store.writeCollection("business-units", seedBusinessUnits()));
   const getVendors = () =>
     store.readCollection("vendors", () => store.writeCollection("vendors", seedVendors()));
+  function approvalInputs(doc) {
+    const settings = doc.settings || {};
+    const saved = settings.playbookId && !settings.playbookId.startsWith("starter:")
+      ? [...store.documents()].flatMap((item) => item.policies || [])
+      : [];
+    return {
+      businessUnit: getBusinessUnits().find((b) => b.id === doc.businessUnitId) || null,
+      vendor: matchVendorForDoc(doc, getVendors()),
+      playbook: resolvePlaybook(settings, saved),
+      existingSteps: doc.approvals || [],
+      now: new Date(store.now()).toISOString(),
+    };
+  }
+  function lifecycleApprovals(doc, inputs) {
+    // A name match alone is a suggestion for a manual, never-routed matter.
+    // Explicit terms, an assigned vendor and saved routing always bind the gates.
+    if (inputs.vendor && !doc.vendorId && !doc.approvals &&
+        !evaluateApprovals(doc, { ...inputs, vendor: null }).length) return [];
+    return evaluateApprovals(doc, inputs);
+  }
+  function savedApproval(doc, steps, stepId) {
+    check(doc.approvals?.some((s) => s.id === stepId), "Approval step not found.", 404);
+    const step = steps.find((s) => s.id === stepId);
+    check(step && step.status !== "superseded", "This approval step has been superseded.", 409);
+    return step;
+  }
+  function setApprovals(doc, steps) {
+    doc.approvals = steps;
+    if (doc.lifecycle?.activationGate) doc.lifecycle.activationGate.approvalsComplete = !steps.some(isOpenApproval);
+  }
   const getWorkflows = () =>
     store.readCollection("workflows", () => store.writeCollection("workflows", seedWorkflows()));
   const getWorkflowSessions = () => store.readCollection("workflow-sessions", []);
@@ -287,6 +318,9 @@ export function createHandler(options) {
         }
   };
   function save(doc) {
+    // Decisions and routing changes are updates even when there was no text
+    // revision. Keep the version timestamp separate for the retention policy.
+    doc.updatedAt = new Date(store.now()).toISOString();
     store.write(store.docFile(doc.id), doc);
     store.afterCommit(() => {
       for (const client of clients.get(doc.id) || [])
@@ -345,6 +379,27 @@ export function createHandler(options) {
 
   async function dispatch(req, res, url, tx) {
     const workflowRuntime = localRuntime || tx?.runtime;
+    async function decideApproval(doc, steps, { stepId, decision, actor, channel, note }, user) {
+      const approvals = applyApprovalDecision(steps, {
+        stepId, decision, actor, channel, note, now: new Date(store.now()).toISOString(),
+      });
+      const remainingOpen = approvals.filter(isOpenApproval).length;
+      const signal = { stepId, decision, channel, remainingOpen };
+      doc.approvalWorkflowId = await syncApprovalWorkflow(workflowRuntime, doc, steps);
+      const workflow = await workflowRuntime.signalWorkflow(doc.approvalWorkflowId, "approvalDecision", signal);
+      setApprovals(doc, approvals);
+      save(doc);
+      if (user) store.log(user, "approvals:decide", doc.id);
+      recordProvenance({
+        docId: doc.id,
+        eventType: user ? "approvals.decide" : "approvals.email_decide",
+        actor,
+        outputSummary: `Approval decision "${decision}" on step ${stepId} (${remainingOpen} open)`,
+        metadata: signal,
+      });
+      await emitWebhook("approval.decided", { docId: doc.id, title: doc.title, actor, ...signal });
+      return { ...signal, approvals, ...(user && { workflow }) };
+    }
     const json = (data, status = 200) => {
       const result = JSON.stringify(data);
       const send = () => {
@@ -392,21 +447,22 @@ export function createHandler(options) {
         check(emailApprovalFailures.length < 20, "Too many invalid approval link attempts. Try again in a minute.", 429);
         const body = await requestBody(req, 16_384);
         const token = typeof body.token === "string" ? body.token : "";
-        const decision = body.decision === "revision_requested" ? "revision_requested" : "approved";
-        const note = typeof body.note === "string" ? body.note : "";
-        let claims;
         let doc;
+        let steps;
         let step;
         try {
-          // Decode claims first (signature verified below against workspace secret & stored digest)
-          claims = verifyEmailApprovalToken(token, { secret: store.approvalSecret() });
+          const secret = store.approvalSecret();
+          const claims = verifyEmailApprovalToken(token, { secret, now: nowMs });
           check(store.has(claims.reviewId), "Document not found", 404);
           checkEmailApprovalAccess(store, claims.reviewId);
           doc = store.load(claims.reviewId);
-          step = (doc.approvals || []).find((s) => s.id === claims.stepId);
-          check(step, "Approval step not found.", 404);
+          steps = evaluateApprovals(doc, approvalInputs(doc));
+          step = savedApproval(doc, steps, claims.stepId);
+          check(step.status === "pending" && step.emailTokenDigest && claims.assignee === step.assignee,
+            "This approval link is no longer active.", 409);
           verifyEmailApprovalToken(token, {
-            secret: store.approvalSecret(),
+            secret,
+            now: nowMs,
             expectedDigest: step.emailTokenDigest,
             used: Boolean(step.emailTokenUsed),
           });
@@ -416,42 +472,14 @@ export function createHandler(options) {
           }
           throw err;
         }
-        const approverActor = claims.assignee || step.assignee || "Email Approver";
-        const nextApprovals = applyApprovalDecision(doc.approvals || [], {
+        const result = await decideApproval(doc, steps, {
           stepId: step.id,
-          decision,
-          actor: approverActor,
+          decision: body.decision ?? "approved",
+          actor: step.assignee || "Email Approver",
           channel: "email_link",
-          note,
+          note: typeof body.note === "string" ? body.note : "",
         });
-        const updated = { ...doc, approvals: nextApprovals };
-        save(updated);
-        const remaining = nextApprovals.filter((s) => s.status === "pending" || s.status === "waiting_dependency").length;
-        const wfId = `approval-${doc.id}`;
-        if (workflowRuntime.getWorkflow(wfId)) {
-          await workflowRuntime.signalWorkflow(wfId, "approvalDecision", {
-            stepId: step.id,
-            decision,
-            channel: "email_link",
-            remainingOpen: remaining,
-          });
-        }
-        recordProvenance({
-          docId: doc.id,
-          eventType: "approvals.email_decide",
-          actor: approverActor,
-          outputSummary: `Email-link approval decision "${decision}" on step ${step.id} (${remaining} pending)`,
-          metadata: { stepId: step.id, decision, channel: "email_link" },
-        });
-        await emitWebhook("approval.decided", {
-          docId: doc.id,
-          title: doc.title,
-          stepId: step.id,
-          decision,
-          channel: "email_link",
-          actor: approverActor,
-        });
-        return json({ ok: true, reviewId: doc.id, stepId: step.id, decision, remainingOpen: remaining, approvals: nextApprovals });
+        return json({ ok: true, reviewId: doc.id, ...result });
       }
       const actor = store.require(req);
       return await withMatterAccess(store, actor, () => authorized(actor, route, post));
@@ -574,7 +602,7 @@ export function createHandler(options) {
         }
         if (route === "/api/playbooks")
           return json(playbookList(saved).sort((a, b) => Number(b.starter) - Number(a.starter) || b.createdAt.localeCompare(a.createdAt)));
-        return json(items.sort((a, b) => b.createdAt.localeCompare(a.createdAt)));
+        return json(items.sort((a, b) => (b.updatedAt || b.createdAt).localeCompare(a.updatedAt || a.createdAt)));
       }
       if (req.method === "GET" && route === "/api/business-units") {
         return json(getBusinessUnits());
@@ -829,18 +857,17 @@ export function createHandler(options) {
           });
         }
         if (route === "/api/lifecycle") {
-          const bus = getBusinessUnits();
-          const vendors = getVendors();
-          const bu = bus.find((b) => b.id === doc.businessUnitId) || null;
-          const vendor = matchVendorForDoc(doc, vendors);
+          const inputs = approvalInputs(doc);
+          const { businessUnit: bu, vendor } = inputs;
           const policy = resolveEffectivePolicy(undefined, bu);
           const lifecycle = normalizeLifecycle(doc, policy);
           const linked = loadLinkedProject(id);
           const gate = checkActivationGate(doc, {
-            approvals: doc.approvals || [],
+            approvals: lifecycleApprovals(doc, inputs),
             attachments: linked.attachments,
             verifiedMetadata: Boolean(doc.lifecycle?.activationGate?.verifiedMetadata || (bu && vendor)),
           });
+          lifecycle.activationGate = { ...lifecycle.activationGate, approvalsComplete: gate.approvalsComplete };
           return json({
             lifecycle,
             gate,
@@ -848,25 +875,14 @@ export function createHandler(options) {
             vendor,
             policy,
             dealVariables: doc.dealVariables || {},
+            dealMetrics: extractDealMetrics(doc),
           });
         }
         if (route === "/api/approvals") {
-          const bus = getBusinessUnits();
-          const vendors = getVendors();
-          const bu = bus.find((b) => b.id === doc.businessUnitId) || null;
-          const vendor = matchVendorForDoc(doc, vendors);
-          const saved = [...store.documents()].flatMap((item) => item.policies || []);
-          const playbook = resolvePlaybook(doc.settings || {}, saved);
-          const steps = evaluateApprovals(doc, {
-            playbook,
-            businessUnit: bu,
-            vendor,
-            dealVariables: doc.dealVariables || {},
-            existingSteps: doc.approvals || [],
-          });
+          const steps = evaluateApprovals(doc, approvalInputs(doc));
           return json({
             approvals: steps,
-            workflow: workflowRuntime.getWorkflow(`approval-${doc.id}`),
+            workflow: approvalWorkflow(workflowRuntime, doc, steps),
             runtime: approvalRuntimeInfo(store, workflowRuntime),
           });
         }
@@ -1316,15 +1332,18 @@ export function createHandler(options) {
         check(store.has(id), "Document not found", 404);
         const body = await requestBody(req, 65_536);
         let doc = store.load(id);
-        const bus = getBusinessUnits();
-        const vendors = getVendors();
         if (body.businessUnitId !== undefined) doc = { ...doc, businessUnitId: body.businessUnitId || null };
         if (body.vendorId !== undefined) doc = { ...doc, vendorId: body.vendorId || null };
         if (body.dealVariables && typeof body.dealVariables === "object") {
+          const value = body.dealVariables.contractValueUsd;
+          check(value == null || (Number.isFinite(value) && value > 0 && Number.isSafeInteger(Math.round(value * 100))),
+            "Enter a positive USD amount or clear the override.");
           doc = { ...doc, dealVariables: { ...(doc.dealVariables || {}), ...body.dealVariables } };
         }
-        const bu = bus.find((b) => b.id === doc.businessUnitId) || null;
-        const vendor = matchVendorForDoc(doc, vendors);
+        const inputs = approvalInputs(doc);
+        const { businessUnit: bu, vendor } = inputs;
+        const approvals = lifecycleApprovals(doc, inputs);
+        if (doc.approvals?.length || (body.to === "approval" && approvals.length)) setApprovals(doc, approvals);
         const policy = resolveEffectivePolicy(undefined, bu);
         const linked = loadLinkedProject(id);
         if (body.to || body.reversibleAction) {
@@ -1335,21 +1354,19 @@ export function createHandler(options) {
             role: user.role,
             reason: body.reason || "",
             policy,
-            approvals: doc.approvals || [],
+            now: inputs.now,
+            approvals,
             attachments: linked.attachments,
             verifiedMetadata: Boolean(body.verifiedMetadata || (bu && vendor)),
             overrideGate: Boolean(body.overrideGate),
           });
           doc = { ...doc, lifecycle };
-          const wfId = `approval-${doc.id}`;
           if (lifecycle.state === "approval") {
-            await workflowRuntime.startWorkflow("contract_approval_cycle", {
-              workflowId: wfId,
-              input: { reviewId: doc.id, title: doc.title, slaDueAt: lifecycle.slaDueAt },
-            });
+            doc.approvalWorkflowId = await syncApprovalWorkflow(workflowRuntime, doc, approvals);
           } else if (body.reversibleAction === "cancel_approval" || body.reversibleAction === "revoke_signature") {
-            if (workflowRuntime.getWorkflow(wfId)) {
-              await workflowRuntime.signalWorkflow(wfId, body.reversibleAction === "cancel_approval" ? "cancelApproval" : "revokeSignature", {
+            const wf = approvalWorkflow(workflowRuntime, doc);
+            if (wf?.status === "running") {
+              await workflowRuntime.signalWorkflow(wf.workflowId, body.reversibleAction === "cancel_approval" ? "cancelApproval" : "revokeSignature", {
                 actor: user.name || "reviewer",
                 reason: body.reason || body.reversibleAction,
               });
@@ -1379,13 +1396,16 @@ export function createHandler(options) {
             });
           }
         }
+        if (!body.to && !body.reversibleAction && doc.approvals?.length) {
+          doc.approvalWorkflowId = await syncApprovalWorkflow(workflowRuntime, doc, approvals);
+        }
         save(doc);
         store.log(user, `lifecycle · ${doc.lifecycle?.state || "metadata"}`, doc.id);
         return json({
           doc: view(doc),
           lifecycle: normalizeLifecycle(doc, policy),
           gate: checkActivationGate(doc, {
-            approvals: doc.approvals || [],
+            approvals,
             attachments: linked.attachments,
             verifiedMetadata: Boolean(body.verifiedMetadata || (bu && vendor)),
           }),
@@ -1399,99 +1419,69 @@ export function createHandler(options) {
         store.authorize(user, "round");
         check(store.has(id), "Document not found", 404);
         const body = await requestBody(req, 65_536);
-        let doc = store.load(id);
-        const bus = getBusinessUnits();
-        const vendors = getVendors();
-        const bu = bus.find((b) => b.id === doc.businessUnitId) || null;
-        const vendor = matchVendorForDoc(doc, vendors);
-        const saved = [...store.documents()].flatMap((item) => item.policies || []);
-        const playbook = resolvePlaybook(doc.settings || {}, saved);
-        let steps = Array.isArray(doc.approvals) ? doc.approvals : [];
+        const doc = store.load(id);
+        const inputs = approvalInputs(doc);
+        let steps = evaluateApprovals(doc, inputs);
+        const type = body.type || "evaluate";
+        if (type === "mintEmailToken") checkEmailApprovalAccess(store, doc.id);
+        const step = type === "evaluate" ? null : savedApproval(doc, steps, body.stepId);
         let emailLink = null;
-        const wfId = `approval-${doc.id}`;
-
-        if (body.type === "evaluate" || !body.type) {
-          steps = evaluateApprovals(doc, {
-            playbook,
-            businessUnit: bu,
-            vendor,
-            dealVariables: doc.dealVariables || {},
-            existingSteps: steps,
-          });
-          if (steps.some((s) => s.status === "pending")) {
-            await workflowRuntime.startWorkflow("contract_approval_cycle", {
-              workflowId: wfId,
-              input: { reviewId: doc.id, title: doc.title, slaDueAt: doc.lifecycle?.slaDueAt || null },
-            });
+        if (type === "decide") {
+          let stepId = step.id;
+          // A reviewer may explicitly resolve a revision request on unchanged
+          // terms. Record a new grant rather than overwriting the earlier refusal.
+          if (step.status === "revision_requested" && body.decision === "approved") {
+            check(body.resolveRevision === true && typeof body.note === "string" && body.note.trim(),
+              "A revision was requested. Review the request and explain why it is resolved.", 409);
+            steps = evaluateApprovals(doc, { ...inputs, reissueStepId: step.id });
+            stepId = steps.find((s) => s.approverRole === step.approverRole && s.status === "pending").id;
           }
-        } else if (body.type === "decide") {
-          steps = applyApprovalDecision(steps, {
-            stepId: body.stepId,
+          return json(await decideApproval(doc, steps, {
+            stepId,
             decision: body.decision,
             actor: user.name || body.author || "Approver",
             channel: body.channel || "web",
             note: body.note || "",
-          });
-          const remaining = steps.filter((s) => s.status === "pending" || s.status === "waiting_dependency").length;
-          if (workflowRuntime.getWorkflow(wfId)) {
-            await workflowRuntime.signalWorkflow(wfId, "approvalDecision", {
-              stepId: body.stepId,
-              decision: body.decision,
-              channel: body.channel || "web",
-              remainingOpen: remaining,
-            });
-          }
-        } else if (body.type === "nudge") {
-          steps = nudgeApprovalStep(steps, body.stepId);
-          if (workflowRuntime.getWorkflow(wfId)) {
-            await workflowRuntime.signalWorkflow(wfId, "nudgeApprover", { stepId: body.stepId });
-          }
-        } else if (body.type === "mintEmailToken") {
-          checkEmailApprovalAccess(store, doc.id);
-          const idx = steps.findIndex((s) => s.id === body.stepId);
-          check(idx >= 0, "Approval step not found.", 404);
-          const minted = mintEmailApprovalToken({
-            reviewId: doc.id,
-            stepId: steps[idx].id,
-            assignee: steps[idx].assignee,
-            secret: store.approvalSecret(),
-          });
-          steps = steps.map((s, i) =>
-            i === idx ? { ...s, emailTokenDigest: minted.digest, emailTokenUsed: false } : s,
-          );
-          emailLink = minted;
-        } else {
-          check(false, "Unknown approval action.");
+          }, user));
         }
-        doc = { ...doc, approvals: steps };
+        if (type === "nudge") {
+          steps = nudgeApprovalStep(steps, step.id, inputs.now);
+        } else if (type === "mintEmailToken") {
+          check(step.status === "pending", "Only pending approvals can receive an email link.", 409);
+          emailLink = mintEmailApprovalToken({
+            reviewId: doc.id,
+            stepId: step.id,
+            assignee: step.assignee,
+            secret: store.approvalSecret(),
+            now: store.now(),
+          });
+          step.emailTokenDigest = emailLink.digest;
+          step.emailTokenUsed = false;
+        } else check(type === "evaluate", "Unknown approval action.");
+        doc.approvalWorkflowId = await syncApprovalWorkflow(workflowRuntime, doc, steps);
+        if (type === "nudge") {
+          await workflowRuntime.signalWorkflow(doc.approvalWorkflowId, "nudgeApprover", { stepId: step.id });
+        }
+        setApprovals(doc, steps);
         save(doc);
-        store.log(user, `approvals:${body.type || "evaluate"}`, doc.id);
+        store.log(user, `approvals:${type}`, doc.id);
         recordProvenance({
           docId: doc.id,
-          eventType: `approvals.${body.type || "evaluate"}`,
+          eventType: `approvals.${type}`,
           actor: user.name || body.author || "Approver",
-          outputSummary: `Approval action ${body.type || "evaluate"} (${steps.filter((s) => s.status === "pending").length} pending)`,
+          outputSummary: `Approval action ${type} (${steps.filter(isOpenApproval).length} open)`,
         });
-        if (body.type === "evaluate" || !body.type) {
-          if (steps.some((s) => s.status === "pending")) {
-            await emitWebhook("approval.requested", {
-              docId: doc.id,
-              title: doc.title,
-              pendingSteps: steps.filter((s) => s.status === "pending").map((s) => s.approverRole),
-            });
-          }
-        } else if (body.type === "decide") {
-          await emitWebhook("approval.decided", {
+        if (type === "evaluate" && steps.some((s) => s.status === "pending")) {
+          await emitWebhook("approval.requested", {
             docId: doc.id,
             title: doc.title,
-            stepId: body.stepId,
-            decision: body.decision,
+            pendingSteps: steps.filter((s) => s.status === "pending").map((s) => s.approverRole),
           });
         }
         return json({
           approvals: steps,
           ...(emailLink && { emailLink }),
-          workflow: workflowRuntime.getWorkflow(wfId),
+          workflow: approvalWorkflow(workflowRuntime, doc, steps),
         });
       }
       if (post && route === "/api/cover-email") {
