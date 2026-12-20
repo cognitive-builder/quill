@@ -1,0 +1,25 @@
+# Quill CLM · DBOS Durable Execution Stack (Postgres-only, zero extra cluster)
+# Usage:
+#   docker compose -f deploy/docker-compose.dbos.yml up -d
+#   npm install @dbos-inc/dbos-sdk
+#   QUILL_WORKFLOW_RUNTIME=dbos DBOS_DATABASE_URL=postgres://quill:quill@localhost:5432/quill node server.js
+
+services:
+  postgres:
+    image: postgres:16-alpine
+    environment:
+      POSTGRES_USER: quill
+      POSTGRES_PASSWORD: quill
+      POSTGRES_DB: quill
+    ports:
+      - "5432:5432"
+    volumes:
+      - quill_dbos_pgdata:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U quill -d quill"]
+      interval: 5s
+      timeout: 5s
+      retries: 10
+
+volumes:
+  quill_dbos_pgdata:

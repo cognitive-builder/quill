@@ -855,3 +855,96 @@
   color: var(--ink);
 }
 
+/* Layer 4: Governance, Approvals Board & Workflow Runtime Modal */
+.govWrap {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+.govTabs {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+.govTabs button {
+  font-size: 12px;
+  padding: 6px 10px;
+}
+.govSection {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+.govBanner {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 8px;
+  padding: 10px 12px;
+  border-radius: 10px;
+  background: #f5f8ff;
+  border: 1px solid #d5e2ff;
+}
+.govBanner small {
+  display: block;
+  font-size: 11px;
+  color: var(--muted);
+}
+.govBanner strong {
+  font-size: 13px;
+  color: var(--ink);
+}
+.govGrid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(210px, 1fr));
+  gap: 8px;
+}
+.govGrid label {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  font-size: 12px;
+  color: var(--muted);
+}
+.govGate {
+  padding: 10px 12px;
+  border-radius: 10px;
+  border: 1px solid var(--line);
+  background: #fafbfd;
+}
+.govGate h4 {
+  margin: 0 0 6px;
+  font-size: 12.5px;
+}
+.govGate ul {
+  margin: 0;
+  padding-left: 18px;
+  font-size: 12px;
+  color: #8f3a1e;
+}
+.boardCols {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(220px, 1fr));
+  gap: 10px;
+}
+.boardCol {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  padding: 10px;
+  border-radius: 10px;
+  border: 1px solid var(--line);
+  background: #f8fafd;
+}
+.boardCard {
+  padding: 8px;
+  border-radius: 8px;
+  background: #fff;
+  border: 1px solid var(--line);
+  font-size: 12px;
+}
+.boardCard p {
+  margin: 4px 0 0;
+  font-size: 11.5px;
+  color: var(--muted);
+}
+
