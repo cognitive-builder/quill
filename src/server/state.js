@@ -9,7 +9,8 @@ import {
   usesRegexEngine,
   validatePlaybook,
 } from "../domain/playbook.js";
-import { applyRound, changedClauseIds } from "../domain/rounds.js";
+import { applyRound, scopedClauseIds } from "../domain/rounds.js";
+import { buildConsistencyFixProposal } from "../domain/consistency.js";
 import {
   applyRedlineReview,
   applyRevise,
@@ -121,6 +122,8 @@ function run(doc, settings, ruleId, revision = doc.revision + 1, aiFindings = []
       (s.projectContext == null || text(s.projectContext, 100000)) &&
       (!s.scope || doc.clauses.some((c) => c.id === s.scope)) &&
       (s.changedOnly == null || s.changedOnly === true || s.changedOnly === false) &&
+      (s.reviewScopeMode == null || ["entire", "tracked_changes", "since_version"].includes(s.reviewScopeMode)) &&
+      (s.baselineRoundId == null || text(s.baselineRoundId, 80)) &&
       (s.playbookId == null || text(s.playbookId, 80)),
     "Check your review settings.",
   );
@@ -142,7 +145,7 @@ function run(doc, settings, ruleId, revision = doc.revision + 1, aiFindings = []
       "Invalid policy position.",
     );
   }
-  const changed = s.changedOnly ? new Set(changedClauseIds(doc)) : null;
+  const changed = scopedClauseIds(doc, s);
   const matches = (r) =>
     (!ruleId || r.ruleId === ruleId) &&
     (!s.scope || r.clauseId === s.scope) &&
@@ -676,6 +679,50 @@ export function update(current, a, author, role = "owner", workspacePolicies = c
         label = "Approved position";
       }
       event(c, label, author, version, c.escalationNote);
+      break;
+    }
+    case "applyConsistencyFix": {
+      requireValue(text(a.issueId, 200) && a.issueId, "Choose a consistency issue to fix.");
+      const plan = buildConsistencyFixProposal(doc, a.issueId);
+      requireValue(plan, "This consistency fix is no longer applicable.");
+      const target = doc.clauses.find((c) => c.id === plan.clauseId);
+      requireValue(target && !target.nativeOnly, "This paragraph requires Microsoft Word.");
+      const existing = doc.changes.find(
+        (c) => c.clauseId === target.id && ["tracked", "proposed"].includes(c.status),
+      );
+      requireValue(
+        !existing || existing.status !== "tracked",
+        "Accept or reject the tracked change on this paragraph first.",
+      );
+      requireValue(!existing?.conflict, "An owner must resolve competing proposals first.");
+      requireValue(!existing?.escalated, "Resolve this escalation before editing.");
+      requireValue(plan.after !== target.text, "No wording change needed.");
+      const span = changedSpan(target.text, plan.after);
+      const nextChange = {
+        id: uuid(),
+        priority: plan.issue.severity === "high" ? "High" : "Medium",
+        ...existing,
+        title: plan.title,
+        source: "consistency",
+        origin: existing?.origin || "consistency",
+        before: target.text,
+        after: plan.after,
+        author,
+        clauseId: target.id,
+        status: "proposed",
+        position: "Consistency QA",
+        span,
+        evidence: span,
+        revision: version,
+        proposedBy: author,
+        approvedBy: null,
+        createdAt: now(),
+        reason: plan.reason,
+      };
+      event(nextChange, existing ? "Consistency fix updated" : "Consistency fix proposed", author, version);
+      if (existing) Object.assign(existing, nextChange);
+      else doc.changes.unshift(nextChange);
+      label = `Consistency fix · ${plan.issue.found}`;
       break;
     }
     case "comment": {

@@ -8,6 +8,10 @@ import { randomUUID } from "node:crypto";
 import { check, Workspace } from "./access.js";
 import { create, view, update } from "./state.js";
 import { assistBrief } from "../domain/brief.js";
+import { checkConsistency } from "../domain/consistency.js";
+import { buildScopeDisclosure, checkHygiene } from "../domain/hygiene.js";
+import { readPdf } from "../domain/pdf.js";
+import { hiddenRedlines } from "../domain/rounds.js";
 import { collectFirstPass } from "../domain/firstpass.js";
 import { lookupPrecedent, PRECEDENT_LABEL } from "../domain/precedent.js";
 import {
@@ -299,6 +303,22 @@ export function createHandler(options) {
           store.log(actor, "Read review", id);
           return json(view(doc));
         }
+        if (route === "/api/consistency") {
+          return json(checkConsistency(doc));
+        }
+        if (route === "/api/hygiene") {
+          const linked = loadLinkedProject(id);
+          const aiEnabled = store.aiEnabled() && Boolean(provider);
+          return json({
+            ...checkHygiene(doc, { attachments: linked.attachments }),
+            scopeDisclosure: buildScopeDisclosure(doc, {
+              aiEnabled,
+              promptVersion: aiEnabled ? FIRST_PASS_VERSION : null,
+              attachments: linked.attachments,
+            }),
+            hiddenRedlines: hiddenRedlines(doc),
+          });
+        }
         if (route === "/api/version") {
           store.log(actor, "Read version", id);
           return json(
@@ -512,6 +532,20 @@ export function createHandler(options) {
           return json({ project: publicProject(project, store.attachmentsFor(project)), doc: view(linked) });
         }
         check(false, "Unknown project action.");
+      }
+      if (post && route === "/api/import-pdf") {
+        const user = store.require(req);
+        store.authorize(user, "import");
+        const body = await requestBody(req, 28_000_000);
+        const author = user.name || body.author || "Alex Morgan";
+        check(typeof author === "string" && author.trim() && author.length <= 80, "Enter your name.");
+        check(typeof body.dataBase64 === "string" && body.dataBase64.length > 0, "Choose a PDF file.");
+        const bytes = Buffer.from(body.dataBase64, "base64");
+        const parsed = await readPdf(bytes, typeof body.name === "string" ? body.name : "document.pdf");
+        const doc = create(randomUUID(), parsed, author);
+        save(doc);
+        store.log(user, `import-pdf · v${doc.revision}`, doc.id);
+        return json(view(doc));
       }
       if (post && (route === "/api/action" || route === "/api/first-pass")) {
         const body = await requestBody(req, 8_000_000);

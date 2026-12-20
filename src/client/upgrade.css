@@ -658,3 +658,130 @@
     scroll-behavior: auto !important;
   }
 }
+
+/* Layer 1: Consistency QA, Pre-Signature Hygiene, Scope Disclosure, Hidden Redline Alert */
+.tabs {
+  padding: 0 14px;
+  gap: 6px;
+}
+.tabs button {
+  font-size: 12px;
+  gap: 4px;
+  white-space: nowrap;
+}
+.checksMeta {
+  font-size: 11.5px;
+  color: var(--muted);
+}
+.hiddenRedlineAlert {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  margin: 8px 14px 0;
+  padding: 9px 11px;
+  border-radius: 10px;
+  border: 1px solid #f0c2b8;
+  background: #fff6f3;
+  color: #7c2419;
+}
+.hiddenRedlineAlert strong {
+  display: block;
+  font-size: 12.5px;
+  font-weight: 650;
+}
+.hiddenRedlineAlert small {
+  display: block;
+  font-size: 11.5px;
+  color: #933a2e;
+  margin-top: 2px;
+}
+.hiddenRedlineAlert button {
+  flex-shrink: 0;
+  font-size: 12px;
+  padding: 5px 10px;
+}
+.checksPanel {
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+  padding-bottom: 12px;
+}
+.checksSection {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+.checksSection > .line h4 {
+  margin: 0;
+  font-size: 12.5px;
+  font-weight: 650;
+  color: var(--ink);
+}
+.checksSection > .line small {
+  font-size: 11.5px;
+  color: var(--muted);
+}
+.checkOk {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 10px 12px;
+  border-radius: 10px;
+  background: #f3faf5;
+  border: 1px solid #cbe9d4;
+  color: #1f6b3a;
+  font-size: 12px;
+}
+.checkCard {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  padding: 11px 12px;
+  border-radius: 11px;
+  border: 1px solid var(--line);
+  background: #fff;
+}
+.checkCard.high,
+.checkCard.critical {
+  border-color: #f0c9c0;
+  background: #fffaf9;
+}
+.checkCard strong {
+  font-size: 12.5px;
+  color: var(--ink);
+}
+.checkCard p {
+  margin: 0;
+  font-size: 12px;
+  line-height: 1.45;
+  color: var(--muted);
+}
+.checkCard .row button {
+  font-size: 12px;
+  padding: 6px 10px;
+}
+.scopeDisclosure {
+  padding: 10px 12px;
+  border-radius: 10px;
+  border: 1px solid var(--line);
+  background: #f7f9fc;
+}
+.scopeDisclosure h4 {
+  margin: 0 0 4px;
+  font-size: 12px;
+  font-weight: 650;
+  color: var(--ink);
+}
+.scopeDisclosure p {
+  margin: 0;
+  font-size: 11.5px;
+  line-height: 1.45;
+  color: var(--muted);
+}
+.scopeDisclosure .scopeMissing {
+  margin-top: 5px;
+  color: #8f3a1e;
+  font-weight: 560;
+}
+

@@ -1,4 +1,4 @@
-import { useState, useEffect, useRef } from "react";
+import { useState, useEffect, useMemo, useRef } from "react";
 import {
   Sparkles,
   BookOpen,
@@ -26,6 +26,9 @@ import {
   Ellipsis,
 } from "lucide-react";
 import { Icon, Menu, Diff, Avatar, useDesk, reference, headingFor, shortTime, word } from "./ui.jsx";
+import { checkConsistency } from "../domain/consistency.js";
+import { buildScopeDisclosure, checkHygiene } from "../domain/hygiene.js";
+import { hiddenRedlines } from "../domain/rounds.js";
 
 function Comment({ item }) {
   const { doc, focus, act, selected, role } = useDesk();
@@ -322,9 +325,20 @@ export default function Review() {
   const suggestions = doc.changes.filter((c) => c.status === "proposed");
   const tracked = doc.changes.filter((c) => c.status === "tracked");
   const threads = doc.comments.filter((c) => !c.resolved);
-  const tabs = { Suggestions: suggestions.length, Changes: tracked.length, Comments: threads.length };
+  const consistency = useMemo(() => checkConsistency(doc), [doc]);
+  const hygiene = useMemo(() => checkHygiene(doc), [doc]);
+  const scopeDisclosure = useMemo(() => buildScopeDisclosure(doc), [doc]);
+  const hidden = useMemo(() => hiddenRedlines(doc), [doc]);
+  const checksCount = consistency.summary.total + hygiene.summary.total;
+  const tabs = {
+    Suggestions: suggestions.length,
+    Changes: tracked.length,
+    Comments: threads.length,
+    Checks: checksCount,
+  };
   const proposals = tab === "Suggestions",
-    changes = tab === "Changes";
+    changes = tab === "Changes",
+    checks = tab === "Checks";
   const items = proposals
     ? suggestions.filter((c) => filter === "All priorities" || c.priority === filter)
     : changes
@@ -333,7 +347,9 @@ export default function Review() {
             .filter((c) => !["proposed", "tracked"].includes(c.status))
             .sort((a, b) => (b.timeline?.at(-1)?.revision || 0) - (a.timeline?.at(-1)?.revision || 0))
         : tracked
-      : doc.comments.filter((c) => !!c.resolved === resolved);
+      : checks
+        ? []
+        : doc.comments.filter((c) => !!c.resolved === resolved);
   const idx = items.findIndex((c) => c.id === highlightId);
   const current =
     idx !== -1
@@ -446,7 +462,14 @@ export default function Review() {
           <BookOpen size={17} />
           {doc.settings.party}
           <span className="tiny" /> {doc.settings.style === "Market" ? "Balanced" : doc.settings.style}
-          <span className="tiny" /> {doc.settings.scope ? "Selection" : "Full document"}
+          <span className="tiny" />{" "}
+          {doc.settings.reviewScopeMode === "tracked_changes"
+            ? "Tracked only"
+            : doc.settings.reviewScopeMode === "since_version" || doc.settings.changedOnly
+              ? "Since round"
+              : doc.settings.scope
+                ? "Selection"
+                : "Full document"}
           <ChevronRight size={14} />
         </button>
         <Coverage />
@@ -505,6 +528,12 @@ export default function Review() {
               Summarize redlines
             </button>
           </div>
+        ) : checks ? (
+          <div className="row">
+            <small className="checksMeta">
+              {consistency.definedTerms.length} defined terms · {consistency.checkedReferences} refs checked
+            </small>
+          </div>
         ) : (
           <button onClick={() => resolve(!resolved)}>
             <CheckCheck />
@@ -517,42 +546,189 @@ export default function Review() {
           <Icon icon={ChevronDown} label="Next" onClick={() => cycle(1)} disabled={!items.length} />
         </div>
       </div>
+      {hidden.count > 0 && (
+        <div className="hiddenRedlineAlert" role="alert">
+          <div>
+            <strong>
+              {hidden.count} hidden {hidden.count === 1 ? "redline" : "redlines"} detected
+            </strong>
+            <small>
+              Untracked counterparty edits found in {hidden.returnName} ({hidden.roundName}).
+            </small>
+          </div>
+          <button className="outline" onClick={() => show({ type: "rounds" })}>
+            Inspect
+          </button>
+        </div>
+      )}
       {changes && doc.redlineReview?.source === "tracked" && (
         <div className="info">
           {doc.redlineReview.summary} Recommendations are not applied until you Accept, Reject, or Revise.
         </div>
       )}
       <div ref={list} className="cards">
-        {items.map((c, i) =>
-          tab === "Comments" ? (
-            <Comment key={c.id} item={c} />
-          ) : (
-            <Suggestion key={c.id} item={c} active={i === current} decide={decide} />
-          ),
-        )}
-        {!items.length && (
-          <div className="empty">
-            <ShieldCheck size={30} />
-            <h3>
-              {proposals
-                ? "No open suggestions"
-                : changes
-                  ? past
-                    ? "No decisions yet"
-                    : "No pending changes"
-                  : resolved
-                    ? "No resolved comments"
-                    : "No open comments"}
-            </h3>
-            {proposals && (
-              <>
-                <p>Check your playbook or propose wording in any paragraph.</p>
-                <button className="outline" onClick={() => show({ type: "settings" })}>
-                  Review document
-                </button>
-              </>
-            )}
+        {checks ? (
+          <div className="checksPanel">
+            <section className="checksSection">
+              <div className="line">
+                <h4>Consistency QA</h4>
+                <small>
+                  {consistency.summary.total
+                    ? `${consistency.summary.total} to review · ${consistency.summary.autoFixable} fixable`
+                    : `Clean · ${consistency.checkedReferences} refs verified`}
+                </small>
+              </div>
+              {consistency.issues.length === 0 ? (
+                <div className="checkOk">
+                  <ShieldCheck size={16} />
+                  <span>No defined-term drift or broken cross-references detected.</span>
+                </div>
+              ) : (
+                consistency.issues.map((issue) => (
+                  <article className={"checkCard " + issue.severity} key={issue.id}>
+                    <div className="line">
+                      <span className={"badge " + (issue.severity === "high" ? "High" : "Medium")}>
+                        {issue.kind === "term_mismatch"
+                          ? "Defined term"
+                          : issue.kind === "broken_cross_reference"
+                            ? "Cross-ref"
+                            : "Missing def"}
+                      </span>
+                      <button
+                        className="issueSource"
+                        onClick={() =>
+                          focus(issue.clauseId, {
+                            evidence: { start: issue.start, end: issue.end, quote: issue.quote },
+                          })
+                        }
+                      >
+                        ¶ {issue.paragraph} <ArrowUpRight />
+                      </button>
+                    </div>
+                    <strong>{issue.title}</strong>
+                    <p>{issue.reason}</p>
+                    {issue.fixable && role !== "viewer" && (
+                      <div className="row">
+                        <button
+                          className="primary"
+                          onClick={async () => {
+                            const next = await act(
+                              {
+                                type: "applyConsistencyFix",
+                                issueId: issue.id,
+                                expectedRevision: doc.revision,
+                              },
+                              "Consistency fix proposed · See Suggestions",
+                            );
+                            if (next) {
+                              setTab("Suggestions");
+                              focus(issue.fixAction.clauseId);
+                            }
+                          }}
+                        >
+                          <Check size={14} /> {issue.fixAction.label}
+                        </button>
+                      </div>
+                    )}
+                  </article>
+                ))
+              )}
+            </section>
+
+            <section className="checksSection">
+              <div className="line">
+                <h4>Pre-signature hygiene</h4>
+                <small>{hygiene.passed ? "Ready to sign" : `${hygiene.summary.total} issue(s)`}</small>
+              </div>
+              {hygiene.issues.length === 0 ? (
+                <div className="checkOk">
+                  <ShieldCheck size={16} />
+                  <span>No unfilled brackets, entity mismatches, or missing schedules found.</span>
+                </div>
+              ) : (
+                hygiene.issues.map((issue) => (
+                  <article className={"checkCard " + issue.severity} key={issue.id}>
+                    <div className="line">
+                      <span
+                        className={
+                          "badge " +
+                          (issue.severity === "critical" || issue.severity === "high" ? "High" : "Medium")
+                        }
+                      >
+                        {issue.kind === "unfilled_placeholder"
+                          ? "Placeholder"
+                          : issue.kind === "entity_mismatch"
+                            ? "Entity drift"
+                            : "Missing exhibit"}
+                      </span>
+                      <button
+                        className="issueSource"
+                        onClick={() =>
+                          focus(issue.clauseId, {
+                            evidence: { start: issue.start, end: issue.end, quote: issue.quote },
+                          })
+                        }
+                      >
+                        ¶ {issue.paragraph} <ArrowUpRight />
+                      </button>
+                    </div>
+                    <strong>{issue.title}</strong>
+                    <p>{issue.reason}</p>
+                  </article>
+                ))
+              )}
+            </section>
+
+            <section className="scopeDisclosure">
+              <h4>Scope disclosure</h4>
+              <p>
+                Inspected {scopeDisclosure.clausesInspected} of {scopeDisclosure.clausesTotal} paragraphs ·
+                Mode: {scopeDisclosure.reviewScopeMode.replace("_", " ")}
+                {scopeDisclosure.nativeOnlyClauses > 0
+                  ? ` · ${scopeDisclosure.nativeOnlyClauses} Word-only`
+                  : ""}
+              </p>
+              {scopeDisclosure.missingSchedules.length > 0 && (
+                <p className="scopeMissing">
+                  Referenced but not attached: {scopeDisclosure.missingSchedules.join(", ")}
+                </p>
+              )}
+            </section>
           </div>
+        ) : (
+          <>
+            {items.map((c, i) =>
+              tab === "Comments" ? (
+                <Comment key={c.id} item={c} />
+              ) : (
+                <Suggestion key={c.id} item={c} active={i === current} decide={decide} />
+              ),
+            )}
+            {!items.length && (
+              <div className="empty">
+                <ShieldCheck size={30} />
+                <h3>
+                  {proposals
+                    ? "No open suggestions"
+                    : changes
+                      ? past
+                        ? "No decisions yet"
+                        : "No pending changes"
+                      : resolved
+                        ? "No resolved comments"
+                        : "No open comments"}
+                </h3>
+                {proposals && (
+                  <>
+                    <p>Check your playbook or propose wording in any paragraph.</p>
+                    <button className="outline" onClick={() => show({ type: "settings" })}>
+                      Review document
+                    </button>
+                  </>
+                )}
+              </div>
+            )}
+          </>
         )}
       </div>
       {lastUndo.length > 0 && role !== "viewer" && (
