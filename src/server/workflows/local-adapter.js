@@ -4,12 +4,14 @@
 
 import fs from "node:fs";
 import path from "node:path";
-import { randomUUID } from "node:crypto";
+import { createCipheriv, createDecipheriv, randomBytes, randomUUID } from "node:crypto";
 
 export class LocalDurableRuntime {
-  constructor({ journalFile = null, now = () => new Date().toISOString() } = {}) {
+  constructor({ journalFile = null, cipherKey = null, aad = "quill-workflow-journal", now = () => new Date().toISOString() } = {}) {
     this.kind = "local";
     this.journalFile = journalFile;
+    this.cipherKey = cipherKey ? Buffer.from(cipherKey) : null;
+    this.aad = Buffer.from(String(aad || "quill-workflow-journal"), "utf8");
     this.now = now;
     this.workflows = new Map();
     this.idempotencyIndex = new Map();
@@ -17,10 +19,38 @@ export class LocalDurableRuntime {
     if (journalFile) this._replay();
   }
 
+  _encodeLine(event) {
+    const raw = JSON.stringify(event);
+    if (!this.cipherKey) return raw;
+    const iv = randomBytes(12);
+    const cipher = createCipheriv("aes-256-gcm", this.cipherKey, iv);
+    cipher.setAAD(this.aad);
+    const ciphertext = Buffer.concat([cipher.update(raw, "utf8"), cipher.final()]);
+    const tag = cipher.getAuthTag();
+    return `enc:${iv.toString("hex")}:${tag.toString("hex")}:${ciphertext.toString("hex")}`;
+  }
+
+  _decodeLine(line) {
+    if (line.startsWith("enc:")) {
+      if (!this.cipherKey) throw new Error("Encrypted workflow journal requires cipherKey.");
+      const parts = line.split(":");
+      if (parts.length !== 4) throw new Error("Malformed encrypted journal line.");
+      const iv = Buffer.from(parts[1], "hex");
+      const tag = Buffer.from(parts[2], "hex");
+      const ct = Buffer.from(parts[3], "hex");
+      const decipher = createDecipheriv("aes-256-gcm", this.cipherKey, iv);
+      decipher.setAAD(this.aad);
+      decipher.setAuthTag(tag);
+      const plain = Buffer.concat([decipher.update(ct), decipher.final()]).toString("utf8");
+      return JSON.parse(plain);
+    }
+    return JSON.parse(line);
+  }
+
   _append(event) {
     if (!this.journalFile) return;
     fs.mkdirSync(path.dirname(this.journalFile), { recursive: true });
-    fs.appendFileSync(this.journalFile, `${JSON.stringify(event)}\n`, "utf8");
+    fs.appendFileSync(this.journalFile, `${this._encodeLine(event)}\n`, { encoding: "utf8", mode: 0o600 });
   }
 
   _apply(event) {
@@ -88,7 +118,7 @@ export class LocalDurableRuntime {
     for (const line of raw.split(/\r?\n/)) {
       if (!line.trim()) continue;
       try {
-        this._apply(JSON.parse(line));
+        this._apply(this._decodeLine(line));
       } catch {
         // Ignore truncated trailing line after crash
       }

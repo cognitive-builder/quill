@@ -340,16 +340,29 @@ export async function runDealDeskCopilot({
 
   // Outbound leak verification when preparing counterparty-facing guidance
   let leakBlocked = false;
-  if (audience === "external" && doc) {
-    const internalTexts = [
-      ...(doc.comments || []).filter((c) => c.audience === "internal").map((c) => c.text),
-      ...(doc.settings?.playbook?.rules || []).map((r) => r.ladder?.walk_away).filter(Boolean),
-    ];
-    if (leaksInternal(answer, internalTexts) || /\b(?:walk[- ]?away|internal\s+only|fallback_2|secret|confidential\s+playbook)\b/i.test(answer)) {
+  let safeTrace = trace;
+  let recommendations = observations
+    .filter((o) => /BLOCKED|conflict|issue|exposure|Walk/i.test(o.summary))
+    .map((o) => ({ sourceTool: o.tool, proposal: o.summary }));
+
+  if (audience === "external") {
+    const internalTexts = allDocs.flatMap((d) => [
+      ...(d?.comments || []).filter((c) => c.audience === "internal").map((c) => c.text),
+      ...(d?.settings?.playbook?.rules || []).map((r) => r.ladder?.walk_away).filter(Boolean),
+    ]);
+    const leakPattern = /\b(?:walk[- ]?away|internal\s+only|fallback_2|secret|confidential\s+playbook)\b/i;
+    const isLeaking = (text) => leaksInternal(text, internalTexts) || leakPattern.test(String(text || ""));
+    if (isLeaking(answer)) {
       leakBlocked = true;
       answer =
         "External summary filtered by Quill leak guard. Review the verified public clause observations before sharing externally.";
     }
+    safeTrace = trace.map((step) =>
+      isLeaking(step.summary)
+        ? { ...step, summary: "[Filtered by Quill external leak guard]" }
+        : step,
+    );
+    recommendations = [];
   }
 
   return {
@@ -357,15 +370,13 @@ export async function runDealDeskCopilot({
     audience,
     mode,
     readOnly: true,
-    stepsUsed: trace.length,
+    stepsUsed: safeTrace.length,
     stepBudget: budget,
     answer,
     citations: verifiedCitations.slice(0, 10),
     droppedCitations,
     leakBlocked,
-    trace,
-    recommendations: observations
-      .filter((o) => /BLOCKED|conflict|issue|exposure|Walk/i.test(o.summary))
-      .map((o) => ({ sourceTool: o.tool, proposal: o.summary })),
+    trace: safeTrace,
+    recommendations,
   };
 }

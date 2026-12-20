@@ -12,7 +12,7 @@ import { computePlaybookScorecard, resolvePlaybook, starterMsa } from "../domain
 import { assistBrief } from "../domain/brief.js";
 import { createMatrix } from "../domain/matrix.js";
 import { createWorkflowSession, seedWorkflows } from "../domain/workflows.js";
-import { verifyProvenanceChain } from "../domain/provenance.js";
+import { appendProvenanceEntry, createProvenanceLedger, verifyProvenanceChain } from "../domain/provenance.js";
 
 export const MCP_PROTOCOL_VERSION = "2025-03-26";
 
@@ -215,12 +215,21 @@ export function createMcpServer({ store, getWorkflows, getProvenance, recordProv
 // Standalone stdio transport entrypoint: `node src/server/mcp.js`
 export async function runStdioMcpServer(options = {}) {
   const folder = options.folder || process.env.QUILL_DATA || "quill-demo-v2";
-  const store = new Workspace({ folder, protectedMode: false });
+  const protectedMode = Boolean(options.protectedMode ?? process.env.QUILL_PROTECTED === "1");
+  const keyFile = options.keyFile || process.env.QUILL_KEY_FILE;
+  const store = new Workspace({ folder, protectedMode, keyFile });
   if (!store.has("sample")) store.write(store.docFile("sample"), create("sample", null, "Alex Morgan"));
+  const getProvenance = () =>
+    store.readCollection("provenance", () => store.writeCollection("provenance", createProvenanceLedger()));
   const mcp = createMcpServer({
     store,
     getWorkflows: () => store.readCollection("workflows", () => seedWorkflows()),
-    getProvenance: () => store.readCollection("provenance", { version: 1, entries: [] }),
+    getProvenance,
+    recordProvenance: (entry) => {
+      const next = appendProvenanceEntry(getProvenance(), entry);
+      store.writeCollection("provenance", next);
+      return next;
+    },
   });
 
   const rl = createInterface({ input: process.stdin, crlfDelay: Infinity });

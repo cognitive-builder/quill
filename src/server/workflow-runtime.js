@@ -112,6 +112,8 @@ export function createWorkflowRuntime({
   kind = process.env.QUILL_WORKFLOW_RUNTIME || "local",
   folder = null,
   journalFile = null,
+  cipherKey = null,
+  aad = null,
   dbos = {},
   temporal = {},
   now,
@@ -123,8 +125,9 @@ export function createWorkflowRuntime({
   } else if (normalized === "temporal") {
     runtime = new TemporalWorkflowRuntime(temporal);
   } else {
-    const file = journalFile ?? (folder ? path.join(folder, "workflows-journal.jsonl") : null);
-    runtime = new LocalDurableRuntime({ journalFile: file, now });
+    const defaultName = cipherKey ? "workflows-journal.enc.jsonl" : "workflows-journal.jsonl";
+    const file = journalFile ?? (folder ? path.join(folder, defaultName) : null);
+    runtime = new LocalDurableRuntime({ journalFile: file, cipherKey, aad, now });
   }
   return registerClmWorkflows(runtime);
 }
