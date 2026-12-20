@@ -1,3 +1,5 @@
+import { adviceQuestion, introducedAdvice } from "./brief.js";
+
 export const defaults = {
   party: "Client",
   style: "Market",
@@ -697,14 +699,18 @@ export function mergeFirstPass(doc, regexResults, findings = [], settings = {}) 
       after &&
       after !== paragraph.text &&
       !paragraph.nativeOnly;
-    if (!verified) {
+    const claimed =
+      adviceQuestion(reason) || adviceQuestion(title) || introducedAdvice(paragraph?.text || "", after);
+    if (!verified || claimed) {
       results.push({
         ...finding,
         after: paragraph?.text ?? "",
         outcome: "Needs review",
         reason: paragraph?.nativeOnly
           ? "This paragraph can only be rewritten in Word."
-          : "Cannot safely verify this source. Check the original language.",
+          : claimed && verified
+            ? "Cannot treat this model claim as verified. Check the original language."
+            : "Cannot safely verify this source. Check the original language.",
         nativeComment: Boolean(paragraph?.nativeOnly),
       });
       continue;

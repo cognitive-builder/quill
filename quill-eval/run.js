@@ -357,12 +357,14 @@ export async function runEval(fixtures = null) {
       });
     }
     if (item.kind === "return-no-decide") {
-      const sent = await readDocx(await readFile(join(root, frozen.documents["proof-sent-a"].source)), "sent.docx");
+      const sentId = item.document;
+      const returnedId = item.returned || sentId.replace("sent", "returned");
+      const sent = await readDocx(await readFile(join(root, frozen.documents[sentId].source)), "sent.docx");
       const returned = await readDocx(
-        await readFile(join(root, frozen.documents["proof-returned-a"].source)),
+        await readFile(join(root, frozen.documents[returnedId].source)),
         "returned.docx",
       );
-      let opened = create("eval-return", sent);
+      let opened = create(`eval-return-${item.id}`, sent);
       opened = act(opened, { type: "round", name: "Proof send", mode: "clean" });
       opened = act(opened, {
         type: "return",

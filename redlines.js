@@ -1,3 +1,4 @@
+import { adviceQuestion, introducedAdvice } from "./brief.js";
 import { analyze, defaults } from "./review.js";
 import {
   evaluatePlaybook,
@@ -290,10 +291,13 @@ export function summarizeRedlines(doc, { source = "auto", playbook, settings, ai
   let summary = items.length
     ? `${items.length} redline${items.length === 1 ? "" : "s"} · ${covered} covered by the playbook · ${uncovered} uncovered · ${recommended} recommendation${recommended === 1 ? "" : "s"}. No decision is applied automatically.`
     : "No tracked or returned redlines to summarize.";
-  if (ai?.summary && text(ai.summary, 2000) && ai.summary.trim()) summary = ai.summary.trim();
+  if (ai?.summary && text(ai.summary, 2000) && ai.summary.trim() && !adviceQuestion(ai.summary))
+    summary = ai.summary.trim();
   const merged = items.map((item) => {
     const extra = (ai?.items || []).find((row) => row.id === item.id);
     if (!extra || !item.covered || item.nativeOnly) return item;
+    if (adviceQuestion(extra.reason) || introducedAdvice(item.after || item.before || "", extra.reviseAfter || ""))
+      return item;
     const recommendation = ["Accept", "Reject", "Revise"].includes(extra.recommendation)
       ? extra.recommendation
       : item.recommendation;
@@ -387,7 +391,7 @@ export function draftComment(doc, { clauseId, style = "internal", playbook } = {
 }
 
 export function rewriteAfter(clause, instruction, aiAfter) {
-  if (aiAfter && text(aiAfter) && aiAfter !== clause.text) return aiAfter;
+  if (aiAfter && text(aiAfter) && aiAfter !== clause.text && !introducedAdvice(clause.text, aiAfter)) return aiAfter;
   const ask = String(instruction || "").trim();
   if (!ask) fail("Write a short rewrite instruction.");
   if (/mutual/i.test(ask) && /indemnif/i.test(clause.text)) {
@@ -633,6 +637,7 @@ export async function collectRewriteAi(doc, action, { enabled, complete } = {}) 
     });
     const parsed = typeof raw === "string" ? JSON.parse(raw) : raw;
     const output = validateSchema(clauseRewriteSchema, parsed);
+    if (adviceQuestion(output.reason) || introducedAdvice(clause.text, output.after)) return null;
     return { after: output.after, reason: output.reason, promptVersion: CLAUSE_REWRITE_VERSION };
   } catch {
     return null;
@@ -649,21 +654,12 @@ export function commentDraftPayload(doc, { clauseId, style }) {
       .filter((reply) => !counterparty || reply.audience !== "internal")
       .map((reply) => ({ audience: reply.audience || thread.audience, text: reply.text })),
   }));
-  const internalTexts = [];
-  if (counterparty) {
-    for (const thread of doc.comments || []) {
-      if (thread.audience === "internal" || !thread.audience) internalTexts.push(thread.text);
-      for (const reply of thread.replies || [])
-        if ((reply.audience || thread.audience) === "internal") internalTexts.push(reply.text);
-    }
-  }
   return {
     task: "comment-draft",
     style,
     audience: counterparty ? "external" : "internal",
     clause: clause ? { id: clause.id, text: clause.text } : null,
     threads,
-    internalTexts,
   };
 }
 
@@ -681,6 +677,8 @@ export async function collectCommentDraft(doc, action, { enabled, complete, play
     let textValue = output.text.trim();
     if (local.audience === "external") textValue = scrubInternal(textValue, doc);
     if (!textValue) return local;
+    const clause = doc.clauses.find((row) => row.id === action.clauseId);
+    if (introducedAdvice(`${local.text}\n${clause?.text || ""}`, textValue)) return local;
     return {
       ...local,
       text: textValue.slice(0, 5000),

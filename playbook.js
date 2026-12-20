@@ -1,3 +1,4 @@
+import { adviceQuestion, introducedAdvice } from "./brief.js";
 import { analyze, defaults, ruleNames } from "./review.js";
 import { playbookGenerateSchema, playbookRunSchema, validateSchema } from "./model.js";
 import { PLAYBOOK_GENERATE_VERSION, PLAYBOOK_RUN_VERSION, playbookGenerateSystem, playbookRunSystem } from "./prompts.js";
@@ -583,6 +584,17 @@ export function mergePlaybookAi(doc, results, findings = []) {
           ? "This paragraph can only be rewritten in Word."
           : "Cannot safely verify this source. Check the original language.",
         clauseId: paragraph?.id ?? current.clauseId,
+      };
+      continue;
+    }
+    const claimed =
+      adviceQuestion(raw.reason) || introducedAdvice(paragraph.text, typeof raw.after === "string" ? raw.after : "");
+    if (claimed) {
+      next[index] = {
+        ...current,
+        outcome: "Needs review",
+        reason: "Cannot treat this model claim as verified. Check the original language.",
+        clauseId: paragraph.id,
       };
       continue;
     }

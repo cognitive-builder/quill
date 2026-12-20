@@ -235,9 +235,20 @@ const stop = new Set(
 
 const advice =
   /\b(?:market|benchmark\w*|typical\w*|usual\w*|customary|standard|industry|reasonable|fair|common practice|enforceable|legal advice)\b/i;
+const recommendation =
+  /\b(?:you should|i recommend|we recommend|i advise|should accept|should reject|ought to accept|do not accept|don't accept)\b/i;
 
 export function adviceQuestion(input) {
   return advice.test(String(input || ""));
+}
+
+export function adviceAnswer(input) {
+  const text = String(input || "");
+  return adviceQuestion(text) || recommendation.test(text);
+}
+
+export function introducedAdvice(source, value) {
+  return adviceQuestion(value) && !adviceQuestion(source);
 }
 
 export function locateCitation(doc, citation) {
@@ -333,7 +344,7 @@ export async function assistBrief(doc, input, { enabled = false, complete } = {}
       })),
     });
     const evidence = validateCitations(doc, output?.citations);
-    if (!evidence.length || !output?.answer?.trim() || adviceQuestion(output.answer))
+    if (!evidence.length || !output?.answer?.trim() || adviceAnswer(output.answer))
       return localResult(local, "fallback");
     return {
       message: output.answer.trim(),
