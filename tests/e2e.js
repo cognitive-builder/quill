@@ -146,6 +146,7 @@ try {
     .selectOption("external");
   await dialog(a).getByLabel("Comment", { exact: true }).fill(external);
   await click(dialog(a), "Post comment");
+  await visible(thread(a, external));
   await click(b, "Comments 4");
   const response = thread(b, external).getByLabel("Reply", { exact: true });
   await response.fill(reply);

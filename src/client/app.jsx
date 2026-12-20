@@ -589,6 +589,10 @@ function Header() {
           <ShieldCheck />
           Governance &amp; Approvals
         </button>
+        <button onClick={() => show({ type: "intake" })}>
+          <FileUp />
+          Guided Intake &amp; Assembly
+        </button>
         {role === "owner" && (
           <button onClick={() => show({ type: "rename" })}>
             <PenLine />
