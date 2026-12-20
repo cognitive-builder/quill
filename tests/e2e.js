@@ -272,6 +272,17 @@ async function checkIntake(page) {
   await page.goto(`${legacy}-missing`);
   await visible(page.getByText(/Saved intake not found/));
   assert.equal(await form.count(), 0);
+  const draft = await post("workflows/sessions", {
+    workflowId, businessUnitId, variables: { counterpartyName: "Continue From Home" }, draft: true,
+  });
+  await page.goto(`${origin}/?view=workflows&session=${draft.session.id}`);
+  await heading(page, "Saved intake");
+  assert.equal(await form.getByLabel("Counterparty legal name").inputValue(), "Continue From Home");
+  await page.goto(origin);
+  await visible(page.getByRole("heading", { name: /Good (morning|afternoon|evening), Alex/ }));
+  await page.getByRole("button", { name: /Continue From Home/ }).click();
+  await heading(page, "Saved intake");
+  assert.equal(new URL(page.url()).searchParams.get("session"), draft.session.id);
   console.log("Legacy and canonical links resume the same intake and lead to a single generated review ✓");
 }
 
@@ -403,6 +414,19 @@ try {
     await a.goto(staleLink.href);
     await visible(a.getByText(/This obligation was replaced/));
     assert.equal(await a.locator("[data-obligation-id]").count(), 0);
+    await a.goto(`${origin}/?view=obligations&obligationId=obl-demo-item-bank-renewal`);
+    await visible(exact);
+    assert.equal(new URL(a.url()).searchParams.get("id"), "demo-item-bank");
+    assert.equal(await a.locator("[data-obligation-id]").count(), 1);
+    const pending = (await (await fetch(`${origin}/api/approvals/board`)).json()).columns
+      .flatMap((column) => column.items)
+      .find((item) => item.reviewId === "demo-insights");
+    if (pending) {
+      await a.goto(`${origin}/?view=approvals&stepId=${encodeURIComponent(pending.stepId)}`);
+      await a.waitForURL((url) => url.searchParams.get("id") === "demo-insights" && url.searchParams.get("stepId"));
+      await visible(a.locator(`[data-step-id="${pending.stepId}"]`));
+      assert.equal(await a.locator("[data-step-id]").count(), 1);
+    }
     console.log("Critical changes first; My Work opens the exact renewal, handles reload, Back and stale links ✓");
   }
   for (const page of [
@@ -445,6 +469,8 @@ try {
   if (horizon.urgent.length > 3) {
     await visible(a.locator(".pfBrief > button"));
     assert.equal(await a.locator(".pfBrief > :not(button)").count(), 3);
+    const compactMatters = await a.locator(".pfBrief .pfIssue strong").allInnerTexts();
+    assert.equal(new Set(compactMatters).size, compactMatters.length, "Compact brief must not repeat one matter");
     await click(a, `Show all ${horizon.urgent.length} urgent items`);
     assert.equal(await a.locator(".pfBrief > :not(button)").count(), horizon.urgent.length);
     await click(a, "Show fewer");

@@ -82,13 +82,25 @@ function Status({ status }) {
 }
 
 export default function GovernancePage() {
-  const { doc, route, navigate, openDoc } = useDesk();
+  const { route } = useDesk();
   if (route.view === "vendors") return <VendorDirectory />;
+  return <ApprovalsPage />;
+}
 
+function ApprovalsPage() {
+  const { doc, route, navigate, openDoc } = useDesk();
   const id = route.id;
-  const tab = tabs.some(([key]) => key === route.tab) ? route.tab : "board";
+  const tab = route.stepId ? "approvals" : tabs.some(([key]) => key === route.tab) ? route.tab : "board";
   const matterTab = tab === "approvals" || tab === "lifecycle";
   const revision = doc && doc.id === id ? doc.revision : null;
+  const board = useResource("/api/approvals/board", revision);
+  const linked = route.stepId && board.data
+    ? board.data.columns.flatMap((column) => column.items).find((row) => row.stepId === route.stepId)
+    : null;
+  useEffect(() => {
+    if (linked && linked.reviewId !== id)
+      navigate(...taskRoute("approval", linked.reviewId, linked.stepId), { replace: true });
+  }, [linked, id]);
   return (
     <div className="clmWrap workflowPage">
       <div className="clmCardHead">
@@ -112,7 +124,12 @@ export default function GovernancePage() {
       </div>
       {tab !== "runtime" && <MatterPicker id={id} tab={tab} />}
       {tab === "board" && <Board revision={revision} />}
-      {matterTab && id && <Matter key={id} id={id} revision={revision} tab={tab} />}
+      {route.stepId && board.data && !linked && (
+        <p className="clmSub" role="status">This approval was replaced or is no longer available.</p>
+      )}
+      {matterTab && id && (!route.stepId || linked?.reviewId === id) && (
+        <Matter key={id} id={id} revision={revision} tab={tab} />
+      )}
       {tab === "runtime" && <Runtime />}
     </div>
   );

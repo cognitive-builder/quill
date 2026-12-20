@@ -294,9 +294,11 @@ function Section({ title, view, params, children }) {
 function Home() {
   const { name, username, role, protectedMode, navigate, openDoc, upload } = useDesk();
   const [expanded, setExpanded] = useState(false);
-  const [data, waiting] = useResources("/api/portfolio", "/api/v1/obligations", "/api/list");
+  const [data, waiting] = useResources("/api/portfolio", "/api/v1/obligations", "/api/list", "/api/workflows/sessions");
   if (!data) return waiting;
-  const [{ riskMap, horizon }, { obligations }, recent] = data;
+  const [{ riskMap, horizon }, { obligations }, recent, sessions] = data;
+  const drafts = (sessions || []).filter((session) =>
+    session.status === "in_progress" && !session.linkedReviewId);
   const docs = records(riskMap.points, horizon.bottlenecks, obligations);
   const points = new Map(docs.map((d) => [d.docId, d]));
   const renewals = obligations
@@ -442,6 +444,25 @@ function Home() {
             </button>
           ))}
           {!recent.length && <p className="wsEmpty">Upload a contract or start an intake.</p>}
+        </Section>
+        <Section title="Saved intakes" view="intake" params={{ tab: "sessions" }}>
+          {drafts.slice(0, 4).map((session) => (
+            <button
+              key={session.id}
+              className="wsRow"
+              onClick={() => navigate("intake", { workflow: session.workflowId, session: session.id })}
+            >
+              <span className="wsGlyph blue">
+                <FileInput />
+              </span>
+              <span className="wsText">
+                <b>{session.variables?.counterpartyName || "Unnamed counterparty"}</b>
+                <small>{session.workflowName} · Continue intake</small>
+              </span>
+              <ChevronRight />
+            </button>
+          ))}
+          {!drafts.length && <p className="wsEmpty">No saved intakes to continue.</p>}
         </Section>
         <Section title="Returned drafts" view="contracts">
           {returned.slice(0, 5).map((d) => (

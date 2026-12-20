@@ -159,7 +159,11 @@ function OperationsPanel({ tab }) {
   const target = tab === "obligations" && route.obligationId;
   const renewals = !target && route.filter === "renewals";
   const matter = tab === "obligations" && (target || route.filter === "matter");
-  const endpoint = matter ? `${ENDPOINTS[tab]}?docId=${encodeURIComponent(doc.id)}`
+  // Keep the matter-scoped payload when the URL already names the contract, so
+  // protected assignment controls still receive that matter's accounts.
+  const endpoint = target && route.id ? `${ENDPOINTS[tab]}?docId=${encodeURIComponent(route.id)}`
+    : target ? ENDPOINTS[tab]
+    : matter ? `${ENDPOINTS[tab]}?docId=${encodeURIComponent(doc.id)}`
     : protectedMode && !renewals && tab === "obligations" ? `${ENDPOINTS[tab]}?contextId=${encodeURIComponent(doc.id)}`
     : ENDPOINTS[tab];
   const [data, setData] = useState(null);
@@ -185,6 +189,26 @@ function OperationsPanel({ tab }) {
       });
     return () => controller.abort();
   }, [endpoint, doc?.id, revision]);
+
+  useEffect(() => {
+    if (!target || !data?.obligations) return;
+    const item = data.obligations.find((row) => row.id === target);
+    if (item) {
+      if (route.id !== item.docId)
+        navigate(...taskRoute("obligation", item.docId, item.id), { replace: true });
+      return;
+    }
+    if (!route.id) return;
+    const controller = new AbortController();
+    response(ENDPOINTS.obligations, { signal: controller.signal })
+      .then((result) => {
+        const found = result.obligations?.find((row) => row.id === target);
+        if (found && found.docId !== route.id)
+          navigate(...taskRoute("obligation", found.docId, found.id), { replace: true });
+      })
+      .catch(() => {});
+    return () => controller.abort();
+  }, [target, data, route.id]);
 
   async function extractForCurrentDoc() {
     setBusy(true);
@@ -272,7 +296,7 @@ function OperationsPanel({ tab }) {
   if (data) {
     const roiData = data.roi;
     const visible = (data.obligations || []).filter((o) => {
-      if (target) return o.docId === doc.id && o.id === target;
+      if (target) return o.id === target;
       if (matter) return o.docId === doc.id && ["open", "in_progress"].includes(o.status);
       return !renewals || (o.category === "renewal" && ["open", "in_progress"].includes(o.status));
     });
@@ -282,7 +306,7 @@ function OperationsPanel({ tab }) {
           <div style={{ display: "grid", gap: 12 }}>
             {matter || renewals ? (
               <div className="clmCardHead">
-                <h2>{matter ? doc.title : "Open renewals"}</h2>
+                <h2>{target && visible[0] ? visible[0].title : matter ? doc.title : "Open renewals"}</h2>
                 <button type="button" onClick={() => navigate("obligations")}>Show all obligations</button>
               </div>
             ) : <div className="clmCard tinted">
