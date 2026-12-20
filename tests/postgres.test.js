@@ -410,6 +410,56 @@ integration(
   },
 );
 
+integration("lists and reminder ticks skip version objects, with a safe fallback for older reviews", async (t) => {
+  const config = { ...workspace(t), demo: true };
+  const call = await start(t, config);
+  const storage = await openPostgres(config, (s) => s.storage);
+  t.after(() => storage.pool.end());
+  const read = fs.readFileSync;
+  const bodies = [];
+  t.mock.method(fs, "readFileSync", (file, ...args) => {
+    if (typeof file === "string" && path.dirname(file) === storage.objects) bodies.push(path.basename(file));
+    return read(file, ...args);
+  });
+
+  const list = await call("list");
+  assert.equal(list.length, 22);
+  await call("policies");
+  await call("playbooks");
+  await storage.transaction(() => processNotifications(storage.tx.client, storage.tenantId, storage.store));
+  assert.ok((await call("notifications")).unread > 0);
+  assert.deepEqual(bodies, []);
+
+  const item = list.find((r) => r.hasReturn);
+  const object = await storage.transaction(async () => {
+    const { rows: [row] } = await storage.tx.client.query(
+      "SELECT object_id, metadata FROM quill_contracts WHERE contract_id=$1", [item.id],
+    );
+    const metadata = JSON.parse(row.metadata);
+    delete metadata.indexFields;
+    await storage.tx.client.query("UPDATE quill_contracts SET metadata=$1 WHERE contract_id=$2",
+      [Buffer.from(JSON.stringify(metadata)), item.id]);
+    return row.object_id;
+  });
+  assert.deepEqual((await call("list")).find((r) => r.id === item.id), item);
+  assert.deepEqual(bodies, [object], "only the older review needs a body read");
+
+  const doc = await call(`doc?id=${item.id}`);
+  assert.equal(doc.indexFields, undefined);
+  assert.equal(doc.rounds.at(-1).name, item.lastRound);
+  await call(`action?id=${item.id}`, {
+    author: "Alex", action: { type: "comment", expectedRevision: doc.revision,
+      clauseId: doc.clauses.find((c) => c.kind === "p").id, text: "Version check" },
+  });
+  bodies.length = 0;
+  const saved = (await call("list")).find((r) => r.id === item.id);
+  assert.equal(saved.revision, item.revision + 1);
+  assert.equal(saved.createdAt, item.createdAt);
+  assert.notEqual(saved.versionAt, item.versionAt);
+  assert.equal(saved.hasReturn, true);
+  assert.deepEqual(bodies, [], "an ordinary save refreshed the projection");
+});
+
 integration("seeded approvals and obligations round-trip as business records", async (t) => {
   const opts = { ...workspace(t), demo: true };
   const a = await start(t, opts);
@@ -466,9 +516,13 @@ integration(
     await admin("login", owner);
     await admin("access", { type: "add", ...reviewer });
     const doc = await admin("action", { action: { type: "sample" } });
+    await admin(`action?id=${doc.id}`, {
+      action: { type: "policy", expectedRevision: doc.revision, name: "Restricted policy", settings: {} },
+    });
     const call = await start(t, config);
     await call("login", reviewer);
     await call(`doc?id=${doc.id}`);
+    assert.equal((await call("policies"))[0].name, "Restricted policy");
     await call("assistant", {
       type: "ask",
       docId: doc.id,
@@ -478,6 +532,7 @@ integration(
     await admin("matter-access", { docId: doc.id, restricted: true, grants: [] });
     await call(`doc?id=${doc.id}`, null, 404);
     assert.equal((await call("list")).length, 1);
+    assert.deepEqual(await call("policies"), []);
     assert.equal((await call("portfolio")).riskMap.totalContracts, 1);
     assert.equal((await call("assistant")).threads.length, 0);
     for (const route of ["approvals/board", "approvals?id=sample"]) {

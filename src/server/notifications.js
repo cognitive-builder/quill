@@ -7,7 +7,7 @@ const instant = (s) =>
 
 // The trigger time and source, not a mutable title, assignee or review
 // revision, identify an occurrence. Never persist the display fields.
-function reminders(tenantId, store, documents = store.documents(), recipient = null) {
+function reminders(tenantId, store, documents = visibleDocuments(store), recipient = null) {
   const titles = new Map();
   const jobs = new Map();
   const addressed = (username) => !store.protectedMode ||
@@ -66,10 +66,11 @@ export async function processNotifications(client, tenantId, store, now = new Da
   return { delivered: result.rowCount };
 }
 
-// PostgreSQL stores document bodies separately. Avoid opening the whole
-// portfolio on each bell refresh and check access before loading each body.
+// Neither the worker nor a bell refresh needs clause or version bodies.
 function* visibleDocuments(store, ids) {
-  if (ids && store.load) {
+  if (store.reminderSources) {
+    yield* store.reminderSources(ids);
+  } else if (ids && store.load) {
     for (const id of ids) if (store.has(id)) yield store.load(id);
   } else {
     for (const doc of store.documents()) if (store.has(doc.id)) yield doc;

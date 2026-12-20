@@ -4,7 +4,7 @@ import { isDeepStrictEqual } from "node:util";
 import fs from "node:fs";
 import path from "node:path";
 import pg from "pg";
-import { check, Workspace } from "./access.js";
+import { check, reviewIndexFields, Workspace } from "./access.js";
 import { LocalDurableRuntime } from "./workflows/local-adapter.js";
 import { registerClmWorkflows } from "./workflow-runtime.js";
 
@@ -205,16 +205,19 @@ class PostgresStorage {
 
   async loadCatalog() {
     const { store, tx, tenantId } = this;
-    const { recordsOnly, documentId, includeObligations = true } = tx.options;
+    const { recordsOnly, indexOnly, documentId, includeObligations = true } = tx.options;
     const rows = async (sql, ...args) => (await tx.client.query(sql, [tenantId, ...args])).rows;
     const records = "SELECT record_key, object_id, payload FROM quill_records WHERE tenant_id=$1";
     const auth = ["access.enc", "ai.settings"];
     // A single protected review still needs the ACL and project membership
     // to hide links into a restricted project, but not other contract bodies.
-    const catalog = recordsOnly ? await rows(`${records} AND record_key=ANY($2)`, [...auth, ...recordsOnly])
-      : documentId ? await rows(`${records} AND (record_key=ANY($2) OR record_key LIKE 'project-%')`,
-        [...auth, store.collectionFile("matter-permissions")])
-      : await rows(records);
+    const scoped = [...auth, store.collectionFile("matter-permissions")];
+    let catalog;
+    if (recordsOnly) catalog = await rows(`${records} AND record_key=ANY($2)`, [...auth, ...recordsOnly]);
+    else if (indexOnly) catalog = await rows(`${records} AND record_key=ANY($2)`, scoped);
+    else if (documentId) {
+      catalog = await rows(`${records} AND (record_key=ANY($2) OR record_key LIKE 'project-%')`, scoped);
+    } else catalog = await rows(records);
     for (const row of catalog) {
       tx.entries.set(row.record_key, { object: row.object_id, payload: row.payload });
     }
@@ -228,6 +231,7 @@ class PostgresStorage {
         steps: [],
       });
     }
+    if (indexOnly) return;
     for (const row of await contracts(
       "SELECT contract_id, step_id, payload FROM quill_approvals WHERE tenant_id=$1", " ORDER BY ordinal",
     )) {
@@ -252,8 +256,8 @@ class PostgresStorage {
   }
   has(name) {
     if (name === this.obligations) {
-      const { recordsOnly, documentId, includeObligations = true } = this.tx.options;
-      check(!recordsOnly && !documentId && includeObligations, "Obligations were not loaded.", 500);
+      const { recordsOnly, indexOnly, documentId, includeObligations = true } = this.tx.options;
+      check(!recordsOnly && !indexOnly && !documentId && includeObligations, "Obligations were not loaded.", 500);
     }
     return this.tx.entries.has(name);
   }
@@ -281,12 +285,20 @@ class PostgresStorage {
       fs.readFileSync(path.join(this.objects, entry.object)),
     );
     if (!entry.steps) return body;
+    const { indexFields, ...metadata } = this.contractMetadata(name);
+    return { ...metadata, ...body };
+  }
+  contractMetadata(name, includeSteps = true) {
+    const { store } = this;
+    const entry = this.tx.entries.get(name);
+    // A pending write is authoritative, not a previously persisted header.
+    if (!entry?.steps) return null;
     const metadata = store.decode(name, entry.payload);
-    if (entry.steps.length)
+    if (includeSteps && entry.steps.length)
       metadata.approvals = entry.steps.map((r) =>
         store.decode(`approval/${r.contract_id}/${r.step_id}`, r.payload),
       );
-    return { ...metadata, ...body };
+    return metadata;
   }
   writeObject(name, value) {
     const id = randomUUID();
@@ -303,6 +315,7 @@ class PostgresStorage {
   async saveContract(name, doc) {
     const { store, tx, tenantId } = this;
     const { clauses, versions, rounds, changes, comments, approvals, ...metadata } = doc;
+    metadata.indexFields = reviewIndexFields(doc);
     if (approvals) metadata.approvals = [];
     const object = this.writeObject(name, { clauses, versions, rounds, changes, comments });
     await tx.client.query(
@@ -343,9 +356,9 @@ class PostgresStorage {
   }
   async flush() {
     const { store, tx, tenantId } = this;
-    const { recordsOnly, documentId, includeObligations = true } = tx.options;
+    const { recordsOnly, indexOnly, documentId, includeObligations = true } = tx.options;
     for (const name of tx.dirty) {
-      if (recordsOnly || documentId) {
+      if (recordsOnly || indexOnly || documentId) {
         check(name === "access.enc" || recordsOnly?.includes(name),
           "Write outside the loaded catalog.", 500);
       }

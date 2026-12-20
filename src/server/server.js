@@ -148,23 +148,6 @@ const documentReads = new Set([
   "/api/events", "/api/doc", "/api/version", "/api/consistency", "/api/hygiene",
   "/api/risk", "/api/lifecycle", "/api/approvals",
 ]);
-function describe(doc) {
-  const { id, title, revision, versions, matter, owner, rounds } = doc;
-  const lastRound = rounds?.at(-1)?.name || "";
-  return {
-    id,
-    title,
-    revision,
-    createdAt: versions.at(-1).createdAt,
-    updatedAt: doc.updatedAt || versions.at(-1).createdAt,
-    matter,
-    owner,
-    ownerUsername: doc.ownerUsername,
-    lastRound,
-    round: lastRound,
-    hasReturn: Boolean(rounds?.at(-1)?.returns?.length),
-  };
-}
 
 // Receive and validate the complete request before checking out a database
 // client. Large imports must not raise the limit for unrelated endpoints.
@@ -207,6 +190,7 @@ async function requestBody(req, route) {
 function requestCatalog(url) {
   const route = url.pathname;
   if (["/api/session", "/api/login", "/api/logout"].includes(route)) return { recordsOnly: [] };
+  if (["/api/list", "/api/policies", "/api/playbooks"].includes(route)) return { indexOnly: true };
   if (["/api/doc", "/api/version", "/api/events", "/api/consistency"].includes(route)) {
     return { documentId: url.searchParams.get("id") || "sample" };
   }
@@ -248,8 +232,8 @@ export function createHandler(options) {
   const getVendors = () => store.readCollection("vendors", seedVendors);
   const getWorkflows = () => store.readCollection("workflows", seedWorkflows);
   const savedPlaybooks = (settings) =>
-    settings?.playbookId && !settings.playbookId.startsWith("starter:")
-      ? [...store.documents()].flatMap((item) => item.policies || [])
+    typeof settings?.playbookId === "string" && !settings.playbookId.startsWith("starter:")
+      ? [...store.savedPolicies()]
       : [];
   function approvalInputs(doc) {
     const settings = doc.settings || {};
@@ -410,7 +394,7 @@ export function createHandler(options) {
   function sweep() {
     if (!store.meta?.days) return;
     const cutoff = store.now() - store.meta.days * 86400_000;
-    for (const doc of store.documents()) if (Date.parse(describe(doc).createdAt) <= cutoff) remove(doc.id);
+    for (const { id, versionAt } of store.reviewIndex()) if (Date.parse(versionAt) <= cutoff) remove(id);
   }
   if (options.demo && !store.protectedMode) seedDemoWorkspace(store);
   if (!store.has("sample")) save(sample());
@@ -708,21 +692,18 @@ export function createHandler(options) {
         }
         return json(store.details(store.require(req)));
       }
-      if (req.method === "GET" && (route === "/api/list" || route === "/api/policies" || route === "/api/playbooks")) {
+      if (req.method === "GET" && route === "/api/list") {
+        const items = [...store.reviewIndex()];
+        return json(items.sort((a, b) => b.updatedAt.localeCompare(a.updatedAt)));
+      }
+      if (req.method === "GET" && (route === "/api/policies" || route === "/api/playbooks")) {
         const items = [];
-        const saved = [];
-        for (const doc of store.documents()) {
-          if (route === "/api/list") items.push(describe(doc));
-          else
-            for (const { id, name, version, settings, author, createdAt, playbook } of doc.policies || []) {
-              const row = { id, name, version, settings, author, createdAt, ...(playbook && { playbook }) };
-              items.push(row);
-              saved.push(row);
-            }
+        for (const { id, name, version, settings, author, createdAt, playbook } of store.savedPolicies()) {
+          items.push({ id, name, version, settings, author, createdAt, ...(playbook && { playbook }) });
         }
         if (route === "/api/playbooks")
-          return json(playbookList(saved).sort((a, b) => Number(b.starter) - Number(a.starter) || b.createdAt.localeCompare(a.createdAt)));
-        return json(items.sort((a, b) => (b.updatedAt || b.createdAt).localeCompare(a.updatedAt || a.createdAt)));
+          return json(playbookList(items).sort((a, b) => Number(b.starter) - Number(a.starter) || b.createdAt.localeCompare(a.createdAt)));
+        return json(items.sort((a, b) => b.createdAt.localeCompare(a.createdAt)));
       }
       if (req.method === "GET" && route === "/api/business-units") {
         return json(getBusinessUnits());
@@ -1808,9 +1789,7 @@ export function createHandler(options) {
               nextAction,
               author,
               user.role,
-              nextAction.type === "policy"
-                ? [...store.documents()].flatMap((item) => item.policies || [])
-                : undefined,
+              nextAction.type === "policy" ? [...store.savedPolicies()] : undefined,
             );
         if (doc.settings) {
           const linked = store.projectForReview(doc.id);

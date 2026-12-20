@@ -265,13 +265,13 @@ function Settings({ session, close, signOut }) {
                 </form>
                 <h3>Delete a review</h3>
                 <div className="access-list">
-                  {documents.map(({ id, title, createdAt }) => (
+                  {documents.map(({ id, title, versionAt, createdAt }) => (
                     <div className="line" key={id}>
                       <div>
                         {title}
                         <br />
                         <small>
-                          Edited {new Date(createdAt).toLocaleString()} · {id.slice(0, 8)}
+                          Edited {new Date(versionAt || createdAt).toLocaleString()} · {id.slice(0, 8)}
                         </small>
                       </div>
                       <button

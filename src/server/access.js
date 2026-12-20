@@ -85,6 +85,18 @@ function normalizeOwner(record) {
   return { ...record, legacyOwner: record.owner, owner: null, ownerUsername: null };
 }
 
+// The only listing fields that otherwise require opening the immutable body.
+// Keep last-version time separate from administrative edits and creation.
+export function reviewIndexFields(doc) {
+  const latest = doc.rounds?.at(-1);
+  return {
+    createdAt: doc.createdAt || doc.versions[0].createdAt,
+    versionAt: doc.versions.at(-1).createdAt,
+    lastRound: latest?.name || "",
+    hasReturn: Boolean(latest?.returns?.length),
+  };
+}
+
 function validatePassword(password) {
   check(
     typeof password === "string" && password.trim().length >= 12 && password.length <= 256,
@@ -242,12 +254,49 @@ export class Workspace {
     return normalizeOwner(doc);
   }
 
-  *documents() {
+  *documentIds() {
     const pattern = this.protectedMode ? /^doc-([a-z0-9-]{1,60})\.enc$/ : /^([a-z0-9-]{1,60})\.json$/;
     for (const file of this.files()) {
       if (/^(project-|attach-|col-|ai\.)/.test(file)) continue;
       const match = file.match(pattern);
-      if (match) yield this.load(match[1]);
+      if (match) yield match[1];
+    }
+  }
+
+  *documents() {
+    for (const id of this.documentIds()) yield this.load(id);
+  }
+
+  *reviewIndex() {
+    for (const id of this.documentIds()) {
+      if (!this.has(id)) continue;
+      const row = this.storage?.contractMetadata(this.docFile(id), false);
+      // Old PostgreSQL records acquire their projection on the next save.
+      const doc = row?.indexFields ? row : this.load(id);
+      const { createdAt, versionAt, lastRound, hasReturn } = row?.indexFields || reviewIndexFields(doc);
+      const { title, matter, revision, owner, ownerUsername } = this.protectedMode ? normalizeOwner(doc) : doc;
+      yield {
+        id, title, matter, revision, owner, ownerUsername, createdAt, versionAt, updatedAt: doc.updatedAt || versionAt,
+        lastRound, round: lastRound, hasReturn,
+      };
+    }
+  }
+
+  *savedPolicies() {
+    for (const id of this.documentIds()) {
+      if (!this.has(id)) continue;
+      const doc = this.storage?.contractMetadata(this.docFile(id), false) || this.load(id);
+      yield* doc.policies || [];
+    }
+  }
+
+  *reminderSources(ids = this.documentIds()) {
+    for (const id of ids) {
+      // Explicit ids come from tenant-wide jobs. Check the current request's
+      // matter grants before decoding even the title or approval steps.
+      if (!this.has(id)) continue;
+      const { title, approvals } = this.storage?.contractMetadata(this.docFile(id)) || this.load(id);
+      yield { id, title, approvals };
     }
   }
 
