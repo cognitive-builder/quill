@@ -3,16 +3,16 @@ import { createHash } from "node:crypto";
 import { readFile } from "node:fs/promises";
 import { dirname, join } from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
-import { answerQuestion, assistBrief } from "../brief.js";
-import { readDocx } from "../docx.js";
-import { collectFirstPass } from "../firstpass.js";
-import { briefSchema, complete, fakeProvider } from "../model.js";
-import { lookupPrecedent } from "../precedent.js";
-import { locateAttachmentCitation } from "../projects.js";
-import { briefSystem } from "../prompts.js";
-import { summarizeRedlines } from "../redlines.js";
-import { analyze, defaults, sample } from "../review.js";
-import { create, update } from "../state.js";
+import { answerQuestion, assistBrief } from "../src/domain/brief.js";
+import { readDocx } from "../src/domain/docx.js";
+import { collectFirstPass } from "../src/domain/firstpass.js";
+import { briefSchema, complete, fakeProvider } from "../src/domain/model.js";
+import { lookupPrecedent } from "../src/domain/precedent.js";
+import { locateAttachmentCitation } from "../src/domain/projects.js";
+import { briefSystem } from "../src/domain/prompts.js";
+import { summarizeRedlines } from "../src/domain/redlines.js";
+import { analyze, defaults, sample } from "../src/domain/review.js";
+import { create, update } from "../src/server/state.js";
 import {
   combineScores,
   formatReport,

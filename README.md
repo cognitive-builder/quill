@@ -29,7 +29,7 @@ Quill helps legal and commercial teams inspect a draft, apply playbook-driven pr
 | Precedent | Compare a clause to wording this workspace already accepted. Results are labeled workspace precedent, never market |
 | First pass | Review document collects party, stance, jurisdiction, context, and instructions. Playbook rules run first. Optional AI findings appear only with verified spans and stay proposals until Track |
 | Word add-in | Office.js task pane: import open document, bidirectional sync, selection check, Word-audience comments |
-| Workspace access | Loopback demo mode, or protected local workspace with roles, sessions, encryption, retention, and activity log — see [ACCESS.md](ACCESS.md) |
+| Workspace access | Loopback demo mode, or protected local workspace with roles, sessions, encryption, retention, and activity log — see [docs/ACCESS.md](docs/ACCESS.md) |
 
 ## Workflow
 
@@ -62,11 +62,11 @@ node server.js --init alex "Alex Morgan"   # once; back up the printed key
 node server.js --protected
 ```
 
-Details: [ACCESS.md](ACCESS.md).
+Details: [docs/ACCESS.md](docs/ACCESS.md).
 
 ## Word sideload
 
-Use a current Microsoft 365 Word host with **WordApi 1.6**. Full host steps, connection modes, recovery, and limits: **[WORD.md](WORD.md)**.
+Use a current Microsoft 365 Word host with **WordApi 1.6**. Full host steps, connection modes, recovery, and limits: **[docs/WORD.md](docs/WORD.md)**.
 
 Stop any browser-only server first. On the machine with Word:
 
@@ -76,20 +76,21 @@ npm run cert
 npm run word
 ```
 
-`npm run cert` installs a trusted localhost development certificate (or set `QUILL_KEY` / `QUILL_CERT` to trusted PEM paths). Sideload [`manifest.xml`](manifest.xml), then **Home → Open Quill**. Prefer **Review open document**; keep one connected task pane; wait for sync before editing the opposite side. A browser tab on `/word.html` is not Word. Word mode loads Microsoft’s Office.js CDN.
+`npm run cert` installs a trusted localhost development certificate (or set `QUILL_KEY` / `QUILL_CERT` to trusted PEM paths). Sideload [`public/manifest.xml`](public/manifest.xml), then **Home → Open Quill**. Prefer **Review open document**; keep one connected task pane; wait for sync before editing the opposite side. A browser tab on `/word.html` is not Word. Word mode loads Microsoft’s Office.js CDN.
 
 ## Architecture
 
 | Layer | Role |
 | --- | --- |
-| Web UI | `app.jsx`, `panel.jsx`, `dialogs.jsx`, `ui.jsx`, `style.css` |
-| Review logic | `review.js`, `playbook.js` — sample matter, deterministic MSA rules, and authored playbooks |
-| Persistence & sync | `server.js`, `state.js` — loopback HTTP(S), revision checks, SSE refresh |
-| DOCX | `docx.js` — import / export of main-body text, paragraph revisions, comments |
-| Word bridge | `word.js`, `word-pane.jsx`, `manifest.xml` — Office.js task pane |
-| Access | `access.js` / `access.jsx` — demo vs protected workspace |
-| Model gateway | `model.js`, `prompts.js`, `firstpass.js` — server-side cited Brief answers and first-pass findings; keys never enter the client |
-| Projects & precedent | `projects.js`, `precedent.js` — matter projects, attachment citations, and workspace-only precedent lookup |
+| Web UI | `src/client/` — desk screens, dialogs, and styles |
+| Review logic | `src/domain/review.js`, `src/domain/playbook.js` — sample matter, deterministic MSA rules, and authored playbooks |
+| Persistence & sync | `src/server/` — loopback HTTP(S), revision checks, SSE refresh. Root `server.js` starts that server |
+| DOCX | `src/domain/docx.js` — import / export of main-body text, paragraph revisions, comments |
+| Word bridge | `src/word/` and `public/manifest.xml` — Office.js task pane |
+| Access | `src/server/access.js` and `src/client/access.jsx` — demo vs protected workspace |
+| Model gateway | `src/domain/model.js`, `src/domain/prompts.js`, `src/domain/firstpass.js` — server-side cited Brief answers and first-pass findings; keys never enter the client |
+| Projects & precedent | `src/domain/projects.js`, `src/domain/precedent.js` — matter projects, attachment citations, and workspace-only precedent lookup |
+| Tests | `tests/` — unit, integration, and browser checks |
 | Eval harness | `quill-eval/` — frozen fixtures and a scorer for citation validity, occupancy, and abstention; not a quality score |
 | Build output | `dist/` — compiled assets, local fonts, [third-party notices](dist/THIRD_PARTY_NOTICES.txt) |
 
@@ -108,7 +109,7 @@ Stated clearly so expectations stay accurate:
 - **Workspace precedent** — Lookup searches accepted clauses in other matters in this data folder only. Results are labeled **Workspace precedent**. Quill does not ship a market corpus and does not label these results as market or industry standard.
 - **AI operator controls** — Owners can turn cited AI on or off, see provider status and prompt version, and read a metadata-only usage log (actor, action, review id, provider, prompt version). Questions and contract text are not stored. Turning AI off leaves the deterministic desk intact.
 - **Eval harness** — Frozen fixtures and a local scorer report citation validity, occupancy, and abstention. The runner uses the fake provider only. Quill publishes no accuracy score from this kit. Counsel review is required before any public quality statement.
-- **Network** — The server binds to IPv4 loopback only. Demo mode stores plain JSON under `quill-demo-v2/` without authentication. Protected mode adds accounts, HttpOnly sessions, AES-256-GCM at rest, retention, and an activity log; see [ACCESS.md](ACCESS.md). All workspace members can read all matters and internal notes. This is a local deployment model, not a reviewed production security boundary. Use synthetic data only.
+- **Network** — The server binds to IPv4 loopback only. Demo mode stores plain JSON under `quill-demo-v2/` without authentication. Protected mode adds accounts, HttpOnly sessions, AES-256-GCM at rest, retention, and an activity log; see [docs/ACCESS.md](docs/ACCESS.md). All workspace members can read all matters and internal notes. This is a local deployment model, not a reviewed production security boundary. Use synthetic data only.
 - **DOCX fidelity** — Import covers main-body text, common headings/numbering, paragraph-level text revisions, and comments. Export rebuilds a new package; it is not layout-preserving. Tables and other complex content are routed to Word rather than flattened unsafely. Verify in Word before sharing. Limits include 20 MB compressed, 3,000 paragraphs, and 100,000 characters per paragraph (plus additional XML/review size caps). Prefer small, unencrypted files.
 - **Word sync** — No atomic lock across Word and Quill. Overlapping edits may pause for compare / merge / manual reconcile. Unsupported structures pause instead of corrupting the body.
 
@@ -134,8 +135,8 @@ Verified on Linux for two-browser collaboration, scoped rules, conflict and role
 
 ## Documentation
 
-- [WORD.md](WORD.md) — Word add-in runbook
-- [ACCESS.md](ACCESS.md) — Local workspace access, roles, encryption, retention
+- [docs/WORD.md](docs/WORD.md) — Word add-in runbook
+- [docs/ACCESS.md](docs/ACCESS.md) — Local workspace access, roles, encryption, retention
 - [quill-proof/README.md](quill-proof/README.md) — Offline proof kit
 - [quill-eval/README.md](quill-eval/README.md) — Frozen citation, occupancy, and abstention eval
 - [dist/THIRD_PARTY_NOTICES.txt](dist/THIRD_PARTY_NOTICES.txt) — Bundled dependency notices
