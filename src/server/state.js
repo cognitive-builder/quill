@@ -20,6 +20,7 @@ import {
   summarizeRedlines,
 } from "../domain/redlines.js";
 import { stripProjectRuntime } from "../domain/projects.js";
+import { normalizeStyle, postureLabel } from "../domain/posture.js";
 
 const now = () => new Date().toISOString();
 function requireValue(value, message = "Invalid request") {
@@ -109,7 +110,7 @@ function validate(doc) {
 }
 
 function run(doc, settings, ruleId, revision = doc.revision + 1, aiFindings = [], playbookFindings = []) {
-  const s = { ...defaults, ...settings };
+  const s = { ...defaults, ...settings, style: normalizeStyle(settings.style || defaults.style) };
   requireValue(
     ["Light", "Market", "Firm"].includes(s.style) &&
       ["Client", "Provider"].includes(s.party) &&
@@ -211,7 +212,7 @@ function run(doc, settings, ruleId, revision = doc.revision + 1, aiFindings = []
       ? `${s.playbook?.name || "Playbook"} v${s.playbookVersion || s.playbook?.version || 1}`
       : s.policyId
         ? `Policy v${s.policyVersion}`
-        : `${s.party} · ${s.style === "Market" ? "Balanced" : s.style}`;
+        : `${s.party} · ${postureLabel(s.style)}`;
     r.policyId = s.policyId || s.playbookId;
     if (r.clauseId) {
       const p = doc.clauses.find((cl) => cl.id === r.clauseId);
@@ -261,7 +262,7 @@ function run(doc, settings, ruleId, revision = doc.revision + 1, aiFindings = []
           replies: [],
         });
     }
-    if (!["Flagged", "Fallback acceptable"].includes(r.outcome) || r.after === r.before) continue;
+    if (r.outcome !== "Flagged" || r.after === r.before) continue;
     if (occupied.has(r.clauseId)) {
       r.outcome = "Pending";
       continue;
@@ -275,8 +276,8 @@ function run(doc, settings, ruleId, revision = doc.revision + 1, aiFindings = []
       author: "Quill",
       source: r.source === "ai" ? "ai" : "playbook",
       origin: r.source === "ai" ? "ai" : "playbook",
-      position: r.outcome === "Fallback acceptable" ? "Preferred" : "Preferred",
-      keptFallback: r.outcome === "Fallback acceptable",
+      position: "Preferred",
+      keptFallback: false,
       preferredAfter: r.preferred || r.after,
       proposedBy: "Quill",
       autoComment: !!s.autoComment,
@@ -404,7 +405,7 @@ export function update(current, a, author, role = "owner", workspacePolicies = c
         Array.isArray(a.aiFindings) ? a.aiFindings : [],
         Array.isArray(a.playbookFindings) ? a.playbookFindings : [],
       );
-      label = `${doc.settings.playbook?.name || `${doc.settings.party} playbook`} · ${doc.settings.style === "Market" ? "Balanced" : doc.settings.style}`;
+      label = `${doc.settings.playbook?.name || `${doc.settings.party} playbook`} · ${postureLabel(doc.settings.style)}`;
       break;
     case "round":
     case "return":

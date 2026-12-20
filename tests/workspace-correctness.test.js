@@ -130,8 +130,8 @@ test("Ask Quill, Portfolio and Deal Desk find exactly the same 13 renewals out o
   for (const rows of [portfolio.citations, assistant.evidence, copilot.citations]) {
     assert.deepEqual(rows.map((item) => item.docId).sort(), expected);
     assert.deepEqual(rows.filter((c) => c.pendingStatus).map((c) => [c.docId, c.pendingStatus]).sort(), [
-      ["demo-compute", "proposed"], ["demo-continuity", "proposed"], ["demo-insights", "proposed"],
-      ["demo-overflow", "tracked"], ["demo-voice", "tracked"], ["sample", "proposed"],
+      ["demo-insights", "proposed"],
+      ["sample", "proposed"],
     ]);
     for (const span of rows) {
       const { clauses } = await call(`doc?id=${span.docId}`);

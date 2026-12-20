@@ -157,6 +157,77 @@ async function checkDefinedTermConsistency(page) {
   console.log("Defined-term consistency inspector, checked reference, and apply fix ✓");
 }
 
+async function checkNegotiationPosture(page) {
+  await page.setViewportSize({ width: 1440, height: 900 });
+  const imported = await post("action?id=sample", {
+    author: "Review lead",
+    action: {
+      type: "import",
+      doc: {
+        title: "Fallback 1 MSA",
+        clauses: [
+          {
+            id: "intro",
+            kind: "p",
+            text: 'This Master Services Agreement is entered into by Northstar Labs, Inc. ("Client") and Meridian Studio LLC ("Provider").',
+          },
+          { id: "h2", kind: "heading", text: "2. Fees and Payment" },
+          {
+            id: "p2",
+            kind: "p",
+            text: "Client shall pay all undisputed invoices within twenty (20) days of receipt.",
+          },
+          { id: "h6", kind: "heading", text: "6. Limitation of Liability" },
+          {
+            id: "p6",
+            kind: "p",
+            text: "Each party’s aggregate liability under this Agreement shall not exceed the fees paid in the three (3) months preceding the event giving rise to the claim.",
+          },
+          { id: "h9", kind: "heading", text: "9. Governing Law" },
+          {
+            id: "p9",
+            kind: "p",
+            text: "This Agreement shall be governed by the laws of the State of Delaware without regard to its conflict of laws principles.",
+          },
+          { id: "h10", kind: "heading", text: "10. General Provisions" },
+          {
+            id: "p10",
+            kind: "p",
+            text: "Any amendment must be in writing and signed by both parties.",
+          },
+        ],
+      },
+    },
+  });
+  await page.goto(`${origin}/?id=${imported.id}`);
+  await click(page, "Review settings");
+  const settings = dialog(page);
+  await visible(settings.getByText("Which party do you represent?"));
+  await visible(settings.getByRole("group", { name: "Negotiation posture" }));
+  await visible(settings.getByRole("button", { name: "Light", exact: true }));
+  await visible(settings.getByRole("button", { name: "Balanced", exact: true }));
+  await visible(settings.getByRole("button", { name: "Aggressive", exact: true }));
+  await settings.getByRole("button", { name: /Provider/ }).click();
+  await settings.getByRole("button", { name: /Light/ }).click();
+  await visible(settings.getByText("Avoid nitpicks. Leave Fallback 1 wording in place."));
+  await settings.getByRole("button", { name: /Client/ }).click();
+  await settings.getByRole("button", { name: /Balanced/ }).click();
+  await settings.getByRole("checkbox", { name: /I confirm I represent/ }).check();
+  await click(settings, "Run review");
+  await visible(page.locator(".acceptPill").filter({ hasText: "Accept?" }).first());
+  await visible(page.getByText(/clauses? match(?:es)? the playbook/));
+  const reviewed = await (await fetch(`${origin}/api/doc?id=${imported.id}`)).json();
+  assert.ok(reviewed.rules.some((row) => row.outcome === "Fallback acceptable"));
+  assert.equal(
+    reviewed.changes.filter((change) => change.status === "proposed" && change.ruleId === "payment").length,
+    0,
+  );
+  await page.getByRole("button", { name: /^Checks/ }).click();
+  await visible(page.locator(".checksPanel .acceptPill"));
+  await visible(page.getByText(/clauses? match(?:es)? the playbook/));
+  console.log("Negotiation posture, party selector, and Accept? triage ✓");
+}
+
 async function checkPlaybookLadders(page) {
   await page.setViewportSize({ width: 1440, height: 900 });
   await page.goto(`${origin}/?view=playbooks`);
@@ -329,12 +400,16 @@ async function checkRenewalEvidence() {
   const rows = page.locator(".aqTurn .aqEvidence");
   await visible(rows.first());
   assert.equal(await rows.count(), 13);
-  assert.equal(await rows.locator(".aqPending").count(), 6);
+  assert.equal(await rows.locator(".aqPending").count(), 2);
   const voice = rows.filter({ hasText: "Voice Recognition API" });
-  await visible(voice.getByText("Tracked edit · Not accepted"));
+  const insights = rows.filter({ hasText: "Candidate Analytics MSA" });
+  assert.equal(await voice.locator(".aqPending").count(), 0);
+  await visible(insights.getByText(/Not accepted/));
   const quote = await voice.locator(".aqQuote").innerText();
   assert.match(quote, /60 days/);
   assert.doesNotMatch(quote, /thirty \(30\)/);
+  const pendingQuote = await insights.locator(".aqQuote").innerText();
+  assert.match(pendingQuote, /ninety \(90\)|90 days/);
   for (const source of [rows.nth(2), rows.last()]) {
     await source.scrollIntoViewIfNeeded();
     assert.ok(await source.evaluate((row) => {
@@ -344,18 +419,18 @@ async function checkRenewalEvidence() {
       return box.top >= stream.top && box.bottom <= stream.bottom && composer.top - stream.bottom >= 10;
     }), "The whole source must scroll clear of the question form");
   }
-  await voice.getByRole("button").press("Enter");
-  await page.waitForURL((url) => url.searchParams.get("id") === "demo-voice" && url.searchParams.get("clause") === "term");
+  await insights.getByRole("button").press("Enter");
+  await page.waitForURL((url) => url.searchParams.get("id") === "demo-insights" && url.searchParams.get("clause") === "term");
   await visible(page.locator("#clause-term mark"));
-  assert.equal(await page.locator("#clause-term mark").innerText(), quote);
+  assert.equal(await page.locator("#clause-term mark").innerText(), pendingQuote);
   const comparison = page.locator("#clause-term + .pendingEdit");
-  await visible(comparison.getByText("Tracked edit · Not accepted"));
-  assert.match(await comparison.locator("del").innerText(), /60/);
+  await visible(comparison.getByText(/Not accepted/));
+  assert.match(await comparison.locator("del").innerText(), /90/);
   assert.match(await comparison.locator("ins").innerText(), /thirty \(30\)/);
   assert.doesNotMatch(await page.locator("#clause-term").innerText(), /thirty \(30\)/);
-  await visible(voice.locator('button[aria-current="true"]'));
+  await visible(insights.locator('button[aria-current="true"]'));
   await page.goBack();
-  await visible(voice.getByText("Tracked edit · Not accepted"));
+  await visible(insights.getByText(/Not accepted/));
   const negative = button(page, /^No auto-renewal\s*9$/);
   await negative.press("Enter");
   assert.equal(await negative.getAttribute("aria-pressed"), "true");
@@ -375,7 +450,7 @@ async function checkRenewalEvidence() {
   await click(page, /^Auto-renewal\s*13$/);
   assert.equal(await rows.count(), 13);
   await noOverflow(page);
-  await voice.getByRole("button").click();
+  await insights.getByRole("button").click();
   await visible(page.locator("#clause-term + .pendingEdit ins"));
   assert.equal(await page.locator(".aqPanel").count(), 0);
   await noOverflow(page);
@@ -389,7 +464,7 @@ async function checkRenewalEvidence() {
     assert.equal(await form.locator(".clmFeedRow").count(), 9);
     await click(form, /^Auto-renewal\s*13$/);
     assert.equal(await form.locator(".clmFeedRow").count(), 13);
-    assert.equal(await form.locator(".pendingEdit").count(), 6);
+    assert.equal(await form.locator(".pendingEdit").count(), 2);
   }
   await page.close();
   console.log("Both renewal groups, selected sources on Back, pending notices, comparison and composer clearance ✓");
@@ -947,7 +1022,7 @@ try {
   await click(a, "Review settings");
   const settings = dialog(a);
   assert.ok(await button(settings, "Run review").isDisabled());
-  await click(settings, "Firm");
+  await click(settings, "Aggressive");
   await settings.getByLabel(/^Instructions/).fill("Net 60");
   await visible(settings.getByText("Recognized · 1"));
   await settings.getByText("Playbooks, rules & approvals").waitFor();
@@ -959,7 +1034,7 @@ try {
     .check();
   await visible(settings.getByText("Payment terms · 1 flagged"));
   await click(settings, "Run review");
-  await visible(button(b, "Client Firm Full document"));
+  await visible(button(b, "Client Aggressive Full document"));
   await visible(a.locator("#clause-p2 ins").filter({ hasText: "sixty (60)" }));
   const reviewed = await read();
   assert.deepEqual(
@@ -1070,6 +1145,7 @@ try {
   await checkPresignatureHygiene(a);
   await checkIntake(a);
   await checkPlaybookLadders(a);
+  await checkNegotiationPosture(a);
   const mixedId = await checkMixedReturn(a);
   await checkReviewExceptions(a, mixedId);
   assert.deepEqual(errors, []);

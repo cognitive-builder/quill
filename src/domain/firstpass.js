@@ -4,6 +4,7 @@ import { FIRST_PASS_VERSION, firstPassSystem } from "./prompts.js";
 import { scopedClauseIds } from "./rounds.js";
 import { definedTermReplacements, extractDefinitions } from "./consistency.js";
 import { buildScopeDisclosure } from "./hygiene.js";
+import { postureHint, postureLabel } from "./posture.js";
 
 export const FIRST_PASS_STAGES = [
   { id: "scope", step: 1, total: 6, label: "Indexing clauses & defined terms" },
@@ -44,6 +45,8 @@ export function firstPassPayload(doc, settings = {}, ruleId) {
     task: "first-pass",
     party: next.party,
     style: next.style,
+    posture: postureLabel(next.style),
+    postureHint: postureHint(next.style),
     jurisdiction: next.jurisdiction,
     instructions: [next.projectInstructions, next.instructions].filter(Boolean).join("\n"),
     context: next.context || "",

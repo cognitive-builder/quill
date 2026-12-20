@@ -21,7 +21,7 @@ Quill helps legal and commercial teams inspect a draft, apply playbook-driven pr
 | Decisions | Track, accept, reject, dismiss; undo within the same saved revision; bulk apply for eligible filtered proposals |
 | Collaboration | Paragraph and suggestion comments with Internal, Counterparty, or Word visibility; resolve / reopen; one active revision per paragraph |
 | Contention | Concurrent proposal edits with owner comparison; rejected writes on stale revisions |
-| Policy & rules | Client/Provider stance, governing-law preference, scoped selection checks, preferred/fallback wording, escalation and approval routing |
+| Policy & rules | Which party you represent, Light / Balanced / Aggressive posture, governing-law preference, scoped selection checks, preferred/fallback wording, escalation and approval routing. Light avoids low-priority nitpicks. Aggressive pushes toward Standard using only the playbook and the contract. Fallback 1 wording is marked Accept? and is not auto-redlined |
 | Playbooks | Owner-authored MSA, NDA, and DPA starters plus custom rules with a four-rung ladder (Standard, Fallback 1, Fallback 2, Walk-away), approved wording, and named approvers. Existing preferred/fallback/unacceptable playbooks still load. Generate a draft from TXT or DOCX; the draft stays inert until saved. Run all rules or one rule. Each review shows a compact scorecard of rules checked, rules that need changes, and Passed or Failed pills. Off-standard percentages come only from workspace history. Outcomes include Passed, Fallback acceptable, Flagged, Missing, and Needs review |
 | Compare & export | Version compare; Counterparty (tracked-only by default), Clean, Accepted text only, Internal |
 | Returns | Sent-round snapshots, returned-DOCX intake, demo return for walkthroughs |
@@ -29,7 +29,7 @@ Quill helps legal and commercial teams inspect a draft, apply playbook-driven pr
 | Brief | Accepted-text Q&A and missing-term checks with citations. Optional cited AI answers stay off until enabled; local quotes remain the default |
 | Projects | Matter projects keep standing instructions and deal-file attachments. Word and the web desk share the same project. First-pass findings can cite an attachment |
 | Precedent | Compare a clause to wording this workspace already accepted. Results are labeled workspace precedent, never market |
-| First pass | Review document collects party, stance, jurisdiction, context, and instructions. Playbook rules run first. Optional AI findings appear only with verified spans and stay proposals until Track |
+| First pass | Review document collects party, posture, jurisdiction, context, and instructions. Playbook rules run first. Fallback 1 clauses show a blue Accept? badge, and matching clauses collapse into a playbook-match count. Optional AI findings appear only with verified spans and stay proposals until Track |
 | Intake and routing | Resume a saved intake, assemble the packet and open its linked review. In protected mode, owners assign work to eligible accounts and only an assigned account can decide its approval or update its obligation |
 | Deadlines | Renewal notices and invoice clocks use accepted terms and confirmed dates. Missing or conflicting inputs stay unresolved. Review the source before relying on a deadline |
 | Word add-in | Office.js task pane: import open document, bidirectional sync, selection check, Word-audience comments |
@@ -42,7 +42,7 @@ The browser opens **Home**. The daily brief, upcoming notices, approvals, recent
 1. **Inspect** — Open the sample, import a DOCX, or open a PDF or PNG/JPEG. PDF and image intake shows an extraction preview; confirm the text before it becomes the matter. Select paragraphs or outline entries; review proposals and tracked markup.
 2. **Decide** — Verify rule evidence, then track, accept, reject, or dismiss. Use a second browser seat via **Share** to exercise multi-reviewer flow on the same local server.
 3. **Collaborate** — Comment with the intended audience. Suggest custom wording where needed; keep one active revision per paragraph.
-4. **Configure** — Set party, stance, jurisdiction, and playbook rules. Owners save versioned playbooks; reviewers can run them. If terms, routing or assignees change, check for superseded approval requests before proceeding.
+4. **Configure** — Set which party you represent, negotiation posture, jurisdiction, and playbook rules. Owners save versioned playbooks; reviewers can run them. If terms, routing or assignees change, check for superseded approval requests before proceeding.
 5. **Export** — Compare versions, then export with explicit inclusion choices. Do not forward internal copies.
 6. **Return** — Save a sent round, upload the counterparty return (or try the demo return), and decide on differences.
 7. **Reuse** — Save named policies for later matters; use **Brief** against accepted text only.

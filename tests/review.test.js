@@ -208,7 +208,7 @@ test("other time-based rules bind purpose, party, and unit", () => {
     ],
   ]) {
     const r = get(text, ruleId);
-    assert.equal(r.outcome, "Flagged", text);
+    assert.equal(r.outcome, ruleId === "renewal" ? "Fallback acceptable" : "Flagged", text);
     assert.equal(r.evidence.quote, quote);
   }
   assert.equal(

@@ -1,6 +1,7 @@
 import { claimedAdvice } from "./brief.js";
 import { adoptDefinedTerms, translateFindingTerms } from "./consistency.js";
 import { span, spell, statements } from "./durations.js";
+import { normalizeStyle, walkAwayHit } from "./posture.js";
 
 export const defaults = {
   party: "Client",
@@ -303,18 +304,24 @@ const amendments = phrase(
   /^((?:(?:all|any|each|an?|the) )?(?:amendments?|modifications?|changes?)(?: to this agreement)? (?:(?:must|shall) be|(?:is|are) (?:required to be|valid only)) in writing(?: and (?:be )?signed by (?:both|the) parties)?)$/i,
 );
 
+function meetsLimit(value, limit, direction) {
+  return Number.isFinite(value) && Number.isFinite(limit) && (value - limit) * direction >= 0;
+}
+
 function playbook({ party, style, jurisdiction }, days) {
   const client = party === "Client";
-  const level = ["Light", "Market", "Firm"].indexOf(style);
+  const posture = normalizeStyle(style);
+  const level = ["Light", "Market", "Firm"].indexOf(posture);
   const choose = (a, b) => (client ? a : b)[level];
   const direction = client ? 1 : -1;
-  const timing = style === "Firm" ? "upon creation" : "upon full payment";
+  const timing = posture === "Firm" ? "upon creation" : "upon full payment";
   return {
     payment: {
       match: payment,
       title: `${client ? "Extend" : "Shorten"} payment terms`,
       priority: "High",
       limit: days ?? choose([20, 30, 45], [15, 10, 7]),
+      fallbackLimit: days ?? choose([20, 20, 30], [20, 15, 10]),
       direction,
       subject: "to pay invoices",
       reason: client
@@ -326,6 +333,7 @@ function playbook({ party, style, jurisdiction }, days) {
       title: "Adjust renewal notice",
       priority: "Medium",
       limit: choose([60, 30, 15], [90, 90, 90]),
+      fallbackLimit: choose([60, 60, 30], [90, 90, 90]),
       direction: -direction,
       subject: "of advance notice to avoid renewal",
       reason: client
@@ -336,6 +344,7 @@ function playbook({ party, style, jurisdiction }, days) {
       match: confidentiality,
       priority: "Medium",
       limit: choose([2, 3, 5], [1, 1, 1]),
+      fallbackLimit: choose([2, 2, 3], [1, 1, 1]),
       direction,
       subject: "of confidentiality protection",
       reason: client
@@ -357,6 +366,7 @@ function playbook({ party, style, jurisdiction }, days) {
       title: "Revise the liability cap",
       priority: "High",
       limit: choose([6, 12, 18], [6, 3, 1]),
+      fallbackLimit: choose([6, 6, 12], [6, 6, 3]),
       direction,
       subject: "of fees as the liability cap",
       reason: client
@@ -388,6 +398,7 @@ function playbook({ party, style, jurisdiction }, days) {
       title: "Adjust the cure period",
       priority: "Low",
       limit: choose([45, 30, 15], [60, 60, 90]),
+      fallbackLimit: choose([45, 45, 30], [60, 60, 90]),
       direction: -direction,
       subject: "to cure a breach",
       reason: client
@@ -400,6 +411,7 @@ function playbook({ party, style, jurisdiction }, days) {
       priority: "High",
       rule: `Use ${jurisdiction} governing law.`,
       replace: () => jurisdiction,
+      fallbackLaw: ["New York", "Delaware"],
       reason: `The selected playbook calls for ${jurisdiction} law. Check local enforceability with counsel.`,
     },
     amendments: {
@@ -440,9 +452,19 @@ function result(ruleId, rule, override, clause, match, tracked) {
   if (!match) outcome = "No supported match";
   else if (issue) outcome = "Needs review";
   else if (before !== after) {
-    const fallbackHit =
+    const fallbackPhrase =
       fallback &&
       (evidence.quote === fallback || evidence.quote.toLowerCase() === String(fallback).toLowerCase());
+    const fallbackNumeric =
+      !fallback &&
+      rule.fallbackLimit != null &&
+      meetsLimit(match.value, rule.fallbackLimit, rule.direction) &&
+      !meetsLimit(match.value, rule.limit, rule.direction);
+    const fallbackLaw =
+      !fallback &&
+      Array.isArray(rule.fallbackLaw) &&
+      rule.fallbackLaw.some((item) => item.toLowerCase() === String(evidence.quote || "").toLowerCase());
+    const fallbackHit = Boolean(fallbackPhrase || fallbackNumeric || fallbackLaw);
     outcome = fallbackHit ? "Fallback acceptable" : tracked.has(clause.id) ? "Pending" : "Flagged";
   }
   return {
@@ -461,6 +483,25 @@ function result(ruleId, rule, override, clause, match, tracked) {
         (preferred ? `The playbook specifies “${preferred}” in place of the matched wording.` : rule.reason)),
     fallback: alternate === before || alternate === after ? null : alternate,
     escalation: escalation || `Ask counsel to review deviations from the ${name.toLowerCase()} rule.`,
+    ...(outcome === "Fallback acceptable"
+      ? {
+          acceptCandidate: true,
+          reason: `Counterparty wording already satisfies Fallback 1 for ${name.toLowerCase()}. Accept it unless you choose to push to Standard.`,
+        }
+      : {}),
+  };
+}
+
+function softenLightNitpicks(row, settings) {
+  if (normalizeStyle(settings.style) !== "Light") return row;
+  if (row.priority !== "Low" || row.outcome !== "Flagged") return row;
+  if (walkAwayHit(settings, row.ruleId, row.before)) return row;
+  return {
+    ...row,
+    outcome: "Passed",
+    after: row.before,
+    fallback: null,
+    reason: "Light posture leaves this low-priority point unchanged.",
   };
 }
 
@@ -471,7 +512,7 @@ function inScope(selection, evidence) {
 // Evaluate the entire accepted statement even when only a duration was selected.
 // Cutting it first could hide a negation, alternative deadline or different actor.
 export function analyze(doc, settings = {}) {
-  const options = { ...defaults, ...settings };
+  const options = { ...defaults, ...settings, style: normalizeStyle(settings.style || defaults.style) };
   const { scope, selection, overrides } = options;
   const pool = doc.clauses.filter(
     (c) => (!scope || scope === c.id) && (!selection || selection.clauseId === c.id),
@@ -561,13 +602,15 @@ export function analyze(doc, settings = {}) {
               issue: "Several possible targets in this paragraph. Select one provision to review.",
             }
           : hits[0];
-      results.push(translateFindingTerms(doc, result(ruleId, rule, override, c, hit, tracked)));
+      results.push(softenLightNitpicks(translateFindingTerms(doc, result(ruleId, rule, override, c, hit, tracked)), options));
     }
     if (!scope && !selection && count === results.length)
       results.push(result(ruleId, rule, override, null, null, tracked));
   }
   return results.map((row) =>
-    String(row.ruleId || "").startsWith("custom:") ? row : translateFindingTerms(doc, row),
+    String(row.ruleId || "").startsWith("custom:")
+      ? row
+      : softenLightNitpicks(translateFindingTerms(doc, row), options),
   );
 }
 
@@ -613,7 +656,7 @@ export function mergeFirstPass(doc, regexResults, findings = [], settings = {}) 
   });
   const passed = new Set(
     [...results, ...baseline, ...(doc.rules || [])]
-      .filter((row) => row.outcome === "Passed" && row.clauseId)
+      .filter((row) => ["Passed", "Fallback acceptable"].includes(row.outcome) && row.clauseId)
       .map((row) => row.clauseId),
   );
   const allowed = Array.isArray(settings.changedIds) ? new Set(settings.changedIds) : null;
