@@ -260,6 +260,25 @@ async function serve(t, config) {
   return { call, request };
 }
 
+test("OpenAI secret selects the fixed service, stays off until enabled and never crosses gateways", async (t) => {
+  const env = { OPENAI_API_KEY: "test-only-credential", QUILL_AI_MODEL: "gpt-5.4" };
+  const { call } = await serve(t, options(t, { env }));
+  const status = await call("ai");
+  assert.equal(status.enabled, false);
+  assert.equal(status.provider, "configured");
+  assert.equal(status.model, env.QUILL_AI_MODEL);
+  assert.equal(status.service, "OpenAI");
+  assert.equal(JSON.stringify(status).includes(env.OPENAI_API_KEY), false);
+  assert.equal(resolveProvider({ ...env, QUILL_AI_ENDPOINT: "https://example.test" }), null);
+  assert.equal(resolveProvider({ QUILL_AI_KEY: "gateway-only" }), null);
+  const provider = resolveProvider({
+    ...env,
+    QUILL_AI_ENDPOINT: "https://example.test",
+    QUILL_AI_KEY: "gateway-only",
+  });
+  assert.equal(provider.service, "Custom provider");
+});
+
 test("assist stays local when AI is off, cites with the fake provider, and never bumps revision", async (t) => {
   const config = options(t, {
     ai: { provider: fakeProvider(), timeoutMs: 40 },

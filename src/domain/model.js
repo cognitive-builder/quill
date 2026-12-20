@@ -243,6 +243,7 @@ function abortError() {
 }
 
 export const DEFAULT_AI_MODEL = "gpt-5.4";
+export const OPENAI_ENDPOINT = "https://api.openai.com/v1/chat/completions";
 export const DEFAULT_AI_TIMEOUT_MS = 30000;
 
 const ALWAYS_REASONING_MODEL =
@@ -549,6 +550,8 @@ export function httpProvider({
     .toLowerCase();
   return {
     name: "configured",
+    model,
+    service: endpoint === OPENAI_ENDPOINT ? "OpenAI" : "Custom provider",
     async complete({ system, input, signal }) {
       const payloadBody = {
         model,
@@ -562,6 +565,7 @@ export function httpProvider({
       if (supportsTemperature(model, effort)) payloadBody.temperature = 0;
       const response = await fetchImpl(endpoint, {
         method: "POST",
+        redirect: "error",
         headers: {
           "Content-Type": "application/json",
           Authorization: `Bearer ${key}`,
@@ -590,9 +594,11 @@ export function resolveProvider(env = process.env, override) {
     .trim()
     .toLowerCase();
   if (name === "fake") return fakeProvider();
-  const key = env.QUILL_AI_KEY;
-  const endpoint = env.QUILL_AI_ENDPOINT;
-  if (key && endpoint)
+  // Never forward an ambient OpenAI credential to a custom gateway.
+  const custom = env.QUILL_AI_ENDPOINT?.trim();
+  const endpoint = custom || OPENAI_ENDPOINT;
+  const key = (custom && env.QUILL_AI_KEY?.trim()) || (endpoint === OPENAI_ENDPOINT && env.OPENAI_API_KEY?.trim());
+  if (key)
     return httpProvider({
       endpoint,
       key,

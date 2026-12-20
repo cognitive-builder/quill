@@ -11,6 +11,7 @@ const errors = [];
 async function open(url, width, height) {
   const page = await browser.newPage({
     viewport: { width, height },
+    hasTouch: width < 500,
     ignoreHTTPSErrors: url.startsWith("https:"),
   });
   page.setDefaultTimeout(8000);
@@ -63,10 +64,163 @@ async function checkIssues(page, minimum) {
 
 try {
   const a = await open(origin, 1440, 900);
-  await visible(a.getByText("Saved", { exact: true }));
-  await click(a, "Documents");
-  await click(dialog(a), "Fresh sample");
+  const nav = (label) =>
+    a.getByRole("navigation", { name: "Main" }).getByRole("link", { name: label, exact: true }).click();
+  await visible(a.getByRole("heading", { name: /Good (morning|afternoon|evening), Alex/ }));
+  const reminders = async () => (await fetch(`${origin}/api/notifications`)).json();
+  const { notifications } = await reminders();
+  await a.getByRole("button", { name: /^Notifications/ }).click();
+  await visible(a.locator(".notificationInbox"));
+  if (notifications.length) {
+    const item = notifications.find((row) => !row.read) || notifications[0];
+    const view = item.kind === "approval" ? "approvals" : "obligations";
+    const reminder = a.locator(".notificationItems button").nth(notifications.indexOf(item));
+    await visible(reminder.getByText(item.title, { exact: true }));
+    await reminder.click();
+    await a.waitForURL(
+      (url) => url.searchParams.get("view") === view && url.searchParams.get("id") === item.docId,
+    );
+    assert.ok((await reminders()).notifications.find((row) => row.id === item.id)?.read);
+    await nav("Home");
+    console.log("Notification opens its matter and persists the read receipt ✓");
+  } else {
+    await visible(a.getByText("No active reminders."));
+    await click(a, "Close notifications");
+  }
+  for (const page of [
+    "Dashboard",
+    "My Work",
+    "Intake",
+    "Workflows",
+    "Vendors",
+    "Approvals",
+    "Playbooks",
+    "Obligations",
+    "Reports",
+    "Administration",
+    "Ask Quill",
+    "Portfolio",
+  ]) {
+    await nav(page);
+    await heading(a, page);
+    assert.equal(await dialog(a).count(), 0, `Unexpected dialog on ${page}`);
+    if (page === "Approvals" && notifications.some((item) => item.kind === "approval" && item.dueAt)) {
+      await visible(a.locator(".boardCard").getByText(/^Due /).first());
+    }
+    await noOverflow(a);
+  }
+  const portfolioUrl = a.url();
+  await a.reload();
+  await heading(a, "Portfolio");
+  const openFromPortfolio = async (locator) => {
+    await visible(locator);
+    const title = await locator.getAttribute("aria-label");
+    await locator.press("Enter");
+    await visible(a.locator(".desk .stage"));
+    const id = new URL(a.url()).searchParams.get("id");
+    const doc = await (await fetch(`${origin}/api/doc?id=${id}`)).json();
+    assert.ok(title.includes(doc.title), `Expected ${title} to open ${doc.title}`);
+    await a.goBack();
+    assert.equal(a.url(), portfolioUrl);
+    await heading(a, "Portfolio");
+  };
+  const { horizon, riskMap } = await (await fetch(`${origin}/api/portfolio`)).json();
+  if (horizon.urgent.length > 3) {
+    await visible(a.locator(".pfBrief > button"));
+    assert.equal(await a.locator(".pfBrief > :not(button)").count(), 3);
+    await click(a, `Show all ${horizon.urgent.length} urgent items`);
+    assert.equal(await a.locator(".pfBrief > :not(button)").count(), horizon.urgent.length);
+    await click(a, "Show fewer");
+  }
+  await openFromPortfolio(a.locator('.pfBrief button[aria-label^="Open "]').first());
+  await openFromPortfolio(a.locator('main circle[role="button"]').first());
+  await a.goForward();
+  await visible(a.locator(".desk .stage"));
+  await a.goBack();
+  await nav("Home");
+  await click(a, "Ask Quill");
+  const question = "What is the liability cap?";
+  await a.getByLabel("Question for Quill").fill(question);
+  await click(a, "Send question");
+  const citation = a.getByTitle("Show exact quote in Review Desk").first();
+  await visible(citation);
+  await click(a, "Expand Ask Quill");
+  await heading(a, "Ask Quill");
+  await a.getByLabel("Question for Quill").fill("Any exceptions?");
+  await click(a, "Send question");
+  await visible(a.locator(".aqTurn").nth(1));
+  await a.reload();
+  await click(a, "Chat history");
+  await a.locator(".aqThread").filter({ hasText: question }).first().click();
+  await visible(a.locator(".aqTurn").nth(1));
+  const quote = await citation.locator(".aqQuote").innerText();
+  await citation.click();
+  await visible(a.locator(".paper mark"));
+  assert.equal(await a.locator(".paper mark").innerText(), quote);
+  await visible(a.locator(".desk .reviewWrap .aqTurn").nth(1));
+  for (const action of ["Share", "Compare", "Export"]) await button(a, action).click({ trial: true });
+  await click(a, "Close Ask Quill");
+  await visible(a.locator(".desk .reviewWrap .review"));
+  await click(a, "Workspace navigation");
+  await nav("Dashboard");
+  await a.locator(".insMetric").filter({ hasText: "High risk" }).click();
+  await heading(a, "Contracts");
+  assert.equal(new URL(a.url()).searchParams.get("risk"), "high");
+  await a.reload();
+  await heading(a, "Contracts");
+  assert.equal(new URL(a.url()).searchParams.get("risk"), "high");
+  console.log("Assistant panel, expanded follow-up, saved history and exact quote; Dashboard drill-down ✓");
+  await nav("Home");
+  await a.setViewportSize({ width: 390, height: 844 });
+  await visible(a.locator(".wsBrief"));
+  await noOverflow(a);
+  await click(a, "Workspace navigation");
+  await nav("Dashboard");
+  await heading(a, "Dashboard");
+  await noOverflow(a);
+  const unit = a.locator(".insHeading .insSelect span");
+  assert.ok(await unit.evaluate((el) => el.scrollWidth <= el.clientWidth), "Business unit label clipped");
+  if (riskMap.points.some((pt) => pt.docId === "demo-insights")) {
+    const phone = await open(portfolioUrl, 390, 844);
+    const tableFits = () =>
+      phone
+        .locator(".pfTable")
+        .evaluate((el) => el.scrollWidth <= el.clientWidth && el.scrollHeight <= el.clientHeight);
+    const marker = phone.locator('circle[role="button"][aria-label*="demo-insights"]');
+    await visible(marker);
+    assert.ok(await tableFits(), "Nested mobile risk table overflow");
+    await noOverflow(phone);
+    await marker.tap();
+    await phone.waitForURL((url) => url.searchParams.get("id") === "demo-insights");
+    await button(phone, "Ask Quill").tap();
+    await phone.getByLabel("Question for Quill").fill(question);
+    await button(phone, "Send question").tap();
+    const source = phone.locator(".aqSource").first();
+    await visible(source);
+    assert.match(await source.innerText(), /three \(3\) months/);
+    assert.doesNotMatch(await source.innerText(), /twelve \(12\) months/);
+    await visible(phone.locator(".aqPending").filter({ hasText: /Not accepted.*twelve \(12\)/ }));
+    await source.tap();
+    await visible(phone.locator("#clause-liability mark"));
+    assert.equal(await phone.locator(".aqPanel").count(), 0);
+    await noOverflow(phone);
+    await phone.goto(portfolioUrl);
+    await phone.getByRole("tab", { name: /Tabular Matrix/ }).tap();
+    const cell = phone.locator(".pfTable td[data-label]").first();
+    await visible(cell.or(phone.getByText(/No matrix yet/)));
+    if (!(await cell.count())) await click(phone, "Build Matrix Across Workspace");
+    await visible(cell);
+    assert.ok(await tableFits(), "Nested mobile matrix overflow");
+    await noOverflow(phone);
+    await phone.close();
+    console.log("Mobile risk map tap, accepted text versus pending redline, source and matrix fit ✓");
+  }
+  await a.setViewportSize({ width: 1440, height: 900 });
+  await nav("Contracts");
+  await click(a, "Fresh sample");
   await a.waitForURL((url) => url.searchParams.get("id") && url.searchParams.get("id") !== "sample");
+  await visible(a.getByText("Saved", { exact: true }));
+  console.log("Home, routed workspaces, portfolio brief and risk map, browser history, mobile navigation ✓");
   const docId = new URL(a.url()).searchParams.get("id");
   const read = async () => (await fetch(`${origin}/api/doc?id=${docId}`)).json();
   assert.equal((await read()).revision, 1);
@@ -171,7 +325,9 @@ try {
   await settings.getByText("Playbooks, rules & approvals").waitFor();
   await settings.getByLabel("Rules to run").selectOption("payment");
   await settings
-    .getByRole("checkbox", { name: /I confirm I represent Northstar Labs, Inc\. \(Client\)/ })
+    .getByRole("checkbox", {
+      name: /I confirm I represent Northstar Labs, Inc\. \(Client\)/,
+    })
     .check();
   await visible(settings.getByText("Payment terms · 1 flagged"));
   await click(settings, "Run review");
@@ -212,7 +368,9 @@ try {
   );
 
   await click(a, "Export");
-  const preview = dialog(a).getByRole("region", { name: "Inspected document text" });
+  const preview = dialog(a).getByRole("region", {
+    name: "Inspected document text",
+  });
   await visible(dialog(a).getByText("Counterparty preview"));
   await visible(dialog(a).getByText("DOCX inspected"));
   assert.doesNotMatch(await preview.innerText(), /Keep the negotiating limit private|Can we approve this/);

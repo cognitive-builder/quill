@@ -1,0 +1,557 @@
+import { useEffect, useState } from "react";
+import {
+  ArrowRight,
+  BookOpen,
+  Building2,
+  CalendarClock,
+  ChartNoAxesCombined,
+  CheckCheck,
+  ChevronRight,
+  CircleAlert,
+  ClipboardList,
+  Feather,
+  FileInput,
+  Files,
+  FileText,
+  FileUp,
+  GitCompareArrows,
+  House,
+  LayoutDashboard,
+  ListChecks,
+  Menu,
+  Network,
+  PanelLeft,
+  PenLine,
+  Plus,
+  Search,
+  Settings2,
+  Sparkles,
+  TrendingUp,
+  Users,
+  X,
+} from "lucide-react";
+import { Avatar, Icon, response, useDesk } from "./ui.jsx";
+import { locationFor, pageParams } from "./navigation.js";
+import { Contracts, Dashboard, MyWork } from "./insights.jsx";
+import Assistant from "./assistant.jsx";
+import NotificationBell from "./notifications.jsx";
+import MatterAccess from "./matter-access.jsx";
+import Portfolio from "./portfolio.jsx";
+import Operations from "./operations.jsx";
+import Governance from "./governance.jsx";
+import Intake from "./intake.jsx";
+
+const groups = [
+  [
+    "Workspace",
+    [
+      ["home", "Home", House, Home],
+      ["dashboard", "Dashboard", LayoutDashboard, Dashboard],
+      ["assistant", "Ask Quill", Sparkles, Assistant],
+      ["work", "My Work", ListChecks, MyWork],
+    ],
+  ],
+  [
+    "Contracts",
+    [
+      ["contracts", "Contracts", Files, Contracts],
+      ["review", "Review Desk", PenLine],
+      ["intake", "Intake", FileInput, Intake],
+      ["approvals", "Approvals", CheckCheck, Governance],
+      ["vendors", "Vendors", Building2, Governance],
+    ],
+  ],
+  [
+    "Operations",
+    [
+      ["playbooks", "Playbooks", BookOpen, Playbooks],
+      ["workflows", "Workflows", Network, Intake],
+      ["portfolio", "Portfolio", TrendingUp, Portfolio],
+      ["obligations", "Obligations", CalendarClock, Operations],
+      ["reports", "Reports", ChartNoAxesCombined, Operations],
+      ["admin", "Administration", Settings2, Administration],
+    ],
+  ],
+];
+const pages = groups.flatMap(([, items]) => items);
+const date = (value, options = { month: "short", day: "numeric" }) =>
+  new Date(value).toLocaleDateString("en-US", {
+    timeZone: "America/New_York",
+    ...options,
+  });
+const words = (value) => value?.replaceAll("_", " ");
+
+export function Sidebar({ compact = false }) {
+  const { name, doc, role, protectedMode, route, navOpen, setNavOpen, navigate, manageAccess, show, ask } =
+    useDesk();
+  function item([key, label, I]) {
+    const active = route.view === key;
+    const params = pageParams(key, doc.id);
+    return (
+      <a
+        key={key}
+        title={label}
+        aria-label={label}
+        aria-current={active ? "page" : undefined}
+        href={locationFor(key, params)}
+        onClick={(e) => {
+          if (e.metaKey || e.ctrlKey || e.shiftKey || e.altKey) return;
+          e.preventDefault();
+          navigate(key, params);
+        }}
+      >
+        <I size={18} />
+        {(!compact || navOpen) && label}
+      </a>
+    );
+  }
+  return (
+    <>
+      {navOpen && (
+        <button className="wsScrim" aria-label="Close navigation" onClick={() => setNavOpen(false)} />
+      )}
+      <nav
+        aria-label="Main"
+        className={`wsSidebar${compact && !navOpen ? " wsRail" : ""}${navOpen ? " wsOpen" : ""}`}
+      >
+        <div className="wsLogo">
+          <button
+            title={compact ? "Expand navigation" : "Quill Home"}
+            onClick={() => (compact ? setNavOpen(!navOpen) : navigate("home"))}
+          >
+            <span>
+              <Feather size={24} />
+            </span>
+            {(!compact || navOpen) && "Quill"}
+          </button>
+          {navOpen && <Icon label="Collapse" icon={X} onClick={() => setNavOpen(false)} />}
+        </div>
+        {compact && !navOpen ? (
+          <>
+            <Icon label="Workspace navigation" icon={PanelLeft} onClick={() => setNavOpen(true)} />
+            {pages
+              .filter(([key]) =>
+                ["home", "contracts", "review", "approvals", "playbooks", "portfolio"].includes(key),
+              )
+              .map(item)}
+            <Icon
+              label="Negotiation rounds"
+              icon={GitCompareArrows}
+              onClick={() => show({ type: "rounds" })}
+            />
+            <Icon label="Ask Quill" icon={Sparkles} onClick={ask} />
+          </>
+        ) : (
+          groups.map(([title, items]) => (
+            <section key={title}>
+              <div className="wsGroup">{title}</div>
+              {items.map(item)}
+            </section>
+          ))
+        )}
+        <button className="wsProfile" title="Workspace access" onClick={manageAccess}>
+          <Avatar name={name} />
+          {(!compact || navOpen) && (
+            <span>
+              <b>{name}</b>
+              <small>{protectedMode ? `Workspace ${role}` : "Local demo"}</small>
+            </span>
+          )}
+        </button>
+      </nav>
+    </>
+  );
+}
+
+export function Workspace() {
+  const { route, navigate, setNavOpen, ask } = useDesk();
+  const [, label, , Page] = pages.find(([key]) => key === route.view) || ["", "Page not found"];
+  const ownTitle = ["home", "dashboard", "contracts", "work"].includes(route.view);
+  useEffect(() => {
+    document.title = `${label} · Quill`;
+    document.querySelector(".wsScroll")?.scrollTo(0, 0);
+  }, [label]);
+  return (
+    <div className="ws">
+      <Sidebar />
+      <div className="wsMain">
+        <div className="wsTop">
+          <Icon
+            className="wsMenuBtn"
+            icon={Menu}
+            label="Workspace navigation"
+            onClick={() => setNavOpen(true)}
+          />
+          <div className="wsCrumbs">
+            <button onClick={() => navigate("home")}>Workspace</button>
+            <ChevronRight size={14} />
+            <b>{label}</b>
+          </div>
+          <div className="push" />
+          <button
+            className="wsSearch"
+            aria-label="Search contracts"
+            onClick={() => navigate("contracts", { search: "1" })}
+          >
+            <Search />
+            <span>Search contracts</span>
+            <kbd>⌘ K</kbd>
+          </button>
+          {route.view !== "assistant" && (
+            <button className="wsAsk" onClick={ask}>
+              <Sparkles />
+              Ask Quill
+            </button>
+          )}
+          <NotificationBell />
+        </div>
+        <div className="wsScroll">
+          <main className="wsContent">
+            {!ownTitle && <h1>{label}</h1>}
+            {Page ? (
+              <Page key={route.view} />
+            ) : (
+              <button className="outline" onClick={() => navigate("home")}>
+                Return home
+              </button>
+            )}
+          </main>
+        </div>
+      </div>
+    </div>
+  );
+}
+
+function useResources(...urls) {
+  const [state, set] = useState({});
+  const [retry, setRetry] = useState(0);
+  useEffect(() => {
+    const controller = new AbortController();
+    set({});
+    Promise.all(urls.map((url) => response(url, { signal: controller.signal })))
+      .then((data) => {
+        if (!controller.signal.aborted) set({ data });
+      })
+      .catch((error) => {
+        if (!controller.signal.aborted) set({ error });
+      });
+    return () => controller.abort();
+  }, [retry, urls.join("|")]);
+  return [
+    state.data,
+    state.error ? (
+      <div role="alert">
+        {state.error.message}{" "}
+        <button className="outline" onClick={() => setRetry(retry + 1)}>
+          Try again
+        </button>
+      </div>
+    ) : (
+      <p role="status">Loading workspace…</p>
+    ),
+  ];
+}
+
+function Section({ title, view, children }) {
+  const { navigate } = useDesk();
+  return (
+    <section className="wsCard">
+      <div className="wsCardHead">
+        <h2>{title}</h2>
+        <button onClick={() => navigate(view)} aria-label={`View all: ${title}`}>
+          View all <ArrowRight />
+        </button>
+      </div>
+      {children}
+    </section>
+  );
+}
+
+function Home() {
+  const { name, role, navigate, openDoc, upload } = useDesk();
+  const [data, waiting] = useResources("/api/portfolio", "/api/v1/obligations", "/api/list");
+  if (!data) return waiting;
+  const [{ riskMap, horizon }, { obligations }, recent] = data;
+  const points = new Map(riskMap.points.map((p) => [p.docId, p]));
+  const renewals = obligations
+    .filter((o) => o.category === "renewal" && ["open", "in_progress"].includes(o.status) && o.dueDate)
+    .sort((a, b) => a.dueDate.localeCompare(b.dueDate));
+  const pending = horizon.bottlenecks
+    .flatMap((c) =>
+      c.items.filter((i) => i.status === "pending").map((i) => ({ ...i, approver: c.approverLabel })),
+    )
+    .sort((a, b) => b.waitingDays - a.waitingDays);
+  const returned = recent.filter((d) => d.hasReturn);
+  const byMatter = new Map();
+  for (const entry of horizon.urgent) {
+    const point = points.get(entry.docId);
+    const hidden = point?.hiddenRedlineCount > 0;
+    byMatter.set(entry.docId, {
+      id: entry.docId,
+      title: entry.title,
+      tag: hidden ? "Returned" : "High risk",
+      tone: "red",
+      icon: CircleAlert,
+      detail: hidden ? "Inspect unannounced changes" : "Review exceptions to the playbook",
+    });
+  }
+  for (const item of pending) {
+    byMatter.set(item.reviewId, {
+      id: item.reviewId,
+      title: item.title,
+      tag: item.overdue ? "Overdue" : "Approval",
+      tone: "amber",
+      icon: CheckCheck,
+      approval: true,
+      detail: `${item.approver} · ${item.waitingDays} ${item.waitingDays === 1 ? "day" : "days"} in queue`,
+    });
+  }
+  for (const p of horizon.waitingInternal) {
+    if (!byMatter.has(p.docId) && points.get(p.docId)?.owner === name)
+      byMatter.set(p.docId, {
+        id: p.docId,
+        title: p.title,
+        tag: "Review",
+        tone: "blue",
+        icon: FileText,
+        detail: "Your internal review queue",
+      });
+  }
+  const priorities = [...byMatter.values()].sort(
+    (a, b) => Number(points.get(b.id)?.owner === name) - Number(points.get(a.id)?.owner === name),
+  );
+  const today = new Date();
+  const hour = Number(
+    today.toLocaleString("en-US", {
+      timeZone: "America/New_York",
+      hour: "2-digit",
+      hourCycle: "h23",
+    }),
+  );
+  const mood = hour < 12 ? "morning" : hour < 18 ? "afternoon" : "evening";
+  return (
+    <>
+      <div className="wsWelcome">
+        <div>
+          <span>
+            {date(today, {
+              weekday: "long",
+              month: "long",
+              day: "numeric",
+              year: "numeric",
+            })}
+          </span>
+          <h1>
+            Good {mood}, {name.trim().split(/\s+/)[0]}
+          </h1>
+        </div>
+        {role !== "viewer" && (
+          <div className="row">
+            <button className="outline" onClick={upload}>
+              <FileUp />
+              Upload
+            </button>
+            <button className="primary" onClick={() => navigate("intake")}>
+              <Plus />
+              New contract
+            </button>
+          </div>
+        )}
+      </div>
+      <div className="wsBrief">
+        <div className="wsBriefLabel">
+          <Feather size={19} />
+          Daily brief
+        </div>
+        {[
+          [horizon.urgent.length, "Urgent items", "portfolio", { tab: "risk" }],
+          [pending.length, "Pending approvals", "approvals"],
+          [horizon.waitingCounterparty.length, "With counterparties", "work", { scope: "all", stage: "counterparty_review" }],
+          [renewals.length, "Open renewals", "obligations"],
+        ].map(([value, title, view, params]) => (
+          <button key={title} onClick={() => navigate(view, params)}>
+            <strong>{value}</strong>
+            <span>
+              {title}
+              <ChevronRight />
+            </span>
+          </button>
+        ))}
+      </div>
+      <div className="wsGrid">
+        <Section title="Today’s priorities" view="work">
+          {priorities.slice(0, 4).map(({ id, title, tag, tone, icon: I, detail, approval }) => (
+            <button
+              key={id}
+              className="wsRow"
+              onClick={() => (approval ? navigate("approvals", { id, tab: "approvals" }) : openDoc(id))}
+            >
+              <span className={`wsGlyph ${tone}`}>
+                <I />
+              </span>
+              <span className="wsText">
+                <b>{title}</b>
+                <small>{detail}</small>
+              </span>
+              <span className={`wsTag ${tone}`}>{tag}</span>
+              <ChevronRight />
+            </button>
+          ))}
+          {!priorities.length && <p className="wsEmpty">No pending approvals or urgent reviews.</p>}
+        </Section>
+        <Section title="Renewal deadlines" view="obligations">
+          {renewals.slice(0, 4).map((o) => {
+            const day = `${o.dueDate}T12:00:00Z`;
+            return (
+              <button key={o.id} className="wsRow" onClick={() => openDoc(o.docId, o.citation)}>
+                <span className="wsDay">
+                  {date(day, { month: "short" })}
+                  <b>{date(day, { day: "numeric" })}</b>
+                </span>
+                <span className="wsText">
+                  <b>{o.title}</b>
+                  <small>
+                    {o.autoRenew ? "Opt-out deadline" : "Renewal decision"} · {o.owner}
+                  </small>
+                </span>
+                <ChevronRight />
+              </button>
+            );
+          })}
+          {!renewals.length && <p className="wsEmpty">No open renewal deadlines.</p>}
+        </Section>
+        <Section title="Recent contracts" view="contracts">
+          {recent.slice(0, 5).map((d) => (
+            <button className="wsRow" key={d.id} onClick={() => openDoc(d.id)}>
+              <FileText />
+              <span className="wsText">
+                <b>{d.title}</b>
+                <small>
+                  {d.owner || "Unassigned"} · v{d.revision} · {date(d.createdAt)}
+                </small>
+              </span>
+              <span className="wsTag">{words(points.get(d.id)?.lifecycleState)}</span>
+              <ChevronRight />
+            </button>
+          ))}
+          {!recent.length && <p className="wsEmpty">Upload a contract or start an intake.</p>}
+        </Section>
+        <Section title="Returned drafts" view="contracts">
+          {returned.slice(0, 5).map((d) => (
+            <button key={d.id} className="wsRow" onClick={() => navigate("review", { id:d.id, panel:"rounds" })}>
+              <span className="wsGlyph blue">
+                <GitCompareArrows />
+              </span>
+              <span className="wsText">
+                <b>{d.title}</b>
+                <small>{d.round}</small>
+              </span>
+              <ChevronRight />
+            </button>
+          ))}
+          {!returned.length && <p className="wsEmpty">No drafts have come back for review.</p>}
+        </Section>
+      </div>
+    </>
+  );
+}
+
+function Playbooks() {
+  const { route, doc, show, navigate, setPlaybookDraft } = useDesk();
+  const [data, waiting] = useResources("/api/playbooks");
+  if (!data) return waiting;
+  const [books] = data;
+  const book = books.find((b) => b.id === (route.book || doc.settings.playbookId)) || books[0];
+  return (
+    <div className="wsBooks">
+      <section className="wsCard">
+        {books.map((b) => (
+          <button
+            key={b.id}
+            className="wsRow"
+            aria-pressed={b === book}
+            onClick={() => navigate("playbooks", { book: b.id })}
+          >
+            <BookOpen />
+            <span className="wsText">
+              <b>{b.name}</b>
+              <small>
+                v{b.version} · {b.playbook.rules.length} rules
+              </small>
+            </span>
+            <ChevronRight />
+          </button>
+        ))}
+      </section>
+      <section className="wsCard">
+        <div className="wsCardHead">
+          <h2>{book.name}</h2>
+          <button
+            onClick={() => {
+              setPlaybookDraft(null);
+              navigate("review", { id: doc.id });
+              show({ type: "settings", book });
+            }}
+          >
+            Use in Review Desk <ArrowRight />
+          </button>
+        </div>
+        <p className="wsEmpty">Current contract: {doc.title}</p>
+        {book.playbook.rules.map((rule) => (
+          <details className="wsRule" key={rule.id}>
+            <summary>
+              {rule.name}
+              <small>{rule.priority}</small>
+            </summary>
+            <p>{rule.instruction}</p>
+            {Object.values(rule.ladder || {}).map((r) => (
+              <p key={r.label}>
+                <b>{r.label}</b> · {r.guidance}
+              </p>
+            ))}
+            {rule.escalation && <small>{rule.escalation}</small>}
+          </details>
+        ))}
+      </section>
+    </div>
+  );
+}
+
+function Administration() {
+  const { manageAccess, protectedMode, role, show, navigate } = useDesk();
+  const [data, waiting] = useResources("/api/ai");
+  const ai = data?.[0];
+  return (
+    <div className="clmWrap">
+      <div className="wsCard">
+        <button className="wsRow" onClick={manageAccess}>
+          <Users />
+          <span className="wsText">
+            <b>Workspace access</b>
+            <small>{protectedMode ? `Protected workspace · ${role}` : "Local demo · unprotected"}</small>
+          </span>
+          <ChevronRight />
+        </button>
+        {ai ? <button className="wsRow" onClick={() => navigate("assistant")}>
+          <Sparkles />
+          <span className="wsText">
+            <b>Ask Quill</b>
+            <small>{ai.provider === "none" ? "Local citations · no provider configured" :
+              `${ai.service || "Local test provider"}${ai.model ? ` · ${ai.model}` : ""} · ${ai.enabled ? "enabled" : "off"}`}</small>
+          </span>
+          <ChevronRight />
+        </button> : waiting}
+        <button className="wsRow" onClick={() => show({ type: "word" })}>
+          <ClipboardList />
+          <span className="wsText">
+            <b>Microsoft Word</b>
+            <small>Connect the review add-in</small>
+          </span>
+          <ChevronRight />
+        </button>
+      </div>
+      <MatterAccess />
+      <Operations />
+    </div>
+  );
+}

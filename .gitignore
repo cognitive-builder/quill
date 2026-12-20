@@ -4,6 +4,7 @@
 !.env.example
 node_modules/
 quill-demo-v2/
+quill-postgres-demo/
 quill-protected-v2/
 *.pem
 *.key

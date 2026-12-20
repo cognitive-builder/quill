@@ -18,10 +18,6 @@ import { COMMENT_STYLES } from "../domain/redlines.js";
 import { readDocx } from "../domain/docx.js";
 import { Settings, Brief, Project } from "./guidance.jsx";
 import Handoff from "./handoff.jsx";
-import GovernanceModal from "./governance.jsx";
-import IntakeModal from "./intake.jsx";
-import PortfolioModal from "./portfolio.jsx";
-import OperationsModal from "./operations.jsx";
 import Rounds from "./rounds.jsx";
 import { Issue, Rules, Rename } from "./issues.jsx";
 
@@ -552,14 +548,6 @@ export default function Dialogs() {
       return <Brief />;
     case "export":
       return <Handoff />;
-    case "governance":
-      return <GovernanceModal />;
-    case "intake":
-      return <IntakeModal />;
-    case "portfolio":
-      return <PortfolioModal initialTab={modal.tab || "risk"} />;
-    case "operations":
-      return <OperationsModal initialTab={modal.tab || "obligations"} />;
     case "rounds":
       return <Rounds />;
     case "rename":

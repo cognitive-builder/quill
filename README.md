@@ -33,6 +33,8 @@ Quill helps legal and commercial teams inspect a draft, apply playbook-driven pr
 
 ## Workflow
 
+The browser opens **Home**. The daily brief, upcoming notices, approvals, recent contracts and returned drafts link to the underlying work. **Dashboard** is a separate portfolio view with drill-downs; **My Work** is the task queue. Use `Ctrl`/`⌘` + `K` to find contracts. The main navigation is a set of bookmarkable pages: reload and browser Back/Forward preserve the page and URL filters. Existing `/?id=…` review links and `/word.html` still open the editor directly. In Review Desk, expand the compact navigation to switch workspaces.
+
 1. **Inspect** — Open the sample (or import a DOCX). Select paragraphs or outline entries; review proposals and tracked markup.
 2. **Decide** — Verify rule evidence, then track, accept, reject, or dismiss. Use a second browser seat via **Share** to exercise multi-reviewer flow on the same local server.
 3. **Collaborate** — Comment with the intended audience. Suggest custom wording where needed; keep one active revision per paragraph.
@@ -45,15 +47,34 @@ Keyboard: `Alt`+`↑`/`↓` traverses issues; `Alt`+`H` jumps to high priority; 
 
 ## Quick start
 
-Requires **Node.js 22+**. From the repository root:
+Requires **Node.js 22+**. For the PostgreSQL demo on macOS or Linux, start Docker Desktop and run from the repository root:
 
 ```sh
-node server.js
+npm ci
+npm run demo
 ```
 
-Open **http://localhost:4173**. Keep the terminal running. The prebuilt client under `dist/` runs without `npm install`, network access, Office, API keys, or a subscription. Do not open the HTML files as `file://`. Set `PORT` to change the HTTP port. Use one server process per data folder.
+Open **http://localhost:4173**. Keep the terminal running. This starts a local PostgreSQL 17 container on loopback port 5433, applies migrations and loads 22 synthetic contracts into a new workspace. If `QUILL_DATABASE_URL` is already set, it uses that database instead. Stop the server with `Ctrl+C`, then use `npm run demo:stop` to stop the Docker database without deleting data. [Mac setup, optional OpenAI, migration and backups](docs/POSTGRES.md). Use one server process per data folder.
+
+For the file-backed demo, run `node server.js` without `QUILL_DATABASE_URL`. Set `PORT` to change the HTTP port. Never open the HTML files as `file://`.
 
 Example DOCX files: `examples/original.docx`, `examples/marked-up.docx`.
+
+The default **empty** local demo folder starts with synthetic contracts, approvals and deadlines. Existing data is never reset on startup. For a fresh walkthrough without touching prior work, point `QUILL_DATA` at a new folder:
+
+```sh
+QUILL_DATA="$(mktemp -d)" QUILL_DEMO=1 PORT=4180 node server.js
+```
+
+`QUILL_DEMO=0` keeps the single review sample. Custom folders only receive the portfolio fixture if explicitly enabled. Protected workspaces never receive the portfolio fixture.
+
+### Ask Quill
+
+Open **Ask Quill** from the sidebar for the full conversation, or from the top bar / Review Desk for the assistant panel. Scope a question to a document, a clause or selection, the portfolio, or a linked project attachment. Open a citation to inspect its wording. Actions require an explicit click; asking a question does not edit a contract. History stores up to 20 conversations of 20 turns per protected account, including questions, answers and quoted sources. The unprotected demo has one shared history. Delete a conversation from history to remove it.
+
+Set the two **server runtime secrets** `QUILL_AI_ENDPOINT` and `QUILL_AI_KEY`. For OpenAI the Chat Completions endpoint is `https://api.openai.com/v1/chat/completions`. No other secrets or key file are needed. Alternatively, `OPENAI_API_KEY` alone selects that fixed endpoint; it is never sent to a custom gateway. `QUILL_AI_MODEL` defaults to `gpt-5.4`. Grok Build injects runtime secrets into **new agents**; they do not transfer to a local Mac or a running agent. For local development `npm run demo` also accepts a private `.env.quill-ai` file, ignored by Git. Never put credentials in the client or in Git.
+
+Review the model and opt in as an owner from Ask Quill before using AI. “Configured” describes server configuration, not a successful provider call. Opt-in also applies to other AI-assisted features, including first pass. Only use material you are authorized to share with that provider. Without credentials or consent, local retrieval remains available.
 
 **Protected workspace** (optional):
 
@@ -84,7 +105,7 @@ npm run word
 | --- | --- |
 | Web UI | `src/client/` — desk screens, dialogs, and styles |
 | Review logic | `src/domain/review.js`, `src/domain/playbook.js` — sample matter, deterministic MSA rules, and authored playbooks |
-| Persistence & sync | `src/server/` — loopback HTTP(S), revision checks, SSE refresh. Root `server.js` starts that server |
+| Persistence & sync | `src/server/postgres.js`, `src/server/migrations/` — tenant-scoped PostgreSQL, separate document objects, revision checks and SSE refresh. `src/server/notifications.js` delivers in-app reminders |
 | DOCX | `src/domain/docx.js` — import / export of main-body text, paragraph revisions, comments |
 | Word bridge | `src/word/` and `public/manifest.xml` — Office.js task pane |
 | Access | `src/server/access.js` and `src/client/access.jsx` — demo vs protected workspace |
@@ -115,9 +136,9 @@ Stated clearly so expectations stay accurate:
 - **Negotiation turns** — Summarize redlines on the current tracked set or a returned round. Playbook redline review recommends Accept, Reject, or Revise and never applies those decisions automatically. Uncovered or `nativeOnly` redlines are listed with no action. Missing playbook terms can be inserted as proposals. Clause rewrite is a proposal. Counterparty comment drafts exclude Internal thread text.
 - **Matter projects** — A project stores standing instructions and TXT/DOCX attachments under this workspace folder. Word and the web desk open the same project for a review. First-pass findings can cite an attachment when the quote matches that file. With AI off, projects stay readable and review falls back to the deterministic rules.
 - **Workspace precedent** — Lookup searches accepted clauses in other matters in this data folder only. Results are labeled **Workspace precedent**. Quill does not ship a market corpus and does not label these results as market or industry standard.
-- **AI operator controls** — Owners can turn cited AI on or off, see provider status and prompt version, and read a metadata-only usage log (actor, action, review id, provider, prompt version). Questions and contract text are not stored. Turning AI off leaves the deterministic desk intact.
+- **AI operator controls** — Owners can turn cited AI on or off, see provider status and prompt version, and read a metadata-only usage log (actor, action, review id, provider, prompt version). The usage log is separate from saved Ask Quill conversations. Turning AI off leaves the deterministic desk intact.
 - **Eval harness** — Frozen fixtures and a local scorer report citation validity, occupancy, and abstention. The runner uses the fake provider only. Quill publishes no accuracy score from this kit. Counsel review is required before any public quality statement.
-- **Network** — The server binds to IPv4 loopback only. Demo mode stores plain JSON under `quill-demo-v2/` without authentication. Protected mode adds accounts, HttpOnly sessions, AES-256-GCM at rest, retention, and an activity log; see [docs/ACCESS.md](docs/ACCESS.md). All workspace members can read all matters and internal notes. This is a local deployment model, not a reviewed production security boundary. Use synthetic data only.
+- **Network** — The server binds to IPv4 loopback only. Demo mode is unencrypted and unauthenticated. Protected mode adds accounts, matter restrictions, HttpOnly sessions, encrypted payloads, retention, and an activity log; see [docs/ACCESS.md](docs/ACCESS.md). This is a local deployment model, not a reviewed production security boundary. Use synthetic data only.
 - **DOCX fidelity** — Import covers main-body text, common headings/numbering, paragraph-level text revisions, and comments. Export rebuilds a new package; it is not layout-preserving. Tables and other complex content are routed to Word rather than flattened unsafely. Verify in Word before sharing. Limits include 20 MB compressed, 3,000 paragraphs, and 100,000 characters per paragraph (plus additional XML/review size caps). Prefer small, unencrypted files.
 - **Word sync** — No atomic lock across Word and Quill. Overlapping edits may pause for compare / merge / manual reconcile. Unsupported structures pause instead of corrupting the body.
 

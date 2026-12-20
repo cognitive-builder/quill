@@ -392,6 +392,7 @@ export async function handleV1Api({
     }
 
     if (body.type === "fire_timers") {
+      store.require(req, store.protectedMode);
       const asOf = body.asOf || new Date().toISOString();
       const fired = workflowRuntime.fireDueTimers ? await workflowRuntime.fireDueTimers(asOf) : [];
       if (fired.length) {

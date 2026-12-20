@@ -18,6 +18,17 @@ jobs:
     name: Build, Unit Tests, Word Check, Eval & Proof
     runs-on: ubuntu-latest
     timeout-minutes: 15
+    services:
+      postgres:
+        image: postgres:17
+        env:
+          POSTGRES_PASSWORD: temporary-ci-postgres
+          POSTGRES_DB: quill
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U postgres -d quill"
+          --health-interval 5s --health-timeout 5s --health-retries 10
     steps:
       - name: Checkout repository
         uses: actions/checkout@v4
@@ -34,7 +45,16 @@ jobs:
       - name: Build client assets
         run: npm run build
 
+      - name: Create non-superuser PostgreSQL test role
+        env:
+          PGPASSWORD: temporary-ci-postgres
+        run: |
+          psql -h 127.0.0.1 -U postgres -d quill -v ON_ERROR_STOP=1 \
+            -c "CREATE ROLE quill_test LOGIN PASSWORD 'ephemeral-ci-quill'; GRANT CREATE ON DATABASE quill TO quill_test;"
+
       - name: Run unit & integration tests
+        env:
+          QUILL_TEST_DATABASE_URL: postgresql://quill_test:ephemeral-ci-quill@127.0.0.1:5432/quill
         run: npm test
 
       - name: Type-check Word add-in
@@ -69,15 +89,15 @@ jobs:
       - name: Install Playwright Chromium
         run: npx playwright install --with-deps chromium
 
-      - name: Start Quill server & run E2E suite
+      - name: Launch Docker-backed demo and run E2E suite
         run: |
           set -euo pipefail
           DATA_DIR="$(mktemp -d)"
           LOG_FILE="$(mktemp)"
-          QUILL_DATA="$DATA_DIR" PORT=4173 node server.js >"$LOG_FILE" 2>&1 &
+          QUILL_DATA="$DATA_DIR" PORT=4173 node scripts/demo.js >"$LOG_FILE" 2>&1 &
           SERVER_PID=$!
           trap 'kill "$SERVER_PID" 2>/dev/null || true; rm -rf "$DATA_DIR" "$LOG_FILE"' EXIT
-          for i in $(seq 1 30); do
+          for i in $(seq 1 240); do
             if curl -sf http://localhost:4173/api/list >/dev/null; then
               break
             fi
@@ -92,4 +112,12 @@ jobs:
             cat "$LOG_FILE"
             exit 1
           fi
+          node --input-type=module -e '
+            const get = async route => (await fetch("http://localhost:4173/api/" + route)).json();
+            const { runtime } = await get("workflows/runtime");
+            const contracts = await get("list");
+            if (runtime.kind !== "postgres" || contracts.length !== 22) throw Error("Demo startup failed");'
           npm run e2e
+
+      - name: Stop demo database without removing the volume
+        run: npm run demo:stop

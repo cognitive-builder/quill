@@ -379,16 +379,21 @@ export function buildApproverBoard(docs = [], nowMs = Date.now()) {
       const col = columns.get(colKey) || {
         approverRole: step.approverRole,
         approverLabel: step.approverLabel || step.approverRole,
-        assignee: step.assignee,
+        assignee: step.assignee || null,
         items: [],
       };
-      const waitMs = Math.max(0, nowMs - Date.parse(step.requestedAt || nowMs));
+      // One role can have different assignees in different business units.
+      if (col.assignee !== step.assignee) col.assignee = null;
+      const requested = Date.parse(step.requestedAt);
+      const waitMs = Number.isFinite(requested) ? Math.max(0, nowMs - requested) : 0;
       const waitingDays = Math.round((waitMs / 86_400_000) * 10) / 10;
       const overdue = Boolean(step.slaDueAt && nowMs > Date.parse(step.slaDueAt));
       col.items.push({
         stepId: step.id,
         reviewId: doc.id,
         title: doc.title,
+        assignee: step.assignee || null,
+        slaDueAt: step.slaDueAt || null,
         businessUnitId: doc.businessUnitId || null,
         vendorId: doc.vendorId || null,
         contractValueUsd: doc.dealVariables?.contractValueUsd || 0,

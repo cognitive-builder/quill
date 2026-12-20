@@ -3,6 +3,8 @@
 
 import { scoreDocumentRisk } from "./risk.js";
 import { starterMsa } from "./playbook.js";
+import { addBusinessDaysIso } from "./lifecycle.js";
+import { resolveEffectivePolicy } from "./vendors.js";
 
 const CLAUSE_FAMILIES = [
   "liability",
@@ -16,25 +18,37 @@ const CLAUSE_FAMILIES = [
 ];
 
 function median(values) {
-  if (!values.length) return 0;
+  if (!values.length) return null;
   const sorted = [...values].sort((a, b) => a - b);
   const mid = Math.floor(sorted.length / 2);
-  return sorted.length % 2 ? sorted[mid] : Math.round(((sorted[mid - 1] + sorted[mid]) / 2) * 10) / 10;
+  return round1(sorted.length % 2 ? sorted[mid] : (sorted[mid - 1] + sorted[mid]) / 2);
 }
 
 function round1(n) {
   return Math.round(n * 10) / 10;
 }
 
-function cycleDaysFor(doc, nowMs) {
+function average(values) {
+  return values.length ? round1(values.reduce((sum, value) => sum + value, 0) / values.length) : null;
+}
+
+function percent(count, total) {
+  return total ? Math.round((count / total) * 100) : null;
+}
+
+function completedCycle(doc, nowMs, targetBusinessDays) {
   const history = doc?.lifecycle?.history || [];
-  const startIso = history[0]?.at || doc?.createdAt || doc?.updatedAt;
-  const endEvent = [...history].reverse().find((h) => h.to === "active" || h.to === "signature" || h.to === "executed");
-  const endIso = endEvent?.at || doc?.updatedAt || new Date(nowMs).toISOString();
+  const end = history.findLast((h) => ["signature", "executed", "active"].includes(h.to));
+  // An edit isn't a completion, and a revoked signature is still in review.
+  if (!end || (end.to === "signature" && end !== history.at(-1))) return null;
+  const startIso = history[0] !== end ? history[0].at : doc.createdAt || doc.versions?.[0]?.createdAt;
   const startMs = Date.parse(startIso);
-  const endMs = Date.parse(endIso);
-  if (!Number.isFinite(startMs) || !Number.isFinite(endMs) || endMs < startMs) return 0;
-  return round1((endMs - startMs) / 86_400_000);
+  const endMs = Date.parse(end.at);
+  if (!Number.isFinite(startMs) || !Number.isFinite(endMs) || endMs < startMs || endMs > nowMs) return null;
+  return {
+    days: (endMs - startMs) / 86_400_000,
+    metTarget: endMs <= Date.parse(addBusinessDaysIso(startIso, targetBusinessDays)),
+  };
 }
 
 export function computeLegalOpsRoi(
@@ -45,7 +59,6 @@ export function computeLegalOpsRoi(
   const buMap = new Map((businessUnits || []).map((b) => [b.id, b]));
 
   const cycleDaysList = [];
-  let slaTracked = 0;
   let slaMet = 0;
 
   const fallbackDistribution = {
@@ -69,11 +82,11 @@ export function computeLegalOpsRoi(
     if (!buStats.has(key)) {
       const bu = buMap.get(buId);
       const clauses = {};
-      for (const cf of CLAUSE_FAMILIES) clauses[cf] = { total: 0, deviations: 0, walkAways: 0, avgRisk: 0, _sum: 0 };
+      for (const cf of CLAUSE_FAMILIES) clauses[cf] = { total: 0, deviations: 0, walkAways: 0, _sum: 0 };
       buStats.set(key, {
         buId: key,
         buName: bu?.name || (buId ? buId : "Unassigned"),
-        slaTargetDays: bu?.policyOverrides?.turnaroundTargetBusinessDays || 5,
+        slaTargetDays: resolveEffectivePolicy(undefined, bu).turnaroundTargetBusinessDays,
         contractCount: 0,
         cycleDays: [],
         clauses,
@@ -90,12 +103,11 @@ export function computeLegalOpsRoi(
     const buEntry = ensureBu(buId);
     buEntry.contractCount += 1;
 
-    const days = cycleDaysFor(doc, nowMs);
-    if (days > 0 || (doc.lifecycle?.history || []).length > 0) {
-      cycleDaysList.push(days);
-      buEntry.cycleDays.push(days);
-      slaTracked += 1;
-      if (days <= buEntry.slaTargetDays) slaMet += 1;
+    const cycle = completedCycle(doc, nowMs, buEntry.slaTargetDays);
+    if (cycle) {
+      cycleDaysList.push(cycle.days);
+      buEntry.cycleDays.push(cycle.days);
+      if (cycle.metTarget) slaMet += 1;
     }
 
     for (const chg of doc.changes || []) {
@@ -133,24 +145,28 @@ export function computeLegalOpsRoi(
     }
   }
 
-  const avgCycleDays = cycleDaysList.length
-    ? round1(cycleDaysList.reduce((a, b) => a + b, 0) / cycleDaysList.length)
-    : 0;
+  const slaTracked = cycleDaysList.length;
+  const avgCycleDays = average(cycleDaysList);
   const medianCycleDays = median(cycleDaysList);
-  const daysSavedVsBaseline = cycleDaysList.length
+  const daysSavedVsBaseline = avgCycleDays !== null && Number.isFinite(baselineCycleDays)
     ? round1(Math.max(0, baselineCycleDays - avgCycleDays))
-    : 0;
-  const slaCompliancePct = slaTracked ? Math.round((slaMet / slaTracked) * 100) : 100;
-  const withinPlaybookPct = totalClausesScored
-    ? Math.round((withinPlaybookClauses / totalClausesScored) * 100)
-    : 100;
+    : null;
+  const slaCompliancePct = percent(slaMet, slaTracked);
+  const withinPlaybookPct = percent(withinPlaybookClauses, totalClausesScored);
 
-  // Paper deflection / self-service rate from Layer 3 workflow sessions
-  const totalIntake = (workflowSessions || []).length;
-  const selfServiceCount = (workflowSessions || []).filter(
-    (s) => s.deflection?.route === "self_service" || s.status === "generated",
-  ).length;
-  const deflectionRatePct = totalIntake ? Math.round((selfServiceCount / totalIntake) * 100) : 0;
+  // Intake stores generated packets on "ready" sessions. Eligibility alone
+  // (e.g. a saved draft without artifacts) is not an observed outcome.
+  let intakeTracked = 0;
+  let selfServiceCount = 0;
+  for (const session of workflowSessions || []) {
+    const route = session.deflection?.route;
+    const generated = session.status === "generated" ||
+      (session.status === "ready" && session.generatedArtifacts?.length > 0);
+    if (!route && !generated && !["kicked_out", "escalated"].includes(session.status)) continue;
+    intakeTracked += 1;
+    if (route === "self_service" || (!route && generated)) selfServiceCount += 1;
+  }
+  const deflectionRatePct = percent(selfServiceCount, intakeTracked);
 
   const heatmap = [...buStats.values()].map((entry) => {
     const clauses = {};
@@ -160,7 +176,7 @@ export function computeLegalOpsRoi(
         total: c.total,
         deviations: c.deviations,
         walkAways: c.walkAways,
-        avgRisk: c.total ? Math.round(c._sum / c.total) : 0,
+        avgRisk: c.total ? Math.round(c._sum / c.total) : null,
       };
     }
     return {
@@ -168,9 +184,8 @@ export function computeLegalOpsRoi(
       buName: entry.buName,
       contractCount: entry.contractCount,
       slaTargetDays: entry.slaTargetDays,
-      avgCycleDays: entry.cycleDays.length
-        ? round1(entry.cycleDays.reduce((a, b) => a + b, 0) / entry.cycleDays.length)
-        : 0,
+      slaTracked: entry.cycleDays.length,
+      avgCycleDays: average(entry.cycleDays),
       clauses,
     };
   });
@@ -182,7 +197,8 @@ export function computeLegalOpsRoi(
     totals: {
       contracts: docs.length,
       activeContracts: docs.filter((d) => d.lifecycle?.state === "active").length,
-      intakeSessions: totalIntake,
+      intakeSessions: workflowSessions?.length || 0,
+      intakeTracked,
       selfServiceDeflected: selfServiceCount,
     },
     turnaround: {
@@ -195,6 +211,7 @@ export function computeLegalOpsRoi(
     },
     playbookAdherence: {
       totalClausesEvaluated: totalClausesScored,
+      withinPlaybookClauses,
       withinPlaybookPct,
       fallbackDistribution,
     },

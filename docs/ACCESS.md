@@ -1,6 +1,6 @@
 # Quill · local workspace access
 
-Run commands in the extracted Quill folder with Node.js 22 or newer. Keep a single server process per data folder. The bundled browser UI and HTTP server need no npm install.
+Run commands in the Quill folder with Node.js 22 or newer after `npm ci`. Keep a single server process per data folder. See [PostgreSQL setup and migration](POSTGRES.md) for the database-backed mode.
 
 ## Choose a mode
 
@@ -27,21 +27,23 @@ Use **Workspace access** in the document menu or select the role badge. Under **
 
 | Role     | Access                                                                                                                                         |
 | -------- | ---------------------------------------------------------------------------------------------------------------------------------------------- |
-| Viewer   | Read all workspace matters, internal threads, versions and saved policies. No document writes.                                                 |
+| Viewer   | Read accessible matters, internal threads, versions and saved policies. No document writes.                                                 |
 | Reviewer | Also comment, reply, resolve, propose, run reviews, decide, undo, escalate, sync Word, import, create samples, send rounds and review returns. |
 | Owner    | Also approve escalations, save policies, rename matters, manage accounts, retention, activity, cited AI answers, and the AI usage log.     |
 
 Everyone is internal to this workspace. “Private” means internal to the matter, not hidden from other workspace accounts. Internal notes are not meant for export. Read access does not prevent copying. Imported files and Word can supply their own revision or comment labels; these are not verified identities. Live workspace actions and presence use the signed-in account.
 
-For a separate trust boundary, set `QUILL_DATA` to a different empty folder before initialization and use that setting on every start. Use distinct keys, accounts and, if running simultaneously, different `PORT` values. There are no per-matter access lists. These are local workspaces, not a hosted or network collaboration service.
+In **Administration**, an owner can restrict a matter to owners and selected accounts. Restrictions do not grant editing rights. Existing and newly created matters start shared; the starter sample always remains shared. Restricting a matter retires outstanding email approval links and requires signed-in decisions. Re-sharing does not revive the old links. When a project, family or matrix spans restricted contracts, a user missing access to any member cannot view the mixed record. Workspace-wide memory, runtime, provenance, webhook and MCP views are unavailable to accounts with a partial view. Already displayed or exported material cannot be recalled.
 
-**Activity** shows the latest 1,000 events, newest first, including sign-ins, document/version reads, changes, access administration, cited-AI toggles, AI assist, project reads, workspace-precedent reads, and deletion. It records usernames, timestamps, action summaries and applicable review IDs, not document text, Brief questions, provider keys, or passwords. It is a local operational log, not an immutable or comprehensive compliance record. Client-side exports are not observed. Document and activity writes are separate; a crash or storage failure can leave them out of sync.
+For a separate trust boundary, set `QUILL_DATA` to a different empty folder before initialization and use that setting on every start. Use distinct keys, accounts and, if running simultaneously, different `PORT` values. These are local workspaces, not a hosted or network collaboration service.
 
-The **AI usage log** is metadata only: actor, action, review id, provider label, and prompt version. It does not store questions, prompts, attachment text, or contract text. Demo mode keeps the same metadata log in the data folder.
+**Activity** shows the latest 1,000 events, newest first, including sign-ins, document/version reads, changes, access administration, cited-AI toggles, AI assist, project reads, workspace-precedent reads, and deletion. It records usernames, timestamps, action summaries and applicable review IDs, not document text, Brief questions, provider keys, or passwords. It is a local operational log, not an immutable or comprehensive compliance record. Client-side exports are not observed. In file mode document and activity writes are separate. PostgreSQL commits them together.
+
+The **AI usage log** is metadata only: actor, action, review id, provider label, and prompt version. Separately, Ask Quill saves questions, answers and citations per protected account. The demo shares conversation history. Deleting a review clears conversations that depend on that review.
 
 ## Retention and storage
 
-Under **Retention**, set `0` (default) to keep reviews until deleted, or 1–3650 days since the last saved change. Expiry runs on save of the setting, at startup and every minute while running. Reading does not extend retention. You can also delete an individual review immediately. This removes the whole review including history, saved policies and rounds. If that review was the last one linked to a matter project, retention also deletes the project record and its attachment files. Deleting the default sample resets it. Reload any other open copies. Accounts and the rolling activity log are separate. This does not erase backups, exported files, Word documents, downloaded or already displayed content, or guarantee physical secure erasure. Project files follow the same workspace read rules as reviews. Protected mode encrypts project records and attachments with the workspace key. All members can still read all matters; there are no per-matter access lists.
+Under **Retention**, set `0` (default) to keep reviews until deleted, or 1–3650 days since the last saved change. Expiry runs on save of the setting, at startup and every 30 seconds while running. Reading does not extend retention. You can also delete an individual review immediately. This removes the whole review including history, saved policies and rounds. If that review was the last one linked to a matter project, retention also deletes the project record and its attachment files. Deleting the default sample resets it. Reload any other open copies. Accounts and the rolling activity log are separate. This does not erase backups, source imports, exported files, Word documents, downloaded or already displayed content, or guarantee physical secure erasure. Protected mode encrypts project records and attachments with the workspace key.
 
 Protected documents and account/activity data use AES‑256‑GCM with a fresh nonce per write and authenticated workspace ID and filename. Filenames, sizes, modification times and the random workspace ID are visible. Passphrases are salted and hashed with scrypt (`N=32768, r=8, p=3`). The random 32-byte workspace key defaults to `~/.quill-keys/<workspace-id>.key`. To choose a separate destination, set `QUILL_KEY_FILE` to a new file outside the data and web folders before initialization and on every start. Do not confuse this with a TLS certificate key.
 

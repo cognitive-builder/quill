@@ -1,504 +1,847 @@
 import { useEffect, useState } from "react";
-import { ShieldCheck, Check, RotateCcw, Bell, Building2, Workflow, CheckCircle2, LayoutGrid } from "lucide-react";
-import { Modal, useDesk } from "./ui.jsx";
+import {
+  ArrowRight,
+  Bell,
+  Building2,
+  Check,
+  CheckCircle2,
+  LayoutGrid,
+  RefreshCw,
+  RotateCcw,
+  ShieldCheck,
+  Workflow,
+} from "lucide-react";
+import { response, shortTime, useDesk } from "./ui.jsx";
+import { locationFor } from "./navigation.js";
 import { STATE_LABELS } from "../domain/lifecycle.js";
+import { resolveEffectivePolicy } from "../domain/vendors.js";
+import "./workflow-pages.css";
 
-const FSM_STAGES = [
-  ["draft", "Draft"],
-  ["internal_review", "Internal Review"],
-  ["approval", "Approval"],
-  ["signature", "Signature"],
-  ["active", "Active"],
+const tabs = [
+  ["board", "Approval board", LayoutGrid],
+  ["approvals", "Matter decisions", CheckCircle2],
+  ["lifecycle", "Lifecycle", ShieldCheck],
+  ["runtime", "Workflow activity", Workflow],
 ];
+const statuses = {
+  pending: ["Pending", "warning"],
+  waiting_dependency: ["Waiting on approval", "neutral"],
+  revision_requested: ["Revision requested", "high"],
+  approved: ["Approved", "ok"],
+};
+const money = (value) => `$${Number(value).toLocaleString("en-US")}`;
+const words = (value) =>
+  String(value || "Not recorded")
+    .replaceAll("_", " ")
+    .replace(/^./, (c) => c.toUpperCase());
+const reason = (text) =>
+  text?.replaceAll("Auto-route triggered: ", "").replaceAll(">=", "≥").replaceAll(" -> ", " → ");
+const matterName = (title) => title?.replace(/ \((Kickout -> Review Desk|< \$50k Paper Deflection)\)$/, "");
 
-async function api(path, body) {
-  const res = await fetch(path, {
-    method: body ? "POST" : "GET",
-    headers: body ? { "Content-Type": "application/json" } : undefined,
-    body: body ? JSON.stringify(body) : undefined,
-  });
-  const data = await res.json();
-  if (!res.ok) throw new Error(data.error || "Request failed");
-  return data;
+// Keep workspace views independent of the selected matter and of unrelated endpoints.
+function useResource(path, revision) {
+  const [version, setVersion] = useState(0);
+  const [result, setResult] = useState({});
+  useEffect(() => {
+    let current = true;
+    setResult({});
+    response(path).then(
+      (data) => current && setResult({ data }),
+      (error) => current && setResult({ error }),
+    );
+    return () => {
+      current = false;
+    };
+  }, [path, revision, version]);
+  return { ...result, reload: () => setVersion((v) => v + 1) };
 }
 
-export default function GovernanceModal() {
-  const { doc, role, toast } = useDesk();
-  const [viewTab, setViewTab] = useState("lifecycle");
-  const [lifecycleData, setLifecycleData] = useState(null);
-  const [approvalsData, setApprovalsData] = useState(null);
-  const [boardData, setBoardData] = useState(null);
-  const [bus, setBus] = useState([]);
-  const [vendors, setVendors] = useState([]);
-  const [runtimeData, setRuntimeData] = useState(null);
-  const [buId, setBuId] = useState(doc.businessUnitId || "");
-  const [vendorId, setVendorId] = useState(doc.vendorId || "");
-  const [dealValue, setDealValue] = useState(doc.dealVariables?.contractValueUsd || "");
-  const [busy, setBusy] = useState(false);
-
-  async function refresh() {
-    try {
-      const q = `?id=${encodeURIComponent(doc.id)}`;
-      const [lc, ap, bd, buList, vList, rt] = await Promise.all([
-        api("/api/lifecycle" + q),
-        api("/api/approvals" + q),
-        api("/api/approvals/board"),
-        api("/api/business-units"),
-        api("/api/vendors"),
-        api("/api/workflows/runtime"),
-      ]);
-      setLifecycleData(lc);
-      setApprovalsData(ap);
-      setBoardData(bd);
-      setBus(buList);
-      setVendors(vList);
-      setRuntimeData(rt);
-      if (lc.businessUnit?.id) setBuId(lc.businessUnit.id);
-      if (lc.vendor?.id) setVendorId(lc.vendor.id);
-      if (lc.dealVariables?.contractValueUsd) setDealValue(String(lc.dealVariables.contractValueUsd));
-    } catch (e) {
-      toast(e.message);
-    }
-  }
-
-  useEffect(() => {
-    refresh();
-  }, [doc.id, doc.revision]);
-
-  async function runAction(path, body, msg) {
-    setBusy(true);
-    try {
-      await api(path, body);
-      toast(msg);
-      await refresh();
-    } catch (e) {
-      toast(e.message);
-    } finally {
-      setBusy(false);
-    }
-  }
-
-  const q = `?id=${encodeURIComponent(doc.id)}`;
-  const state = lifecycleData?.lifecycle?.state || "draft";
-  const canEdit = role !== "viewer";
-  const pendingCount = (approvalsData?.approvals || []).filter((s) => s.status === "pending").length;
-  const stageIdx = Math.max(
-    0,
-    FSM_STAGES.findIndex(([k]) => k === (state === "counterparty_review" ? "internal_review" : state)),
+function LoadState({ source }) {
+  return source.error ? (
+    <div className="clmCardHead wpError" role="alert">
+      {source.error.message}
+      <button type="button" className="outline" onClick={source.reload}>
+        Retry
+      </button>
+    </div>
+  ) : (
+    <p className="clmSub" role="status">
+      Loading…
+    </p>
   );
+}
 
+function Status({ status }) {
+  const [label, color] = statuses[status] || [words(status), "neutral"];
+  return <span className={`clmPill ${color}`}>{label}</span>;
+}
+
+export default function GovernancePage() {
+  const { doc, route, navigate, openDoc } = useDesk();
+  if (route.view === "vendors") return <VendorDirectory />;
+
+  const id = route.id || doc?.id;
+  const tab = tabs.some(([key]) => key === route.tab) ? route.tab : "board";
+  const matterTab = tab === "approvals" || tab === "lifecycle";
+  const revision = doc && doc.id === id ? doc.revision : null;
   return (
-    <Modal title="CLM Governance, Approvals & Durable Workflows" wide>
-      <div className="govWrap clmWrap">
-        <div className="clmTabs" role="tablist">
-          {[
-            ["lifecycle", "Matter Lifecycle", ShieldCheck, null],
-            ["approvals", "Approvals", CheckCircle2, pendingCount],
-            ["board", "Approver Board", LayoutGrid, (boardData?.columns || []).length || null],
-            ["registry", "BUs & Vendors", Building2, vendors.length],
-            ["runtime", `Workflow Engine (${runtimeData?.runtime?.kind || "local"})`, Workflow, null],
-          ].map(([key, label, TabIcon, badge]) => (
+    <div className="clmWrap workflowPage">
+      <div className="clmCardHead">
+        <nav className="clmTabs" aria-label="Approvals">
+          {tabs.map(([key, label, Icon]) => (
             <button
               key={key}
               type="button"
-              role="tab"
-              aria-selected={viewTab === key}
-              onClick={() => setViewTab(key)}
+              aria-current={key === tab ? "page" : undefined}
+              onClick={() => navigate("approvals", { id, tab: key })}
             >
-              <TabIcon size={14} />
-              {label}
-              {badge !== null && <span className="clmTabBadge">{badge}</span>}
+              <Icon /> {label}
             </button>
           ))}
-        </div>
-
-        {viewTab === "lifecycle" && lifecycleData && (
-          <div className="govSection">
-            <div className="fsmStepper" aria-label="Contract lifecycle progress">
-              {FSM_STAGES.map(([key, label], i) => {
-                const done = i < stageIdx || (state === "active" && i <= stageIdx);
-                const active = i === stageIdx && state !== "active";
-                return (
-                  <div key={key} className={`fsmStep ${active ? "active" : done ? "done" : ""}`}>
-                    <span className="stepDot">{done ? "✓" : i + 1}</span>
-                    <span>{label}</span>
-                  </div>
-                );
-              })}
-            </div>
-
-            <div className="clmKpiGrid">
-              <div className="clmKpi blue">
-                <small>Contract State</small>
-                <div className="kpiVal" style={{ fontSize: 17 }}>{STATE_LABELS[state] || state}</div>
-                <span className="kpiMeta">FSM governed</span>
-              </div>
-              <div className="clmKpi">
-                <small>Ball in Court</small>
-                <div className="kpiVal" style={{ fontSize: 17, textTransform: "capitalize" }}>
-                  {lifecycleData.lifecycle.ballInCourt}
-                </div>
-                <span className="kpiMeta">Current owner</span>
-              </div>
-              <div className="clmKpi">
-                <small>Policy Inheritance</small>
-                <div className="kpiVal" style={{ fontSize: 17 }}>
-                  {lifecycleData.policy?.inheritedFrom || "Global"}
-                </div>
-                <span className="kpiMeta">Effective rule scope</span>
-              </div>
-            </div>
-
-            <div className="clmCard">
-              <div className="clmCardHead">
-                <strong>Matter Governance Metadata</strong>
-                <span className="clmSub">Links Business Unit policy overrides, Vendor TPRM risk, and deal value</span>
-              </div>
-              <div className="govGrid">
-                <label>
-                  Business Unit
-                  <select value={buId} disabled={!canEdit} onChange={(e) => setBuId(e.target.value)}>
-                    <option value="">Unassigned (Global Policy)</option>
-                    {bus.map((b) => (
-                      <option key={b.id} value={b.id}>
-                        {b.name} ({b.code})
-                      </option>
-                    ))}
-                  </select>
-                </label>
-                <label>
-                  Vendor / TPRM Profile
-                  <select value={vendorId} disabled={!canEdit} onChange={(e) => setVendorId(e.target.value)}>
-                    <option value="">Unassigned</option>
-                    {vendors.map((v) => (
-                      <option key={v.id} value={v.id}>
-                        {v.legalName} · Risk {v.riskScore} ({v.criticality})
-                      </option>
-                    ))}
-                  </select>
-                </label>
-                <label>
-                  Contract Value (USD)
-                  <input
-                    type="number"
-                    min="0"
-                    value={dealValue}
-                    disabled={!canEdit}
-                    onChange={(e) => setDealValue(e.target.value)}
-                    placeholder="e.g. 1200000"
-                  />
-                </label>
-              </div>
-
-              {canEdit && (
-                <div className="row" style={{ flexWrap: "wrap", gap: 8, paddingTop: 4 }}>
-                  <button
-                    type="button"
-                    className="outline"
-                    disabled={busy}
-                    onClick={() =>
-                      runAction(
-                        "/api/lifecycle" + q,
-                        {
-                          businessUnitId: buId || null,
-                          vendorId: vendorId || null,
-                          dealVariables: { contractValueUsd: Number(dealValue) || 0 },
-                        },
-                        "Matter governance metadata updated",
-                      )
-                    }
-                  >
-                    Save Metadata
-                  </button>
-                  {state === "draft" && (
-                    <button
-                      type="button"
-                      className="primary"
-                      disabled={busy}
-                      onClick={() => runAction("/api/lifecycle" + q, { to: "internal_review" }, "Moved to Internal Review")}
-                    >
-                      Start Internal Review
-                    </button>
-                  )}
-                  {["internal_review", "counterparty_review"].includes(state) && (
-                    <button
-                      type="button"
-                      className="primary"
-                      disabled={busy}
-                      onClick={() => runAction("/api/lifecycle" + q, { to: "approval" }, "Routed to Approvals")}
-                    >
-                      Send for Approvals
-                    </button>
-                  )}
-                  {state === "approval" && (
-                    <>
-                      <button
-                        type="button"
-                        className="primary"
-                        disabled={busy}
-                        onClick={() => runAction("/api/lifecycle" + q, { to: "signature" }, "Moved to Signature")}
-                      >
-                        Send to Signature
-                      </button>
-                      <button
-                        type="button"
-                        className="outline"
-                        disabled={busy}
-                        onClick={() =>
-                          runAction("/api/lifecycle" + q, { reversibleAction: "cancel_approval" }, "Approval cancelled")
-                        }
-                      >
-                        <RotateCcw size={14} /> Cancel Approval
-                      </button>
-                    </>
-                  )}
-                  {state === "signature" && (
-                    <>
-                      <button
-                        type="button"
-                        className="primary"
-                        disabled={busy || !lifecycleData.gate?.canActivate}
-                        onClick={() =>
-                          runAction(
-                            "/api/lifecycle" + q,
-                            { to: "active", verifiedMetadata: true },
-                            "Contract activated & obligations triggered",
-                          )
-                        }
-                      >
-                        <ShieldCheck size={14} /> Activate Contract
-                      </button>
-                      <button
-                        type="button"
-                        className="outline"
-                        disabled={busy}
-                        onClick={() =>
-                          runAction("/api/lifecycle" + q, { reversibleAction: "revoke_signature" }, "Signature revoked")
-                        }
-                      >
-                        <RotateCcw size={14} /> Revoke Signature
-                      </button>
-                    </>
-                  )}
-                </div>
-              )}
-            </div>
-
-            <div className="govGate">
-              <div className="clmCardHead" style={{ marginBottom: 6 }}>
-                <h4 style={{ margin: 0 }}>Pre-Activation Gate</h4>
-                <span className={`clmPill ${lifecycleData.gate?.canActivate ? "ok" : "warning"}`}>
-                  {lifecycleData.gate?.canActivate ? "All Checks Passed" : `${(lifecycleData.gate?.blockers || []).length} Blocker(s)`}
-                </span>
-              </div>
-              {lifecycleData.gate?.canActivate ? (
-                <div className="checkOk">
-                  <ShieldCheck size={16} /> Ready to activate cleanly — obligations &amp; renewal watch will start automatically.
-                </div>
-              ) : (
-                <ul>
-                  {(lifecycleData.gate?.blockers || []).map((b, i) => (
-                    <li key={i}>{b}</li>
-                  ))}
-                </ul>
-              )}
-            </div>
-          </div>
-        )}
-
-        {viewTab === "approvals" && (
-          <div className="govSection">
-            <div className="clmCardHead">
-              <strong>Clause-Scoped Dynamic Approvals</strong>
-              {canEdit && (
-                <button
-                  type="button"
-                  className="outline"
-                  disabled={busy}
-                  onClick={() => runAction("/api/approvals" + q, { type: "evaluate" }, "Approvals recalculated")}
-                >
-                  Re-evaluate Routing
-                </button>
-              )}
-            </div>
-            {(approvalsData?.approvals || []).filter((s) => s.status !== "superseded").length === 0 ? (
-              <div className="checkOk">
-                <ShieldCheck size={16} /> No escalations or conditional approvals required for current wording.
-              </div>
-            ) : (
-              (approvalsData?.approvals || [])
-                .filter((s) => s.status !== "superseded")
-                .map((step) => (
-                  <article className="checkCard" key={step.id}>
-                    <div className="line">
-                      <strong>
-                        {step.approverLabel} · {step.assignee}
-                      </strong>
-                      <span className={`clmPill ${step.status === "approved" ? "ok" : step.status === "pending" ? "warning" : "neutral"}`}>
-                        {step.status}
-                      </span>
-                    </div>
-                    <p>{step.logicCondition}</p>
-                    {canEdit && step.status === "pending" && (
-                      <div className="row" style={{ gap: 6, flexWrap: "wrap" }}>
-                        <button
-                          type="button"
-                          className="primary"
-                          disabled={busy}
-                          onClick={() =>
-                            runAction(
-                              "/api/approvals" + q,
-                              { type: "decide", stepId: step.id, decision: "approved" },
-                              `${step.approverLabel} approved`,
-                            )
-                          }
-                        >
-                          <Check size={14} /> Approve
-                        </button>
-                        <button
-                          type="button"
-                          className="outline"
-                          disabled={busy}
-                          onClick={() =>
-                            runAction(
-                              "/api/approvals" + q,
-                              { type: "nudge", stepId: step.id },
-                              `Nudged ${step.assignee}`,
-                            )
-                          }
-                        >
-                          <Bell size={14} /> Nudge ({step.nudgeCount || 0})
-                        </button>
-                      </div>
-                    )}
-                  </article>
-                ))
-            )}
-          </div>
-        )}
-
-        {viewTab === "board" && (
-          <div className="govSection">
-            <div className="clmCardHead">
-              <strong>Cross-Matter Approver Bottleneck Board</strong>
-              <span className="clmSub">Live queue grouped by approver role &amp; SLA wait time</span>
-            </div>
-            {(boardData?.columns || []).length === 0 ? (
-              <div className="checkOk">
-                <ShieldCheck size={16} /> No pending approval bottlenecks across workspace matters.
-              </div>
-            ) : (
-              <div className="boardCols">
-                {boardData.columns.map((col) => (
-                  <div className="boardCol" key={col.approverRole}>
-                    <div className="line">
-                      <strong>{col.approverLabel}</strong>
-                      <span className="clmTabBadge">{col.pendingCount}</span>
-                    </div>
-                    <small className="clmSub">{col.assignee}</small>
-                    {col.items.map((item) => (
-                      <div className="boardCard" key={item.stepId}>
-                        <div className="line">
-                          <strong>{item.title}</strong>
-                          <span className={`clmPill ${item.overdue ? "high" : "info"}`}>
-                            {item.waitingDays}d{item.overdue ? " overdue" : ""}
-                          </span>
-                        </div>
-                        <p>{item.logicCondition}</p>
-                      </div>
-                    ))}
-                  </div>
-                ))}
-              </div>
-            )}
-          </div>
-        )}
-
-        {viewTab === "registry" && (
-          <div className="govSection">
-            <div className="clmCard">
-              <div className="clmCardHead">
-                <strong>
-                  <Building2 size={15} /> Business Units ({bus.length})
-                </strong>
-                <span className="clmSub">Global → BU override inheritance</span>
-              </div>
-              <div className="govGrid">
-                {bus.map((b) => (
-                  <article className="checkCard" key={b.id}>
-                    <div className="line">
-                      <strong>{b.name}</strong>
-                      <span className="clmPill info">{b.code}</span>
-                    </div>
-                    <p>
-                      Legal: {b.legalLead} · VM: {b.vendorManager} · Deflect &lt; $
-                      {(b.policyOverrides?.paperDeflectionThresholdUsd || 50000).toLocaleString()}
-                    </p>
-                  </article>
-                ))}
-              </div>
-            </div>
-            <div className="clmCard">
-              <div className="clmCardHead">
-                <strong>Vendor TPRM Profiles ({vendors.length})</strong>
-                <span className="clmSub">InfoSec posture, SOC 2 expiry &amp; spend</span>
-              </div>
-              <div className="govGrid">
-                {vendors.map((v) => (
-                  <article className="checkCard" key={v.id}>
-                    <div className="line">
-                      <strong>{v.legalName}</strong>
-                      <span className={`clmPill ${v.riskScore >= 70 ? "high" : v.riskScore >= 45 ? "warning" : "ok"}`}>
-                        Risk {v.riskScore}
-                      </span>
-                    </div>
-                    <p>
-                      {v.category} · InfoSec: {v.infoSec?.status} · SOC2: {v.infoSec?.soc2Expiry || "N/A"} · Spend: $
-                      {(v.annualizedSpendUsd || 0).toLocaleString()}
-                    </p>
-                  </article>
-                ))}
-              </div>
-            </div>
-          </div>
-        )}
-
-        {viewTab === "runtime" && runtimeData && (
-          <div className="govSection">
-            <div className="clmCard tinted">
-              <div className="clmCardHead">
-                <strong>
-                  <Workflow size={15} /> Durable Workflow Runtime
-                </strong>
-                <span className="clmPill info">
-                  {runtimeData.runtime.kind} · {runtimeData.runtime.durable ? "Durable Journal" : "In-Memory"}
-                </span>
-              </div>
-              <p className="clmSub" style={{ margin: 0 }}>
-                Pluggable adapter port supporting <code>local</code>, <code>dbos</code>, and <code>temporal</code> via{" "}
-                <code>QUILL_WORKFLOW_RUNTIME</code> (see <code>ADR-005</code> &amp;{" "}
-                <code>deploy/docker-compose.*.yml</code>).
-              </p>
-            </div>
-            {runtimeData.workflows.length === 0 ? (
-              <p className="clmSub">No durable workflow executions recorded yet.</p>
-            ) : (
-              runtimeData.workflows.map((wf) => (
-                <article className="checkCard" key={wf.workflowId}>
-                  <div className="line">
-                    <strong>{wf.workflowId}</strong>
-                    <span className={`clmPill ${wf.status === "completed" ? "ok" : "info"}`}>{wf.status}</span>
-                  </div>
-                  <p>
-                    Type: <code>{wf.workflowType}</code> · Signals: {wf.signals?.length || 0} · Timers:{" "}
-                    {wf.timers?.length || 0}
-                  </p>
-                </article>
-              ))
-            )}
-          </div>
+        </nav>
+        {matterTab && id && (
+          <button className="outline" type="button" onClick={() => openDoc(id)}>
+            Open review <ArrowRight />
+          </button>
         )}
       </div>
-    </Modal>
+      {tab !== "runtime" && <MatterPicker id={id} tab={tab} />}
+      {tab === "board" && <Board revision={revision} />}
+      {matterTab && id && <Matter key={id} id={id} revision={revision} tab={tab} />}
+      {tab === "runtime" && <Runtime />}
+    </div>
+  );
+}
+
+function MatterPicker({ id, tab }) {
+  const { navigate, doc } = useDesk();
+  const matters = useResource("/api/list");
+  const selected = matters.data?.find((item) => item.id === id);
+  const target = tab === "board" ? "approvals" : tab;
+  return (
+    <div className="clmCard wpToolbar">
+      <label>
+        {tab === "board" ? "Review a matter" : "Matter"}
+        <select value={id || ""} onChange={(e) => navigate("approvals", { id: e.target.value, tab: target })}>
+          {!selected && (
+            <option value={id || ""} disabled>
+              {id && doc?.id === id ? matterName(doc.title) : "Select a matter"}
+            </option>
+          )}
+          {matters.data?.map((item) => (
+            <option key={item.id} value={item.id}>
+              {matterName(item.title)}
+            </option>
+          ))}
+        </select>
+      </label>
+      {tab === "board" && (
+        <button
+          type="button"
+          className="outline"
+          disabled={!id}
+          onClick={() => navigate("approvals", { id, tab: target })}
+        >
+          View decisions <ArrowRight />
+        </button>
+      )}
+      {matters.error && <LoadState source={matters} />}
+    </div>
+  );
+}
+
+function Board({ revision }) {
+  const { navigate } = useDesk();
+  const board = useResource("/api/approvals/board", revision);
+  const [filter, setFilter] = useState("all");
+  if (!board.data) return <LoadState source={board} />;
+  const columns = board.data.columns;
+  const items = columns.flatMap((col) => col.items);
+  const filters = [
+    ["all", "All open steps", () => true],
+    ["pending", "Pending decision", (i) => i.status === "pending"],
+    ["revision_requested", "Revision requested", (i) => i.status === "revision_requested"],
+    ["waiting_dependency", "Waiting on approval", (i) => i.status === "waiting_dependency"],
+    ["overdue", "Past due", (i) => i.overdue],
+  ];
+  const matches = filters.find(([key]) => key === filter)[2];
+  return (
+    <>
+      <div className="clmKpiGrid" role="group" aria-label="Filter approval steps">
+        {filters.map(([key, label, test]) => (
+          <button
+            type="button"
+            key={key}
+            className="clmKpi"
+            aria-pressed={filter === key}
+            onClick={() => setFilter(key)}
+          >
+            <small>{label}</small>
+            <span className="kpiVal">{items.filter(test).length}</span>
+          </button>
+        ))}
+      </div>
+      <div className="clmCardHead">
+        <h2>Across all matters</h2>
+        <button type="button" onClick={board.reload}>
+          <RefreshCw /> Refresh board
+        </button>
+      </div>
+      {!items.some(matches) ? (
+        <div className="clmCard wpEmpty">
+          <ShieldCheck />
+          <h3>{items.length ? "No steps match this filter" : "No open approval steps"}</h3>
+          {items.length ? (
+            <button type="button" onClick={() => setFilter("all")}>
+              Show all steps
+            </button>
+          ) : (
+            <p className="clmSub">
+              Select a matter above to check who needs to approve it or start a review.
+            </p>
+          )}
+        </div>
+      ) : (
+        <div className="boardCols">
+          {columns.map((col) => {
+            const visible = col.items.filter(matches);
+            if (!visible.length) return null;
+            return (
+              <div key={col.approverRole} className="boardCol">
+                <div className="clmCardHead">
+                  <h3>{col.approverLabel}</h3>
+                  <span className="clmTabBadge">{visible.length}</span>
+                </div>
+                {col.assignee && <span className="clmSub">{col.assignee}</span>}
+                {visible.map((item) => (
+                  <a
+                    key={`${item.reviewId}:${item.stepId}`}
+                    className="boardCard"
+                    href={locationFor("approvals", { id: item.reviewId, tab: "approvals" })}
+                    onClick={(e) => {
+                      if (e.metaKey || e.ctrlKey || e.shiftKey || e.altKey) return;
+                      e.preventDefault();
+                      navigate("approvals", { id: item.reviewId, tab: "approvals" });
+                    }}
+                  >
+                    <span className="clmCardHead">
+                      <strong>{matterName(item.title)}</strong>
+                      <ArrowRight />
+                    </span>
+                    <span className="clmSub">{reason(item.logicCondition)}</span>
+                    {!col.assignee && <span className="clmSub">{item.assignee || "Unassigned"}</span>}
+                    {item.slaDueAt && <span className="clmSub">Due {shortTime(item.slaDueAt)}</span>}
+                    <span className="clmCardHead">
+                      <Status status={item.status} />
+                      <span className={item.overdue ? "clmPill high" : "clmSub"}>
+                        {item.waitingDays}d waiting{item.overdue ? " · Past due" : ""}
+                      </span>
+                    </span>
+                  </a>
+                ))}
+              </div>
+            );
+          })}
+        </div>
+      )}
+    </>
+  );
+}
+
+function Matter({ id, revision, tab }) {
+  const { role, toast } = useDesk();
+  const query = `?id=${encodeURIComponent(id)}`;
+  const approvals = useResource("/api/approvals" + query, revision);
+  const lifecycle = useResource("/api/lifecycle" + query, revision);
+  const board = useResource("/api/approvals/board", revision);
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState("");
+  const canEdit = role === "owner" || role === "reviewer";
+  const waiting = [approvals, lifecycle, board].find((source) => !source.data);
+  if (waiting) return <LoadState source={waiting} />;
+
+  const steps = approvals.data.approvals.filter((s) => s.status !== "superseded");
+  const open = steps.filter((s) => s.status !== "approved");
+  // GET previews current rules. Decisions and reminders can only target saved steps.
+  const saved = board.data.columns.flatMap((c) => c.items).filter((item) => item.reviewId === id);
+  const needsRouting =
+    open.length !== saved.length ||
+    open.some((s) => !saved.some((item) => item.stepId === s.id && item.status === s.status));
+
+  async function run(endpoint, body, message) {
+    if (!canEdit || busy) return;
+    setBusy(true);
+    setError("");
+    const post = (name, payload) =>
+      response(`/api/${name}${query}`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify(payload),
+      });
+    try {
+      await post(endpoint, body);
+      if (body.to === "approval" && needsRouting) {
+        try {
+          await post("approvals", { type: "evaluate" });
+        } catch (e) {
+          throw new Error(`Moved to approval, but routing could not be saved. ${e.message}`);
+        }
+      }
+      toast(message);
+    } catch (e) {
+      toast(e.message);
+      setError(e.message);
+      if (body.to !== "approval") return;
+    } finally {
+      setBusy(false);
+    }
+    approvals.reload();
+    lifecycle.reload();
+    board.reload();
+  }
+
+  const controls = { busy, canEdit, run };
+  return (
+    <>
+      {error && (
+        <p className="wpError" role="alert">
+          {error}
+        </p>
+      )}
+      {!canEdit && <p className="clmSub">View only · Reviewers and owners can update this matter.</p>}
+      {tab === "approvals" ? (
+        <>
+          <div className="clmCardHead">
+            <div>
+              <h2>Approval steps</h2>
+              <p className="clmSub">
+                {STATE_LABELS[lifecycle.data.lifecycle.state]} · {open.length} open ·{" "}
+                {steps.length - open.length} approved
+              </p>
+            </div>
+            {canEdit && (
+              <button
+                type="button"
+                className={needsRouting ? "primary" : "outline"}
+                disabled={busy}
+                onClick={() => run("approvals", { type: "evaluate" }, "Approval routing updated")}
+              >
+                <RefreshCw /> {needsRouting ? "Save routing" : "Re-evaluate routing"}
+              </button>
+            )}
+          </div>
+          {needsRouting && (
+            <p className="wpNotice">
+              The current requirements differ from the board. A reviewer must save routing before decisions
+              can be recorded.
+            </p>
+          )}
+          {!steps.length && (
+            <div className="clmCard wpEmpty">
+              <ShieldCheck />
+              No approvals required for the current terms.
+            </div>
+          )}
+          {steps.map((step) => (
+            <Decision key={step.id} step={step} {...controls} canEdit={canEdit && !needsRouting} />
+          ))}
+        </>
+      ) : (
+        <Lifecycle
+          id={id}
+          data={lifecycle.data}
+          approvalsOpen={open.length > 0 || needsRouting}
+          {...controls}
+        />
+      )}
+    </>
+  );
+}
+
+function Decision({ step, canEdit, busy, run }) {
+  const [note, setNote] = useState("");
+  const pending = step.status === "pending";
+  const decide = (decision) =>
+    run(
+      "approvals",
+      { type: "decide", stepId: step.id, decision, note: note.trim() },
+      decision === "approved" ? `${step.approverLabel} approval recorded` : "Revision requested",
+    );
+  return (
+    <article className="clmCard">
+      <div className="clmCardHead">
+        <h3>
+          {step.approverLabel} · {step.assignee}
+        </h3>
+        <Status status={step.status} />
+      </div>
+      <p>{reason(step.logicCondition)}</p>
+      {step.decidedBy ? (
+        <p className="clmSub">
+          {step.decidedBy} · {shortTime(step.decidedAt)}
+          {step.decisionNote && ` · ${step.decisionNote}`}
+        </p>
+      ) : (
+        step.slaDueAt && <p className="clmSub">Due {shortTime(step.slaDueAt)}</p>
+      )}
+      {canEdit && (pending || step.status === "revision_requested") && (
+        <div className="wpActions">
+          <input
+            aria-label={`Decision note for ${step.approverLabel}`}
+            placeholder="Decision note (optional)"
+            value={note}
+            maxLength={1000}
+            disabled={busy}
+            onChange={(e) => setNote(e.target.value)}
+          />
+          <button type="button" className="primary" disabled={busy} onClick={() => decide("approved")}>
+            <Check /> Approve
+          </button>
+          {pending && (
+            <>
+              <button
+                type="button"
+                className="outline"
+                disabled={busy}
+                onClick={() => decide("revision_requested")}
+              >
+                <RotateCcw /> Request revision
+              </button>
+              <button
+                type="button"
+                disabled={busy}
+                onClick={() =>
+                  run("approvals", { type: "nudge", stepId: step.id }, "Reminder logged · No email sent")
+                }
+              >
+                <Bell /> Log reminder ({step.nudgeCount || 0})
+              </button>
+            </>
+          )}
+        </div>
+      )}
+    </article>
+  );
+}
+
+const stages = ["draft", "internal_review", "approval", "signature", "active"];
+const nextStage = {
+  draft: ["internal_review", "Start internal review"],
+  internal_review: ["approval", "Start approval"],
+  counterparty_review: ["approval", "Start approval"],
+  approval: ["signature", "Move to signature stage"],
+  signature: ["active", "Activate contract"],
+};
+
+function Lifecycle({ id, data, approvalsOpen, canEdit, busy, run }) {
+  const { navigate } = useDesk();
+  const units = useResource("/api/business-units");
+  const vendors = useResource("/api/vendors");
+  const [unit, setUnit] = useState(data.businessUnit?.id || "");
+  const [vendor, setVendor] = useState(data.vendor?.id || "");
+  const [value, setValue] = useState(data.dealVariables?.contractValueUsd ?? "");
+  const { lifecycle, gate } = data;
+  const { state } = lifecycle;
+  const current = stages.indexOf(state === "counterparty_review" ? "internal_review" : state);
+  const [to, label] = nextStage[state] || [];
+  const blocked =
+    (to === "active" && !gate.canActivate) || (["active", "signature"].includes(to) && approvalsOpen);
+  const disabled = busy || !canEdit;
+  function save(e) {
+    e.preventDefault();
+    run(
+      "lifecycle",
+      {
+        businessUnitId: unit || null,
+        vendorId: vendor || null,
+        dealVariables: { contractValueUsd: Number(value) },
+      },
+      "Matter details saved",
+    );
+  }
+  return (
+    <>
+      <div className="clmCard">
+        <div className="clmCardHead">
+          <h2>{STATE_LABELS[state]}</h2>
+          <span className="clmSub">
+            Next action: {words(lifecycle.ballInCourt)}
+            {lifecycle.slaDueAt && ` · Due ${shortTime(lifecycle.slaDueAt)}`}
+          </span>
+        </div>
+        {current >= 0 && (
+          <div className="fsmStepper" aria-label="Contract lifecycle">
+            {stages.map((stage, i) => (
+              <div
+                key={stage}
+                className={`fsmStep ${i < current ? "done" : i === current ? "active" : ""}`}
+                aria-current={i === current ? "step" : undefined}
+              >
+                <span className="stepDot">{i < current ? "✓" : i + 1}</span>
+                {i === current ? STATE_LABELS[state] : STATE_LABELS[stage]}
+              </div>
+            ))}
+          </div>
+        )}
+        {["approval", "signature"].includes(state) && (
+          <p className="clmSub">Signature is a tracking stage only. Signing takes place outside Quill.</p>
+        )}
+        <div className="wpActions">
+          {canEdit && to && (
+            <button
+              type="button"
+              className="primary"
+              disabled={busy || blocked}
+              onClick={() => run("lifecycle", { to }, `Moved to ${STATE_LABELS[to]}`)}
+            >
+              {label} <ArrowRight />
+            </button>
+          )}
+          {canEdit && ["approval", "signature"].includes(state) && (
+            <button
+              type="button"
+              className="outline"
+              disabled={busy}
+              onClick={() =>
+                run(
+                  "lifecycle",
+                  { reversibleAction: state === "approval" ? "cancel_approval" : "revoke_signature" },
+                  "Returned to internal review",
+                )
+              }
+            >
+              <RotateCcw /> {state === "approval" ? "Cancel approval" : "Return to internal review"}
+            </button>
+          )}
+          <button type="button" onClick={() => navigate("approvals", { id, tab: "approvals" })}>
+            View decisions <ArrowRight />
+          </button>
+        </div>
+      </div>
+      {!units.data || !vendors.data ? (
+        <LoadState source={!units.data ? units : vendors} />
+      ) : (
+        <form className="clmCard" onSubmit={save}>
+          <div className="clmCardHead">
+            <h3>Matter details</h3>
+            <span className="clmSub">Policy: {reason(data.policy?.inheritedFrom) || "Global"}</span>
+          </div>
+          <div className="govGrid">
+            <label>
+              Business unit
+              <select value={unit} disabled={disabled} onChange={(e) => setUnit(e.target.value)}>
+                <option value="">Global policy</option>
+                {units.data.map((b) => (
+                  <option key={b.id} value={b.id}>
+                    {b.name} ({b.code})
+                  </option>
+                ))}
+              </select>
+            </label>
+            <label>
+              Vendor
+              <select value={vendor} disabled={disabled} onChange={(e) => setVendor(e.target.value)}>
+                <option value="">Unassigned</option>
+                {vendors.data.map((v) => (
+                  <option key={v.id} value={v.id}>
+                    {v.legalName} · Risk {v.riskScore} ({v.criticality})
+                  </option>
+                ))}
+              </select>
+            </label>
+            <label>
+              Contract value (USD)
+              <input
+                type="number"
+                min="0"
+                step="0.01"
+                value={value}
+                disabled={disabled}
+                onChange={(e) => setValue(e.target.value)}
+              />
+            </label>
+          </div>
+          {canEdit && (
+            <div>
+              <button type="submit" className="outline" disabled={busy}>
+                Save details
+              </button>
+            </div>
+          )}
+        </form>
+      )}
+      <div className="clmCard">
+        <div className="clmCardHead">
+          <h3>Activation checks</h3>
+          <span className={`clmPill ${gate.canActivate && !approvalsOpen ? "ok" : "warning"}`}>
+            {gate.canActivate && !approvalsOpen ? "All checks passed" : "Action needed"}
+          </span>
+        </div>
+        {gate.blockers.map((blocker) => (
+          <p key={blocker}>{blocker}</p>
+        ))}
+        {approvalsOpen && gate.approvalsComplete && (
+          <p>Check the latest approval routing and complete all required decisions.</p>
+        )}
+      </div>
+    </>
+  );
+}
+
+function Runtime() {
+  const { navigate } = useDesk();
+  const source = useResource("/api/workflows/runtime");
+  if (!source.data) return <LoadState source={source} />;
+  const { workflows, runtime } = source.data;
+  return (
+    <div className="clmCard">
+      <div className="clmCardHead">
+        <h2>Workspace activity</h2>
+        <span className="clmPill info">
+          {words(runtime.kind)} · {runtime.durable ? "Saved history" : "Temporary history"}
+        </span>
+        <button type="button" onClick={source.reload}>
+          <RefreshCw /> Refresh
+        </button>
+      </div>
+      {!workflows.length && <p className="clmSub">No workflow activity yet.</p>}
+      {workflows.map((wf) => (
+        <div className="clmFeedRow" key={wf.workflowId}>
+          <div>
+            <strong>{matterName(wf.input?.title) || words(wf.workflowType)}</strong>
+            <p className="clmSub">
+              {wf.input?.title && `${words(wf.workflowType)} · `}
+              {wf.updatedAt && `${shortTime(wf.updatedAt)} · `}
+              Events: {wf.signals?.length || 0} · Timers: {wf.timers?.length || 0}
+            </p>
+          </div>
+          <div className="wpActions">
+            <span className={`clmPill ${wf.status === "completed" ? "ok" : "info"}`}>{words(wf.status)}</span>
+            {wf.input?.reviewId && (
+              <button
+                type="button"
+                onClick={() => navigate("approvals", { id: wf.input.reviewId, tab: "approvals" })}
+              >
+                Decisions <ArrowRight />
+              </button>
+            )}
+            {wf.input?.sessionId && (
+              <button type="button" onClick={() => navigate("intake", { tab: "sessions" })}>
+                Sessions <ArrowRight />
+              </button>
+            )}
+          </div>
+        </div>
+      ))}
+    </div>
+  );
+}
+
+function VendorDirectory() {
+  const { route, navigate } = useDesk();
+  const vendors = useResource("/api/vendors");
+  const units = useResource("/api/business-units");
+  const [search, setSearch] = useState("");
+  const [unitId, setUnitId] = useState("");
+  const [criticality, setCriticality] = useState("");
+  const showUnits = route.tab === "units";
+  const filtered = vendors.data?.filter(
+    (v) =>
+      (!unitId || v.primaryBusinessUnitIds?.includes(unitId)) &&
+      (!criticality || criticality === v.criticality) &&
+      [v.legalName, v.category, v.vendorOwner, ...(v.aliases || [])]
+        .join(" ")
+        .toLowerCase()
+        .includes(search.toLowerCase().trim()),
+  );
+  return (
+    <div className="clmWrap workflowPage">
+      <nav className="clmTabs" aria-label="Vendor directory">
+        <button
+          type="button"
+          aria-current={!showUnits ? "page" : undefined}
+          onClick={() => navigate("vendors", { tab: "vendors" })}
+        >
+          <Building2 /> Vendors {vendors.data && <span className="clmTabBadge">{vendors.data.length}</span>}
+        </button>
+        <button
+          type="button"
+          aria-current={showUnits ? "page" : undefined}
+          onClick={() => navigate("vendors", { tab: "units" })}
+        >
+          <ShieldCheck /> Business units{" "}
+          {units.data && <span className="clmTabBadge">{units.data.length}</span>}
+        </button>
+      </nav>
+      {showUnits ? (
+        !units.data ? (
+          <LoadState source={units} />
+        ) : (
+          <div className="wpProfiles">
+            {units.data.map((unit) => {
+              const policy = resolveEffectivePolicy(undefined, unit);
+              return (
+                <article key={unit.id} className="clmCard">
+                  <div className="clmCardHead">
+                    <h3>{unit.name}</h3>
+                    <span className="clmPill info">{unit.code}</span>
+                  </div>
+                  <dl className="wpFacts">
+                    <dt>Cost center</dt>
+                    <dd>{unit.costCenter}</dd>
+                    <dt>Legal lead</dt>
+                    <dd>{unit.legalLead}</dd>
+                    <dt>Vendor manager</dt>
+                    <dd>{unit.vendorManager}</dd>
+                    <dt>Review target</dt>
+                    <dd>{policy.turnaroundTargetBusinessDays} business days</dd>
+                    <dt>Use standard terms below</dt>
+                    <dd>{money(policy.paperDeflectionThresholdUsd)}</dd>
+                    <dt>Escalate at</dt>
+                    <dd>
+                      {money(policy.earlyEscalationValueUsd)} or risk {policy.earlyEscalationRiskScore}
+                    </dd>
+                  </dl>
+                  <LinkedMatters query={`buId=${encodeURIComponent(unit.id)}`} />
+                </article>
+              );
+            })}
+            {!units.data.length && <p className="clmSub">No business units recorded.</p>}
+          </div>
+        )
+      ) : !vendors.data ? (
+        <LoadState source={vendors} />
+      ) : (
+        <>
+          <div className="clmCard wpToolbar">
+            <label>
+              Search vendors
+              <input
+                type="search"
+                value={search}
+                onChange={(e) => setSearch(e.target.value)}
+                placeholder="Name, category or owner"
+              />
+            </label>
+            <label>
+              Business unit
+              <select value={unitId} onChange={(e) => setUnitId(e.target.value)}>
+                <option value="">All business units</option>
+                {units.data?.map((b) => (
+                  <option key={b.id} value={b.id}>
+                    {b.name}
+                  </option>
+                ))}
+              </select>
+            </label>
+            <label>
+              Criticality
+              <select value={criticality} onChange={(e) => setCriticality(e.target.value)}>
+                <option value="">All levels</option>
+                {["critical", "high", "medium", "low"].map((level) => (
+                  <option key={level} value={level}>
+                    {words(level)}
+                  </option>
+                ))}
+              </select>
+            </label>
+            <button
+              type="button"
+              onClick={() => {
+                setSearch("");
+                setCriticality("");
+                setUnitId("");
+              }}
+            >
+              Clear filters
+            </button>
+          </div>
+          {units.error && <LoadState source={units} />}
+          <div className="clmCardHead">
+            <h2>Vendor profiles ({filtered.length})</h2>
+            <span className="clmSub">
+              Annual spend: {money(filtered.reduce((sum, v) => sum + (v.annualizedSpendUsd ?? 0), 0))}
+            </span>
+          </div>
+          <div className="wpProfiles">
+            {!filtered.length && <p className="clmCard wpEmpty">No vendors match these filters.</p>}
+            {filtered.map((v) => (
+              <article key={v.id} className="clmCard">
+                <div className="clmCardHead">
+                  <h3>{v.legalName}</h3>
+                  <span
+                    className={`clmPill ${v.riskScore >= 70 ? "high" : v.riskScore >= 45 ? "warning" : "ok"}`}
+                  >
+                    Risk {v.riskScore}/100
+                  </span>
+                </div>
+                <p className="clmSub">
+                  {v.category} · {v.jurisdiction}
+                </p>
+                <dl className="wpFacts">
+                  <dt>Owner</dt>
+                  <dd>{v.vendorOwner}</dd>
+                  <dt>Criticality</dt>
+                  <dd>{words(v.criticality)}</dd>
+                  <dt>Security review</dt>
+                  <dd>{words(v.infoSec?.status)}</dd>
+                  <dt>SOC 2 expiry</dt>
+                  <dd>{v.infoSec?.soc2Expiry || "Not recorded"}</dd>
+                  <dt>Data processing agreement</dt>
+                  <dd>{v.infoSec?.dpaRequired ? "Required" : "Not required"}</dd>
+                  <dt>Annual spend</dt>
+                  <dd>{v.annualizedSpendUsd == null ? "Not recorded" : money(v.annualizedSpendUsd)}</dd>
+                  <dt>Business units</dt>
+                  <dd>
+                    {units.data
+                      ?.filter((b) => v.primaryBusinessUnitIds?.includes(b.id))
+                      .map((b) => b.name)
+                      .join(", ") || "—"}
+                  </dd>
+                </dl>
+                <LinkedMatters query={`vendorId=${encodeURIComponent(v.id)}`} />
+              </article>
+            ))}
+          </div>
+        </>
+      )}
+    </div>
+  );
+}
+
+function LinkedMatters({ query }) {
+  const [expanded, setExpanded] = useState(false);
+  return (
+    <details className="wpDetails" onToggle={(e) => setExpanded(e.currentTarget.open)}>
+      <summary>Linked matters</summary>
+      {expanded && <MatterList query={query} />}
+    </details>
+  );
+}
+
+function MatterList({ query }) {
+  const { openDoc, navigate } = useDesk();
+  const source = useResource(`/api/search?${query}`);
+  if (!source.data) return <LoadState source={source} />;
+  const { results, total } = source.data;
+  return (
+    <>
+      {!results.length && <p className="clmSub">No matters linked yet.</p>}
+      {total > results.length && (
+        <p className="clmSub">
+          Showing {results.length} of {total} matters
+        </p>
+      )}
+      {results.map((matter) => (
+        <div className="clmFeedRow" key={matter.docId}>
+          <button type="button" onClick={() => openDoc(matter.docId)}>
+            {matterName(matter.title)}
+          </button>
+          <button type="button" onClick={() => navigate("approvals", { id: matter.docId, tab: "lifecycle" })}>
+            {STATE_LABELS[matter.lifecycleState]} <ArrowRight />
+          </button>
+        </div>
+      ))}
+    </>
   );
 }
