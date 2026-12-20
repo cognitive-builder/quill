@@ -23,6 +23,8 @@ import { create, view, update } from "./state.js";
 import { assistBrief } from "../domain/brief.js";
 import { checkConsistency } from "../domain/consistency.js";
 import { buildScopeDisclosure, checkHygiene } from "../domain/hygiene.js";
+import { confirmedIntakeDoc, extractIntake } from "../domain/intake.js";
+import { defaultPdfOcr } from "../domain/ocr.js";
 import { readPdf } from "../domain/pdf.js";
 import { hiddenRedlines } from "../domain/rounds.js";
 import { collectFirstPass } from "../domain/firstpass.js";
@@ -162,6 +164,7 @@ const bodyLimits = {
   "/api/playbooks/generate": 200_000, "/api/projects": 200_000,
   "/api/mcp": 262_144, "/mcp": 262_144, "/api/matrix": 512_000,
   "/api/action": 8_000_000, "/api/first-pass": 8_000_000, "/api/import-pdf": 28_000_000,
+  "/api/extract-intake": 28_000_000, "/api/confirm-intake": 8_000_000,
 };
 async function requestBody(req, route) {
   const limit = bodyLimits[route] ?? 65_536;
@@ -1662,6 +1665,26 @@ export function createHandler(options) {
           preflight: buildPreflightProof(doc, body.mode || "redline", { recipient: "counterparty" }),
         });
       }
+      if (post && route === "/api/extract-intake") {
+        const user = store.require(req);
+        store.authorize(user, "import");
+        check(typeof body.dataBase64 === "string" && body.dataBase64.length > 0, "Choose a PDF, PNG, or JPEG file.");
+        const bytes = Buffer.from(body.dataBase64, "base64");
+        const preview = await unlocked(user, () =>
+          extractIntake(bytes, typeof body.name === "string" ? body.name : "document"));
+        return json(preview);
+      }
+      if (post && route === "/api/confirm-intake") {
+        const user = store.require(req);
+        store.authorize(user, "import");
+        const author = user.name || body.author || "Alex Morgan";
+        check(typeof author === "string" && author.trim() && author.length <= 80, "Enter your name.");
+        const parsed = confirmedIntakeDoc(body);
+        const doc = create(randomUUID(), parsed, author);
+        save(doc, user);
+        store.log(user, `confirm-intake · v${doc.revision}`, doc.id);
+        return json(view(doc));
+      }
       if (post && route === "/api/import-pdf") {
         const user = store.require(req);
         store.authorize(user, "import");
@@ -1670,7 +1693,7 @@ export function createHandler(options) {
         check(typeof body.dataBase64 === "string" && body.dataBase64.length > 0, "Choose a PDF file.");
         const bytes = Buffer.from(body.dataBase64, "base64");
         const parsed = await unlocked(user, () =>
-          readPdf(bytes, typeof body.name === "string" ? body.name : "document.pdf"));
+          readPdf(bytes, typeof body.name === "string" ? body.name : "document.pdf", { ocr: defaultPdfOcr }));
         const doc = create(randomUUID(), parsed, author);
         save(doc, user);
         store.log(user, `import-pdf · v${doc.revision}`, doc.id);

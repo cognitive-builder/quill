@@ -25,7 +25,7 @@ import {
   ChevronsUp,
   Ellipsis,
 } from "lucide-react";
-import { Icon, Menu, Diff, Avatar, useDesk, reference, headingFor, shortTime, word } from "./ui.jsx";
+import { Icon, Menu, Diff, Avatar, useDesk, reference, headingFor, shortTime, word, response } from "./ui.jsx";
 import { checkConsistency } from "../domain/consistency.js";
 import { buildScopeDisclosure, checkHygiene } from "../domain/hygiene.js";
 import { computePlaybookScorecard, starterMsa } from "../domain/playbook.js";
@@ -349,7 +349,19 @@ export default function Review() {
   const tracked = doc.changes.filter((c) => c.status === "tracked");
   const threads = doc.comments.filter((c) => !c.resolved);
   const consistency = useMemo(() => checkConsistency(doc), [doc]);
-  const hygiene = useMemo(() => checkHygiene(doc), [doc]);
+  const localHygiene = useMemo(() => checkHygiene(doc), [doc]);
+  const [remoteHygiene, setRemoteHygiene] = useState(null);
+  useEffect(() => {
+    let live = true;
+    setRemoteHygiene(null);
+    response(`/api/hygiene?id=${encodeURIComponent(doc.id)}`)
+      .then((data) => live && setRemoteHygiene(data))
+      .catch(() => {});
+    return () => {
+      live = false;
+    };
+  }, [doc.id, doc.revision]);
+  const hygiene = remoteHygiene || localHygiene;
   const scopeDisclosure = useMemo(() => buildScopeDisclosure(doc), [doc]);
   const hidden = useMemo(() => hiddenRedlines(doc), [doc]);
   const playbook = useMemo(() => doc.settings?.playbook || starterMsa(), [doc.settings?.playbook]);

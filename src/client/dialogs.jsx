@@ -20,6 +20,7 @@ import { Settings, Brief, Project } from "./guidance.jsx";
 import Handoff from "./handoff.jsx";
 import Rounds from "./rounds.jsx";
 import { Issue, Rules, Rename } from "./issues.jsx";
+import ExtractPreview from "./extract-preview.jsx";
 
 function Write({ comment }) {
   const { doc, modal, act, setTab, filterBy, focus, setDrawer } = useDesk();
@@ -568,6 +569,8 @@ export default function Dialogs() {
       return <Rename />;
     case "settings":
       return <Settings />;
+    case "extract-preview":
+      return <ExtractPreview />;
     case "project":
       return <Project />;
     case "rules":
