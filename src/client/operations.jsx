@@ -11,6 +11,9 @@ const CLAUSE_LABELS = {
   payment: "Payment",
   renewal: "Renewal",
   law: "Gov. Law",
+  cure: "Cure",
+  amendments: "Amendments",
+  other: "Other",
 };
 
 const MCP_TOOL_NAMES = [
@@ -71,13 +74,13 @@ function RoiSummary({ roi }) {
           {slaTracked ? `${slaMet} of ${slaTracked} tracked cycles met target` : "No tracked cycles"}
         </RateCard>
         <RateCard
-          title="Within Playbook"
+          title="Playbook alignment"
           value={withinPlaybookPct}
           tone={withinPlaybookPct >= 75 ? "emerald" : withinPlaybookPct >= 45 ? "amber" : "rose"}
         >
           {totalClausesEvaluated
-            ? `${withinPlaybookClauses} of ${totalClausesEvaluated} scored clauses and recorded outcomes`
-            : "No scored clauses or recorded outcomes"}
+            ? `${withinPlaybookClauses} of ${totalClausesEvaluated} scored clauses within policy`
+            : "No scored clauses"}
         </RateCard>
         <RateCard title="Self-Service Deflection" value={roi.deflectionRatePct} tone="blue">
           {totals.intakeTracked
@@ -88,7 +91,8 @@ function RoiSummary({ roi }) {
       <p className="clmSub" style={{ margin: 0 }}>
         Turnaround and SLA use only contracts with a dated start and a recorded signature, execution or activation.
         Turnaround measures calendar days from the first transition (or creation) to the latest such milestone.
-        SLA uses the business unit’s target in business days. Within playbook counts standard and first-fallback positions.
+        SLA uses the business unit’s target in business days. Playbook alignment counts standard and first-fallback
+        positions among currently scored clauses, excluding historical concessions.
         Deflection excludes unfinished intake sessions without a routing decision.
       </p>
     </>

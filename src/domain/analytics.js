@@ -15,6 +15,9 @@ const CLAUSE_FAMILIES = [
   "payment",
   "renewal",
   "law",
+  "cure",
+  "amendments",
+  "other",
 ];
 
 function median(values) {
@@ -61,12 +64,8 @@ export function computeLegalOpsRoi(
   const cycleDaysList = [];
   let slaMet = 0;
 
-  const fallbackDistribution = {
-    standard: 0,
-    fallback_1: 0,
-    fallback_2: 0,
-    walk_away: 0,
-  };
+  const fallbackDistribution = { standard: 0, fallback_1: 0, fallback_2: 0, walk_away: 0 };
+  const historicalDistribution = { ...fallbackDistribution };
 
   const issueLanding = {
     proposed: 0,
@@ -95,9 +94,6 @@ export function computeLegalOpsRoi(
     return buStats.get(key);
   };
 
-  let totalClausesScored = 0;
-  let withinPlaybookClauses = 0;
-
   for (const doc of docs) {
     const buId = doc.businessUnitId || doc.settings?.buId || null;
     const buEntry = ensureBu(buId);
@@ -118,31 +114,21 @@ export function computeLegalOpsRoi(
     const pb = doc.settings?.playbook || starterMsa();
     const risk = scoreDocumentRisk(doc, { playbook: pb });
     for (const cs of risk.clauseScores || []) {
-      totalClausesScored += 1;
-      const rung = cs.rung in fallbackDistribution ? cs.rung : "standard";
+      if (!Object.hasOwn(fallbackDistribution, cs.rung)) continue;
+      const rung = cs.rung;
       fallbackDistribution[rung] += 1;
-      if (rung === "standard" || rung === "fallback_1") withinPlaybookClauses += 1;
-
-      const cf = CLAUSE_FAMILIES.includes(cs.ruleId) ? cs.ruleId : null;
-      if (cf) {
-        const cell = buEntry.clauses[cf];
-        cell.total += 1;
-        cell._sum += cs.score || 0;
-        if (rung === "fallback_2" || rung === "walk_away") cell.deviations += 1;
-        if (rung === "walk_away") cell.walkAways += 1;
-      }
+      const cell = buEntry.clauses[CLAUSE_FAMILIES.includes(cs.ruleId) ? cs.ruleId : "other"];
+      cell.total += 1;
+      cell._sum += cs.score;
+      if (rung === "fallback_2" || rung === "walk_away") cell.deviations += 1;
+      if (rung === "walk_away") cell.walkAways += 1;
     }
   }
 
-  // Incorporate recorded memory outcomes into fallback distribution if present
+  // Historical concessions can describe the very same clauses. They are a
+  // different population and must not inflate the current alignment rate.
   for (const out of memoryStore?.outcomes || []) {
-    if (out.concessionTier in fallbackDistribution) {
-      fallbackDistribution[out.concessionTier] += 1;
-      totalClausesScored += 1;
-      if (out.concessionTier === "standard" || out.concessionTier === "fallback_1") {
-        withinPlaybookClauses += 1;
-      }
-    }
+    if (Object.hasOwn(historicalDistribution, out.concessionTier)) historicalDistribution[out.concessionTier]++;
   }
 
   const slaTracked = cycleDaysList.length;
@@ -152,7 +138,8 @@ export function computeLegalOpsRoi(
     ? round1(Math.max(0, baselineCycleDays - avgCycleDays))
     : null;
   const slaCompliancePct = percent(slaMet, slaTracked);
-  const withinPlaybookPct = percent(withinPlaybookClauses, totalClausesScored);
+  const totalClausesScored = Object.values(fallbackDistribution).reduce((sum, n) => sum + n, 0);
+  const withinPlaybookClauses = fallbackDistribution.standard + fallbackDistribution.fallback_1;
 
   // Intake stores generated packets on "ready" sessions. Eligibility alone
   // (e.g. a saved draft without artifacts) is not an observed outcome.
@@ -212,9 +199,10 @@ export function computeLegalOpsRoi(
     playbookAdherence: {
       totalClausesEvaluated: totalClausesScored,
       withinPlaybookClauses,
-      withinPlaybookPct,
+      withinPlaybookPct: percent(withinPlaybookClauses, totalClausesScored),
       fallbackDistribution,
     },
+    historicalConcessions: historicalDistribution,
     deflectionRatePct,
     issueLanding,
     clauseFamilies: CLAUSE_FAMILIES,

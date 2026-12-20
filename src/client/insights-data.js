@@ -119,8 +119,8 @@ export function sortDocs(docs, key, direction) {
   });
 }
 
-// The ROI headline mixes negotiation outcomes with scored clauses. Use the
-// heatmap for both scopes so changing BU never changes the denominator's unit.
+// The heatmap partitions the same currently scored clauses as Reports.
+// Changing the business unit must not change the denominator's unit.
 export function playbookStats(heatmap, bu) {
   const families = new Map();
   let total = 0, deviations = 0;

@@ -370,6 +370,8 @@ function record(doc, label, author, original = false) {
   const snapshot = doc.clauses.map((c) => (original ? c : { ...c, text: tracked.get(c.id) ?? c.text }));
   const { versions } = doc;
   versions.push({ revision: doc.revision, author, label, createdAt: now(), snapshot });
+  doc.createdAt ??= versions[0].createdAt;
+  doc.updatedAt = versions.at(-1).createdAt;
   const max = Math.max(2, Math.min(50, Math.floor(12_000_000 / JSON.stringify(snapshot).length)));
   if (versions.length > max) versions.splice(1, versions.length - max);
   return doc;
