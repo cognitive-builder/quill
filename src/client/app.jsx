@@ -601,6 +601,10 @@ function Header() {
           <Search />
           Portfolio, Matrix &amp; Copilot
         </button>
+        <button onClick={() => show({ type: "operations", tab: "obligations" })}>
+          <History />
+          Renewals, ROI &amp; Provenance
+        </button>
         {role === "owner" && (
           <button onClick={() => show({ type: "rename" })}>
             <PenLine />

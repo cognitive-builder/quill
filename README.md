@@ -88,6 +88,14 @@ npm run word
 | DOCX | `src/domain/docx.js` — import / export of main-body text, paragraph revisions, comments |
 | Word bridge | `src/word/` and `public/manifest.xml` — Office.js task pane |
 | Access | `src/server/access.js` and `src/client/access.jsx` — demo vs protected workspace |
+| Layer 1 — Core QA & Intake | `src/domain/consistency.js`, `hygiene.js`, `pdf.js`, `rounds.js` — defined-term & cross-ref QA, drafting hygiene gate, native PDF intake, 3-mode review scope, hidden redline alerts |
+| Layer 2 — Playbooks & Risk | `src/domain/playbook.js`, `risk.js`, `handoff.js` — 4-rung fallback ladders, deal-value risk scoring, `Accept?` triage, leak-verified cover email composer |
+| Layer 3 — Intake & Assembly | `src/domain/workflows.js`, `assembly.js` — zero-`eval()` conditional workflows, paper deflection kickout, OOXML `.docx` template assembly, Data Manager |
+| Layer 4 — Enterprise Governance & Workflows | `src/domain/vendors.js`, `lifecycle.js`, `approvals.js`, `src/server/workflow-runtime.js` — Multi-BU & Vendor/TPRM profiles, Contract FSM, dynamic clause-scoped approvals, zero-login HMAC email approval links, pluggable `local` / DBOS / Temporal durable runtime (`QUILL_WORKFLOW_RUNTIME`) |
+| Layer 5 — Portfolio, Matrix & Copilot | `src/domain/matrix.js`, `families.js`, `portfolio.js`, `memory.js`, `agent.js` — Tabular Review Matrix with audit-locked cells, Contract Families & precedence, Portfolio Risk Map & Horizon brief, `Cmd+K` search, inspectable Institutional Memory & Weekly Playbook Gap Report, read-only verified Deal Desk Copilot |
+| Layer 6 — Post-Signature, ROI & Ecosystem | `src/domain/obligations.js`, `analytics.js`, `provenance.js`, `src/server/api.js`, `src/server/mcp.js` — post-signature obligations & durable renewal alerts, baseline-anchored Legal Ops ROI, SHA-256 hash-chained provenance, `/api/v1/*` REST API + HMAC-signed webhooks, native JSON-RPC 2.0 MCP server (`POST /mcp` and `npm run mcp`) |
+
+See [`docs/architecture/adr/ADR-005-durable-workflow-runtime-and-agent-architecture.md`](docs/architecture/adr/ADR-005-durable-workflow-runtime-and-agent-architecture.md), `deploy/docker-compose.dbos.yml`, and `deploy/docker-compose.temporal.yml` for durable workflow runtime deployment options.
 | Model gateway | `src/domain/model.js`, `src/domain/prompts.js`, `src/domain/firstpass.js` — server-side cited Brief answers and first-pass findings; keys never enter the client |
 | Projects & precedent | `src/domain/projects.js`, `src/domain/precedent.js` — matter projects, attachment citations, and workspace-only precedent lookup |
 | Tests | `tests/` — unit, integration, and browser checks |

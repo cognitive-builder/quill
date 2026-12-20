@@ -1,0 +1,356 @@
+// Post-signature Obligations, Renewal Notice Extraction, Standing Alert Rules,
+// Durable Renewal Timer Watch & Monthly Commitment Rollups (Layer 6).
+
+import { randomUUID } from "node:crypto";
+import { extractDealMetrics } from "./risk.js";
+
+export const OBLIGATION_STATUSES = ["open", "in_progress", "completed", "waived"];
+
+export const DEFAULT_STANDING_RULES = [
+  {
+    id: "rule-auto-renew-optout",
+    name: "In-time-to-say-no auto-renewal warning",
+    description: "Alert Legal & BU Owner 30 days before any auto-renewal opt-out deadline on contracts >= $50,000.",
+    category: "renewal",
+    minValueUsd: 50_000,
+    leadDays: 30,
+    notifyRoles: ["legal_owner", "bu_owner"],
+    enabled: true,
+  },
+  {
+    id: "rule-security-sla",
+    name: "Security breach notification compliance",
+    description: "Flag any active contract with a mandatory security incident notice obligation (24h–72h SLA).",
+    category: "security_notice",
+    minValueUsd: 0,
+    leadDays: 0,
+    notifyRoles: ["infosec_lead", "privacy_lead"],
+    enabled: true,
+  },
+  {
+    id: "rule-compliance-audit",
+    name: "Annual compliance & SOC 2 reporting",
+    description: "Alert Vendor Management 30 days before recurring compliance or audit deliverables.",
+    category: "compliance",
+    minValueUsd: 0,
+    leadDays: 30,
+    notifyRoles: ["vendor_mgmt"],
+    enabled: true,
+  },
+];
+
+const MONTHS = {
+  january: 0,
+  february: 1,
+  march: 2,
+  april: 3,
+  may: 4,
+  june: 5,
+  july: 6,
+  august: 7,
+  september: 8,
+  october: 9,
+  november: 10,
+  december: 11,
+};
+
+function parseDateFromText(text) {
+  const iso = text.match(/\b(20\d{2})-(\d{2})-(\d{2})\b/);
+  if (iso) return new Date(Date.UTC(Number(iso[1]), Number(iso[2]) - 1, Number(iso[3])));
+  const named = text.match(
+    /\b(January|February|March|April|May|June|July|August|September|October|November|December)\s+(\d{1,2}),?\s+(20\d{2})\b/i,
+  );
+  if (named) {
+    return new Date(Date.UTC(Number(named[3]), MONTHS[named[1].toLowerCase()], Number(named[2])));
+  }
+  return null;
+}
+
+function addMonthsUtc(date, months) {
+  const d = new Date(date.getTime());
+  d.setUTCMonth(d.getUTCMonth() + months);
+  return d;
+}
+
+function addDaysUtc(date, days) {
+  return new Date(date.getTime() + days * 86_400_000);
+}
+
+function isoDate(date) {
+  return date.toISOString().slice(0, 10);
+}
+
+function findCitation(doc, re) {
+  for (const clause of doc?.clauses || []) {
+    if (!clause?.text) continue;
+    const m = clause.text.match(re);
+    if (m && typeof m.index === "number") {
+      const start = m.index;
+      const end = Math.min(clause.text.length, start + m[0].length);
+      return { clauseId: clause.id, start, end, quote: clause.text.slice(start, end) };
+    }
+  }
+  return null;
+}
+
+export function extractObligations(doc, { now = new Date() } = {}) {
+  const nowDate = now instanceof Date ? now : new Date(now);
+  const fullText = (doc?.clauses || []).map((c) => c.text || "").join("\n");
+  const metrics = extractDealMetrics(doc);
+  const effectiveDate =
+    (doc?.dealVariables?.effectiveDate && parseDateFromText(doc.dealVariables.effectiveDate)) ||
+    parseDateFromText(fullText) ||
+    nowDate;
+  const termMonths = metrics.termMonths || 12;
+  const renewalDate = addMonthsUtc(effectiveDate, termMonths);
+  const items = [];
+
+  // 1. Auto-renewal & opt-out deadline ("in time to say no")
+  const noAuto = /\b(?:shall\s+not\s+automatically\s+renew|no\s+auto[- ]?renewal)\b/i.test(fullText);
+  const autoCit = !noAuto
+    ? findCitation(doc, /\b(?:automatically\s+renew(?:s|ed)?|auto[- ]?renew(?:al|s)?|renew\s+for\s+successive)\b[^.\n]{0,120}/i)
+    : null;
+  const noticeCit =
+    findCitation(
+      doc,
+      /\b(\d{1,3})\s*(?:\(\d+\)\s*)?days?['’]?\s*(?:prior\s+)?(?:written\s+)?notice[^.\n]{0,80}(?:renew|non-renewal|terminat|opt[- ]?out)/i,
+    ) ||
+    findCitation(doc, /(?:non-renewal|renew|terminat)[^.\n]{0,80}\b(\d{1,3})\s*(?:\(\d+\)\s*)?days?\b/i);
+  const noticeDays = Number(noticeCit?.quote.match(/\b(\d{1,3})\b/)?.[1] || 30);
+
+  if (autoCit || noticeCit) {
+    const optOutDeadline = addDaysUtc(renewalDate, -noticeDays);
+    const alertAt = addDaysUtc(optOutDeadline, -30);
+    items.push({
+      id: `obl-${doc.id}-renewal`,
+      docId: doc.id,
+      title: doc.title || doc.matter || doc.id,
+      category: "renewal",
+      autoRenew: Boolean(autoCit),
+      summary: autoCit
+        ? `Auto-renews on ${isoDate(renewalDate)} unless written opt-out notice is sent by ${isoDate(optOutDeadline)} (${noticeDays}-day notice window).`
+        : `Contract term ends ${isoDate(renewalDate)} (${noticeDays}-day notice window; opt-out/renewal decision by ${isoDate(optOutDeadline)}).`,
+      effectiveDate: isoDate(effectiveDate),
+      renewalDate: isoDate(renewalDate),
+      dueDate: isoDate(optOutDeadline),
+      alertAt: alertAt.toISOString(),
+      noticeDays,
+      contractValueUsd: metrics.contractValueUsd || 0,
+      owner: doc.lifecycle?.owner || "Legal Operations",
+      status: "open",
+      citation: autoCit || noticeCit,
+      createdAt: nowDate.toISOString(),
+    });
+  }
+
+  // 2. Payment / Invoicing terms
+  const payCit = findCitation(doc, /\b(?:net\s*[-]?\s*(\d{1,3})|within\s+(\d{1,3})\s+days?\s+(?:of|after)\s+(?:receipt\s+of\s+)?invoice)\b[^.\n]{0,80}/i);
+  if (payCit) {
+    const days = Number(payCit.quote.match(/\b(\d{1,3})\b/)?.[1] || 30);
+    items.push({
+      id: `obl-${doc.id}-payment`,
+      docId: doc.id,
+      title: doc.title || doc.matter || doc.id,
+      category: "payment",
+      autoRenew: false,
+      summary: `Invoice payment obligation: settle undisputed invoices within ${days} days.`,
+      dueDate: isoDate(addDaysUtc(effectiveDate, days)),
+      alertAt: addDaysUtc(effectiveDate, Math.max(1, days - 7)).toISOString(),
+      contractValueUsd: metrics.contractValueUsd || 0,
+      owner: "Accounts Payable",
+      status: "open",
+      citation: payCit,
+      createdAt: nowDate.toISOString(),
+    });
+  }
+
+  // 3. Security incident / breach notice SLA
+  const breachCit = findCitation(
+    doc,
+    /(?:security\s+incident|data\s+breach|unauthorized\s+access)[^.\n]{0,120}\b(\d{1,3})\s*(?:hours?|days?)\b/i,
+  ) || findCitation(
+    doc,
+    /\b(\d{1,3})\s*(?:hours?|days?)\b[^.\n]{0,100}(?:security\s+incident|data\s+breach|breach\s+notification)/i,
+  );
+  if (breachCit) {
+    items.push({
+      id: `obl-${doc.id}-security`,
+      docId: doc.id,
+      title: doc.title || doc.matter || doc.id,
+      category: "security_notice",
+      autoRenew: false,
+      summary: `Mandatory incident notification SLA: "${breachCit.quote.trim()}"`,
+      dueDate: isoDate(renewalDate),
+      alertAt: nowDate.toISOString(),
+      contractValueUsd: metrics.contractValueUsd || 0,
+      owner: "InfoSec & Privacy",
+      status: "open",
+      citation: breachCit,
+      createdAt: nowDate.toISOString(),
+    });
+  }
+
+  // 4. Compliance / SOC 2 / Audit obligation
+  const auditCit = findCitation(
+    doc,
+    /\b(?:SOC\s*2|ISO\s*27001|annual\s+audit|certificate\s+of\s+insurance|audit\s+rights?)\b[^.\n]{0,100}/i,
+  );
+  if (auditCit) {
+    const annualCheck = addMonthsUtc(effectiveDate, 11);
+    items.push({
+      id: `obl-${doc.id}-compliance`,
+      docId: doc.id,
+      title: doc.title || doc.matter || doc.id,
+      category: "compliance",
+      autoRenew: false,
+      summary: `Ongoing compliance/audit obligation: "${auditCit.quote.trim()}"`,
+      dueDate: isoDate(annualCheck),
+      alertAt: addDaysUtc(annualCheck, -30).toISOString(),
+      contractValueUsd: metrics.contractValueUsd || 0,
+      owner: "Vendor Management",
+      status: "open",
+      citation: auditCit,
+      createdAt: nowDate.toISOString(),
+    });
+  }
+
+  // 5. Data return / deletion upon termination
+  const delCit = findCitation(
+    doc,
+    /(?:return\s+or\s+destroy|delete\s+all\s+(?:client|customer)\s+data|certify\s+destruction)[^.\n]{0,100}/i,
+  );
+  if (delCit) {
+    items.push({
+      id: `obl-${doc.id}-termination-data`,
+      docId: doc.id,
+      title: doc.title || doc.matter || doc.id,
+      category: "termination_exit",
+      autoRenew: false,
+      summary: `Exit obligation on termination: "${delCit.quote.trim()}"`,
+      dueDate: isoDate(renewalDate),
+      alertAt: addDaysUtc(renewalDate, -30).toISOString(),
+      contractValueUsd: metrics.contractValueUsd || 0,
+      owner: "Legal Operations",
+      status: "open",
+      citation: delCit,
+      createdAt: nowDate.toISOString(),
+    });
+  }
+
+  return items;
+}
+
+export function evaluateStandingAlerts(obligations = [], rules = DEFAULT_STANDING_RULES, { now = new Date() } = {}) {
+  const nowMs = now instanceof Date ? now.getTime() : Date.parse(now);
+  const alerts = [];
+
+  for (const obl of obligations) {
+    if (obl.status === "completed" || obl.status === "waived") continue;
+    for (const rule of rules) {
+      if (!rule.enabled) continue;
+      if (rule.category !== obl.category) continue;
+      if ((obl.contractValueUsd || 0) < (rule.minValueUsd || 0)) continue;
+
+      const dueMs = Date.parse(`${obl.dueDate}T00:00:00Z`);
+      const daysUntilDue = Number.isFinite(dueMs) ? Math.ceil((dueMs - nowMs) / 86_400_000) : null;
+      const inWindow =
+        rule.leadDays === 0 || (daysUntilDue !== null && daysUntilDue <= rule.leadDays);
+
+      if (inWindow) {
+        alerts.push({
+          id: `alt-${rule.id}-${obl.id}`,
+          ruleId: rule.id,
+          ruleName: rule.name,
+          obligationId: obl.id,
+          docId: obl.docId,
+          title: obl.title,
+          category: obl.category,
+          dueDate: obl.dueDate,
+          daysUntilDue,
+          contractValueUsd: obl.contractValueUsd || 0,
+          notifyRoles: rule.notifyRoles || [],
+          urgency: daysUntilDue !== null && daysUntilDue <= 7 ? "critical" : "warning",
+          message:
+            obl.category === "renewal"
+              ? `In time to say no: ${obl.title} opt-out deadline is ${obl.dueDate} (${daysUntilDue}d remaining; $${(obl.contractValueUsd || 0).toLocaleString("en-US")}).`
+              : `${rule.name}: ${obl.title} — ${obl.summary}`,
+        });
+      }
+    }
+  }
+
+  alerts.sort((a, b) => (a.daysUntilDue ?? 9999) - (b.daysUntilDue ?? 9999));
+  return alerts;
+}
+
+export async function scheduleRenewalWatch(workflowRuntime, doc, obligations = []) {
+  if (!workflowRuntime?.startWorkflow || !workflowRuntime?.scheduleTimer) return null;
+  const wfId = `renewal-watch-${doc.id}`;
+  await workflowRuntime.startWorkflow("renewal_obligation_watch", {
+    workflowId: wfId,
+    input: {
+      docId: doc.id,
+      title: doc.title || doc.matter || doc.id,
+      obligationCount: obligations.length,
+    },
+  });
+  const scheduledTimers = [];
+  for (const obl of obligations) {
+    if (!obl.alertAt || obl.status === "completed" || obl.status === "waived") continue;
+    const timerId = await workflowRuntime.scheduleTimer(wfId, {
+      timerId: `tmr-${obl.id}`,
+      fireAt: obl.alertAt,
+      reason: `${obl.category}: ${obl.summary}`,
+    });
+    scheduledTimers.push({ timerId, obligationId: obl.id, fireAt: obl.alertAt });
+  }
+  return { workflowId: wfId, scheduledTimers };
+}
+
+export function buildMonthlyCommitments(obligations = []) {
+  const buckets = new Map();
+  for (const obl of obligations) {
+    if (obl.status === "waived") continue;
+    const ym = String(obl.renewalDate || obl.dueDate || "").slice(0, 7);
+    if (!/^\d{4}-\d{2}$/.test(ym)) continue;
+    const entry = buckets.get(ym) || {
+      month: ym,
+      totalCommitmentUsd: 0,
+      renewalCount: 0,
+      autoRenewalCount: 0,
+      obligationCount: 0,
+      matters: [],
+    };
+    entry.obligationCount += 1;
+    if (obl.category === "renewal") {
+      entry.renewalCount += 1;
+      if (obl.autoRenew) entry.autoRenewalCount += 1;
+      entry.totalCommitmentUsd += obl.contractValueUsd || 0;
+    }
+    if (!entry.matters.includes(obl.docId)) entry.matters.push(obl.docId);
+    buckets.set(ym, entry);
+  }
+  return [...buckets.values()].sort((a, b) => a.month.localeCompare(b.month));
+}
+
+export function updateObligationStatus(obligations, obligationId, { status, owner, note, actor = "Reviewer" }) {
+  if (status && !OBLIGATION_STATUSES.includes(status)) {
+    throw Object.assign(new Error(`Invalid obligation status: ${status}`), { status: 400 });
+  }
+  let found = false;
+  const now = new Date().toISOString();
+  const next = (obligations || []).map((obl) => {
+    if (obl.id !== obligationId) return obl;
+    found = true;
+    return {
+      ...obl,
+      ...(status ? { status } : {}),
+      ...(owner !== undefined ? { owner: String(owner).slice(0, 80) } : {}),
+      ...(note !== undefined ? { note: String(note).slice(0, 500) } : {}),
+      updatedBy: actor,
+      updatedAt: now,
+    };
+  });
+  if (!found) throw Object.assign(new Error(`Obligation not found: ${obligationId}`), { status: 404 });
+  return next;
+}
