@@ -1,5 +1,13 @@
 import { randomUUID as uuid } from "node:crypto";
 import { analyze, defaults, mergeFirstPass, sample } from "./review.js";
+import {
+  evaluatePlaybook,
+  findingId,
+  mergePlaybookAi,
+  overridesFromPlaybook,
+  usesRegexEngine,
+  validatePlaybook,
+} from "./playbook.js";
 import { applyRound, changedClauseIds } from "./rounds.js";
 
 const now = () => new Date().toISOString();
@@ -89,7 +97,7 @@ function validate(doc) {
   requireValue(JSON.stringify(view(doc)).length < 4_000_000, "This review exceeds the demo size limit.");
 }
 
-function run(doc, settings, ruleId, revision = doc.revision + 1, aiFindings = []) {
+function run(doc, settings, ruleId, revision = doc.revision + 1, aiFindings = [], playbookFindings = []) {
   const s = { ...defaults, ...settings };
   requireValue(
     ["Light", "Market", "Firm"].includes(s.style) &&
@@ -99,9 +107,12 @@ function run(doc, settings, ruleId, revision = doc.revision + 1, aiFindings = []
       text(s.context, 50000) &&
       text(s.contextName, 500) &&
       (!s.scope || doc.clauses.some((c) => c.id === s.scope)) &&
-      (s.changedOnly == null || s.changedOnly === true || s.changedOnly === false),
+      (s.changedOnly == null || s.changedOnly === true || s.changedOnly === false) &&
+      (s.playbookId == null || text(s.playbookId, 80)),
     "Check your review settings.",
   );
+  if (s.playbook) s.playbook = validatePlaybook(s.playbook);
+  if (s.playbook?.kind === "msa") s.overrides = { ...overridesFromPlaybook(s.playbook), ...s.overrides };
   if (s.selection) {
     const p = doc.clauses.find((v) => v.id === s.scope);
     requireValue(
@@ -138,13 +149,28 @@ function run(doc, settings, ruleId, revision = doc.revision + 1, aiFindings = []
   const occupied = new Set(
     doc.changes.filter((c) => ["tracked", "proposed"].includes(c.status)).map((c) => c.clauseId),
   );
-  const regexOnly = Boolean(ruleId) && !String(ruleId).startsWith("ai:");
-  const regex = regexOnly || !ruleId ? analyze(doc, s).filter((r) => !ruleId || r.ruleId === ruleId) : [];
+  const customBook = s.playbook && !usesRegexEngine(s.playbook);
+  const playbookRule = Boolean(ruleId) && String(ruleId).startsWith("pb:");
+  const regexOnly = Boolean(ruleId) && !String(ruleId).startsWith("ai:") && !playbookRule;
+  const regex =
+    customBook
+      ? analyze(doc, s).filter((r) => String(r.ruleId).startsWith("custom:") && (!ruleId || r.ruleId === ruleId))
+      : regexOnly || !ruleId
+        ? analyze(doc, s).filter((r) => !ruleId || r.ruleId === ruleId)
+        : [];
   const scoped = regex.filter((r) => matches(r) || (!r.clauseId && !changed && !s.scope && !s.selection));
-  const rules = mergeFirstPass(doc, scoped, regexOnly ? [] : aiFindings, {
-    ...s,
-    changedIds: changed ? [...changed] : undefined,
-  }).filter((r) => matches(r) || (!r.clauseId && !changed && !s.scope && !s.selection));
+  const authored = customBook
+    ? mergePlaybookAi(doc, evaluatePlaybook(doc, s.playbook, s, ruleId), playbookFindings).filter(
+        (r) => matches(r) || (!r.clauseId && !changed && !s.scope && !s.selection),
+      )
+    : [];
+  const rules = [
+    ...mergeFirstPass(doc, scoped, regexOnly || customBook ? [] : aiFindings, {
+      ...s,
+      changedIds: changed ? [...changed] : undefined,
+    }).filter((r) => matches(r) || (!r.clauseId && !changed && !s.scope && !s.selection)),
+    ...authored,
+  ];
   if (s.selection && !rules.length)
     requireValue(
       false,
@@ -152,15 +178,18 @@ function run(doc, settings, ruleId, revision = doc.revision + 1, aiFindings = []
     );
   for (const r of rules) {
     r.revision = revision;
-    r.policy = s.policyId
-      ? `Policy v${s.policyVersion}`
-      : `${s.party} · ${s.style === "Market" ? "Balanced" : s.style}`;
-    r.policyId = s.policyId;
+    r.id = r.id || findingId(r.ruleId, r.clauseId);
+    r.policy = s.playbookId
+      ? `${s.playbook?.name || "Playbook"} v${s.playbookVersion || s.playbook?.version || 1}`
+      : s.policyId
+        ? `Policy v${s.policyVersion}`
+        : `${s.party} · ${s.style === "Market" ? "Balanced" : s.style}`;
+    r.policyId = s.policyId || s.playbookId;
     if (r.clauseId) {
       const p = doc.clauses.find((cl) => cl.id === r.clauseId);
       r.before = p?.text;
       if (
-        ["Passed", "Flagged"].includes(r.outcome) &&
+        ["Passed", "Flagged", "Fallback acceptable"].includes(r.outcome) &&
         (!validSpan(p, r.evidence) || !r.evidence.quote || p.nativeOnly)
       ) {
         r.outcome = "Needs review";
@@ -203,6 +232,7 @@ function run(doc, settings, ruleId, revision = doc.revision + 1, aiFindings = []
       source: r.source === "ai" ? "ai" : "playbook",
       origin: r.source === "ai" ? "ai" : "playbook",
       position: "Preferred",
+      preferredAfter: r.after,
       proposedBy: "Quill",
       autoComment: !!s.autoComment,
       span: changedSpan(r.before, r.after),
@@ -280,7 +310,7 @@ function record(doc, label, author, original = false) {
       r.outcome = "Stale";
     else if (c?.conflict) r.outcome = "Needs review";
     else if (c?.status === "tracked") r.outcome = "Pending";
-    else if (c?.status === "proposed") r.outcome = "Flagged";
+    else if (c?.status === "proposed") r.outcome = c.position === "Fallback" ? "Fallback acceptable" : "Flagged";
     else if (c?.status === "dismissed" || c?.status === "rejected") r.outcome = "Needs review";
   }
   validate(doc);
@@ -314,8 +344,15 @@ export function update(current, a, author, role = "owner", workspacePolicies = c
   let label;
   switch (a.type) {
     case "run":
-      run(doc, a.settings, a.ruleId, version, Array.isArray(a.aiFindings) ? a.aiFindings : []);
-      label = `${doc.settings.party} playbook · ${doc.settings.style === "Market" ? "Balanced" : doc.settings.style}`;
+      run(
+        doc,
+        a.settings,
+        a.ruleId,
+        version,
+        Array.isArray(a.aiFindings) ? a.aiFindings : [],
+        Array.isArray(a.playbookFindings) ? a.playbookFindings : [],
+      );
+      label = `${doc.settings.playbook?.name || `${doc.settings.party} playbook`} · ${doc.settings.style === "Market" ? "Balanced" : doc.settings.style}`;
       break;
     case "round":
     case "return":
@@ -324,7 +361,7 @@ export function update(current, a, author, role = "owner", workspacePolicies = c
       break;
     case "policy": {
       requireValue(
-        text(a.name, 100) && a.name.trim() && a.settings && JSON.stringify(a.settings).length < 90000,
+        text(a.name, 100) && a.name.trim() && a.settings && JSON.stringify(a.settings).length < 200000,
         "Provide a valid policy name and settings.",
       );
       const {
@@ -336,8 +373,10 @@ export function update(current, a, author, role = "owner", workspacePolicies = c
         providerName,
         policyId,
         policyVersion: parentVersion,
+        playbook: incomingPlaybook,
         ...settings
       } = a.settings;
+      const playbook = incomingPlaybook ? validatePlaybook({ ...incomingPlaybook, name: a.name.trim() }) : undefined;
       const name = a.name.trim();
       const policyVersion =
         1 +
@@ -347,7 +386,16 @@ export function update(current, a, author, role = "owner", workspacePolicies = c
             .filter((p) => p.name.toLowerCase() === name.toLowerCase())
             .map((p) => p.version),
         );
-      doc.policies.push({ id: uuid(), name, version: policyVersion, settings, author, createdAt: now() });
+      const id = uuid();
+      doc.policies.push({
+        id,
+        name,
+        version: policyVersion,
+        settings: playbook ? { ...settings, playbookId: id, playbookVersion: policyVersion, playbook } : settings,
+        ...(playbook && { playbook: { ...playbook, id, name, version: policyVersion } }),
+        author,
+        createdAt: now(),
+      });
       label = `Saved ${name} · v${policyVersion}`;
       break;
     }

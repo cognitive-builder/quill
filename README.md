@@ -20,6 +20,7 @@ Quill helps legal and commercial teams inspect a draft, apply playbook-driven pr
 | Collaboration | Paragraph and suggestion comments with Internal, Counterparty, or Word visibility; resolve / reopen; one active revision per paragraph |
 | Contention | Concurrent proposal edits with owner comparison; rejected writes on stale revisions |
 | Policy & rules | Client/Provider stance, governing-law preference, scoped selection checks, preferred/fallback wording, escalation and approval routing |
+| Playbooks | Owner-authored MSA, NDA, and DPA starters plus custom rules with preferred, fallback, and unacceptable positions. Generate a draft from TXT or DOCX; the draft stays inert until saved. Run all rules or one rule. Outcomes include Passed, Fallback acceptable, Flagged, Missing, and Needs review |
 | Compare & export | Version compare; Counterparty (tracked-only by default), Clean, Accepted text only, Internal |
 | Returns | Sent-round snapshots, returned-DOCX intake, demo return for walkthroughs |
 | Brief | Accepted-text Q&A and missing-term checks with citations. Optional cited AI answers stay off until enabled; local quotes remain the default |
@@ -32,7 +33,7 @@ Quill helps legal and commercial teams inspect a draft, apply playbook-driven pr
 1. **Inspect** — Open the sample (or import a DOCX). Select paragraphs or outline entries; review proposals and tracked markup.
 2. **Decide** — Verify rule evidence, then track, accept, reject, or dismiss. Use a second browser seat via **Share** to exercise multi-reviewer flow on the same local server.
 3. **Collaborate** — Comment with the intended audience. Suggest custom wording where needed; keep one active revision per paragraph.
-4. **Configure** — Set party, stance, jurisdiction, and policy rules; rerun in-scope playbook proposals without wiping manual edits or pending approvals.
+4. **Configure** — Set party, stance, jurisdiction, and playbook rules; rerun in-scope proposals without wiping manual edits or pending approvals. Owners save versioned playbooks; reviewers can run them.
 5. **Export** — Compare versions, then export with explicit inclusion choices. Do not forward internal copies.
 6. **Return** — Save a sent round, upload the counterparty return (or try the demo return), and decide on differences.
 7. **Reuse** — Save named policies for later matters; use **Brief** against accepted text only.
@@ -79,7 +80,7 @@ npm run word
 | Layer | Role |
 | --- | --- |
 | Web UI | `app.jsx`, `panel.jsx`, `dialogs.jsx`, `ui.jsx`, `style.css` |
-| Review logic | `review.js` — sample matter and playbooks |
+| Review logic | `review.js`, `playbook.js` — sample matter, deterministic MSA rules, and authored playbooks |
 | Persistence & sync | `server.js`, `state.js` — loopback HTTP(S), revision checks, SSE refresh |
 | DOCX | `docx.js` — import / export of main-body text, paragraph revisions, comments |
 | Word bridge | `word.js`, `word-pane.jsx`, `manifest.xml` — Office.js task pane |
@@ -96,6 +97,7 @@ Stated clearly so expectations stay accurate:
 - **Rules engine** — Deterministic pattern matching for a limited set of English MSA constructs and instruction formats. Not a substantive legal opinion, not a market benchmark. Unmatched rules need human review; a pass applies only to the matched pattern. Jurisdiction preference rewrites governing-law wording; it is not a compliance analysis.
 - **Cited Brief (opt-in)** — AI is off by default. An owner can enable cited answers. The server retrieves accepted-text spans, asks a configured provider, and keeps a citation only when the quote matches the current clause slice. Advice and market questions still refuse. If AI is off, the provider is missing, or citations fail, Brief uses the local keyword quotes. Set `QUILL_AI_PROVIDER=fake` for the local test provider, or `QUILL_AI_ENDPOINT` plus `QUILL_AI_KEY` for an operator-chosen model. Keys stay in the server environment, not in the client or activity log.
 - **First-pass review (opt-in AI)** — **Review document** still runs the nine playbook rules first. When cited AI is on, the server may add findings the regexes cannot see. A finding becomes a proposal only when its quote matches the current accepted paragraph. Invalid spans are stored as Needs review. Passed playbook matches stay visible. Reviewers can edit proposed wording before Track. One active revision per paragraph still applies. `nativeOnly` paragraphs stay Word-only. After a returned round, the pass can be limited to clauses whose text changed.
+- **Writable playbooks** — Owners can edit starter MSA, NDA, and DPA rule text or write a custom playbook with preferred, fallback, and unacceptable positions. Generate-from-file drafts stay inert until saved. Reviewers can run a saved playbook, including one rule at a time, and cannot save. Word and the web desk share finding ids for the same revision. AI remains off by default; generation uses the configured provider.
 - **Network** — The server binds to IPv4 loopback only. Demo mode stores plain JSON under `quill-demo-v2/` without authentication. Protected mode adds accounts, HttpOnly sessions, AES-256-GCM at rest, retention, and an activity log; see [ACCESS.md](ACCESS.md). All workspace members can read all matters and internal notes. This is a local deployment model, not a reviewed production security boundary. Use synthetic data only.
 - **DOCX fidelity** — Import covers main-body text, common headings/numbering, paragraph-level text revisions, and comments. Export rebuilds a new package; it is not layout-preserving. Tables and other complex content are routed to Word rather than flattened unsafely. Verify in Word before sharing. Limits include 20 MB compressed, 3,000 paragraphs, and 100,000 characters per paragraph (plus additional XML/review size caps). Prefer small, unencrypted files.
 - **Word sync** — No atomic lock across Word and Quill. Overlapping edits may pause for compare / merge / manual reconcile. Unsupported structures pause instead of corrupting the body.

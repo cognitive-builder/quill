@@ -489,7 +489,12 @@ function result(ruleId, rule, override, clause, match, tracked) {
   let outcome = "Passed";
   if (!match) outcome = "No supported match";
   else if (issue) outcome = "Needs review";
-  else if (before !== after) outcome = tracked.has(clause.id) ? "Pending" : "Flagged";
+  else if (before !== after) {
+    const fallbackHit =
+      fallback &&
+      (evidence.quote === fallback || evidence.quote.toLowerCase() === String(fallback).toLowerCase());
+    outcome = fallbackHit ? "Fallback acceptable" : tracked.has(clause.id) ? "Pending" : "Flagged";
+  }
   return {
     ruleId,
     clauseId: clause?.id ?? null,

@@ -147,6 +147,16 @@
 .coverage .Other {
   background: #e6a34b;
 }
+.coverage .Fallback,
+.coverage .Missing {
+  background: #d0893a;
+}
+.badge.Fallback.acceptable,
+.rulesBody .badge.Fallback,
+.rulesBody .badge.Missing {
+  background: #fff1de;
+  color: #8b4b0c;
+}
 .tabs button {
   font-size: 13px;
 }
