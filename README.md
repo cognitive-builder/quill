@@ -16,6 +16,8 @@ Quill helps legal and commercial teams inspect a draft, apply playbook-driven pr
 | Area | What you get |
 | --- | --- |
 | Review desk | Sample MSA, outline navigation, proposal / tracked / clean / accepted views |
+| Pre-signature hygiene | Checks flags unfilled placeholders, legal-entity mismatches, and missing referenced exhibits with AI off |
+| PDF and scan intake | Text PDFs extract locally. Scanned PDFs and PNG/JPEG images use local OCR when Tesseract and Poppler are installed. Extracted text is previewed and must be confirmed before it becomes a matter |
 | Decisions | Track, accept, reject, dismiss; undo within the same saved revision; bulk apply for eligible filtered proposals |
 | Collaboration | Paragraph and suggestion comments with Internal, Counterparty, or Word visibility; resolve / reopen; one active revision per paragraph |
 | Contention | Concurrent proposal edits with owner comparison; rejected writes on stale revisions |
@@ -37,7 +39,7 @@ Quill helps legal and commercial teams inspect a draft, apply playbook-driven pr
 
 The browser opens **Home**. The daily brief, upcoming notices, approvals, recent contracts and returned drafts link to the underlying work. **Dashboard** is a separate portfolio view with drill-downs; **My Work** is the task queue. Use `Ctrl`/`⌘` + `K` to find contracts. The main navigation is a set of bookmarkable pages: reload and browser Back/Forward preserve the page and URL filters. Existing `/?id=…` review links and `/word.html` still open the editor directly. In Review Desk, expand the compact navigation to switch workspaces.
 
-1. **Inspect** — Open the sample (or import a DOCX). Select paragraphs or outline entries; review proposals and tracked markup.
+1. **Inspect** — Open the sample, import a DOCX, or open a PDF or PNG/JPEG. PDF and image intake shows an extraction preview; confirm the text before it becomes the matter. Select paragraphs or outline entries; review proposals and tracked markup.
 2. **Decide** — Verify rule evidence, then track, accept, reject, or dismiss. Use a second browser seat via **Share** to exercise multi-reviewer flow on the same local server.
 3. **Collaborate** — Comment with the intended audience. Suggest custom wording where needed; keep one active revision per paragraph.
 4. **Configure** — Set party, stance, jurisdiction, and playbook rules. Owners save versioned playbooks; reviewers can run them. If terms, routing or assignees change, check for superseded approval requests before proceeding.
@@ -117,7 +119,7 @@ npm run word
 | DOCX | `src/domain/docx.js` — import / export of main-body text, paragraph revisions, comments |
 | Word bridge | `src/word/` and `public/manifest.xml` — Office.js task pane |
 | Access | `src/server/access.js` and `src/client/access.jsx` — demo vs protected workspace |
-| Layer 1 — Core QA & Intake | `src/domain/consistency.js`, `hygiene.js`, `pdf.js`, `rounds.js` — defined-term & cross-ref QA, drafting hygiene gate, native PDF intake, 3-mode review scope, hidden redline alerts |
+| Layer 1 — Core QA & Intake | `src/domain/consistency.js`, `hygiene.js`, `pdf.js`, `ocr.js`, `intake.js`, `rounds.js` — defined-term & cross-ref QA, drafting hygiene gate, PDF/OCR intake with Review and Confirm, 3-mode review scope, hidden redline alerts |
 | Layer 2 — Playbooks & Risk | `src/domain/playbook.js`, `risk.js`, `handoff.js` — 4-rung fallback ladders, deal-value risk scoring, `Accept?` triage, leak-verified cover email composer |
 | Layer 3 — Intake & Assembly | `src/domain/workflows.js`, `assembly.js` — zero-`eval()` conditional workflows, paper deflection kickout, OOXML `.docx` template assembly, Data Manager |
 | Layer 4 — Enterprise Governance & Workflows | `src/domain/vendors.js`, `lifecycle.js`, `approvals.js`, `assignments.js`, `src/server/workflow-runtime.js` — business units, vendor profiles, lifecycle gates, scoped approval decisions, single-use signed links and account-based assignments |

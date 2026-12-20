@@ -440,6 +440,7 @@ function App({ role = "owner", protectedMode = false, name: login, username, man
     act,
     name,
     setName,
+    receive,
     people,
     online,
     modal,
@@ -491,15 +492,15 @@ function App({ role = "owner", protectedMode = false, name: login, username, man
         type="file"
         hidden
         ref={uploader}
-        accept=".docx,.pdf"
+        accept=".docx,.pdf,.png,.jpg,.jpeg"
         onChange={async (e) => {
           const f = e.target.files[0];
           e.target.value = "";
           if (!f) return;
           try {
-            if (/\.pdf$/i.test(f.name)) {
+            if (/\.(pdf|png|jpe?g)$/i.test(f.name)) {
               const dataBase64 = arrayBufferToBase64(await f.arrayBuffer());
-              const next = await response("/api/import-pdf", {
+              const preview = await response("/api/extract-intake", {
                 method: "POST",
                 headers: { "Content-Type": "application/json" },
                 body: JSON.stringify({
@@ -508,10 +509,7 @@ function App({ role = "owner", protectedMode = false, name: login, username, man
                   author: author.current,
                 }),
               });
-              receive(next);
-              if (!word) navigate("review", { id: next.id });
-              toast("PDF opened");
-              show({ type: "settings" });
+              show({ type: "extract-preview", preview });
             } else {
               const data = await readDocx(await f.arrayBuffer(), f.name);
               const next = await act({ type: "import", doc: data }, "Document opened");
@@ -677,7 +675,7 @@ function Header() {
           <FileUp /> Open DOCX
         </button>
         <button disabled={role === "viewer"} onClick={upload}>
-          <FileUp /> Open PDF
+          <FileUp /> Open PDF or image
         </button>
         <button onClick={() => show({ type: "word" })}>
           <span className="wordLogo">W</span> Word add-in

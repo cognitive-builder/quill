@@ -258,7 +258,7 @@ function extractTextFromContentStream(streamText, cmap) {
   return lines;
 }
 
-function classifyLinesToClauses(lines, fallbackTitle) {
+export function classifyLinesToClauses(lines, fallbackTitle) {
   const cleaned = lines
     .map((l) => l.replace(/[\u0000-\u0008\u000B\u000C\u000E-\u001F]/g, "").replace(/\s+/g, " ").trim())
     .filter(Boolean);

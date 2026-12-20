@@ -157,6 +157,84 @@ async function checkDefinedTermConsistency(page) {
   console.log("Defined-term consistency inspector, checked reference, and apply fix ✓");
 }
 
+function textPdf(lines) {
+  const content = [
+    "BT",
+    "/F1 16 Tf",
+    "72 720 Td",
+    ...lines.flatMap((line, index) => [
+      index ? "0 -22 Td" : "",
+      `(${line.replace(/[()\\]/g, "\\$&")}) Tj`,
+    ].filter(Boolean)),
+    "ET",
+  ].join("\n");
+  const raw = Buffer.from(content, "latin1");
+  const objects = [
+    "<< /Type /Catalog /Pages 2 0 R >>",
+    "<< /Type /Pages /Kids [3 0 R] /Count 1 >>",
+    "<< /Type /Page /Parent 2 0 R /MediaBox [0 0 612 792] /Contents 4 0 R /Resources << /Font << /F1 5 0 R >> >> >>",
+    `<< /Length ${raw.length} >>\nstream\n${content}\nendstream`,
+    "<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica >>",
+  ];
+  const bufs = [Buffer.from("%PDF-1.4\n", "latin1")];
+  objects.forEach((obj, idx) => bufs.push(Buffer.from(`${idx + 1} 0 obj\n${obj}\nendobj\n`, "latin1")));
+  bufs.push(Buffer.from(`trailer\n<< /Size ${objects.length + 1} /Root 1 0 R >>\n%%EOF\n`, "latin1"));
+  return Buffer.concat(bufs);
+}
+
+async function checkPresignatureHygiene(page) {
+  await page.goto(`${origin}/?id=sample`);
+  await visible(page.getByText("Master Services Agreement").first());
+  await page.getByRole("button", { name: /^Checks/ }).click();
+  await visible(page.getByRole("heading", { name: "Pre-signature hygiene" }));
+  await visible(page.getByText("No unfilled brackets, entity mismatches, or missing schedules found."));
+
+  const imported = await post("action?id=sample", {
+    author: "Review lead",
+    action: {
+      type: "import",
+      doc: {
+        title: "Placeholder MSA",
+        clauses: [
+          { id: "title", kind: "title", text: "Placeholder MSA" },
+          {
+            id: "intro",
+            kind: "p",
+            text: 'This Agreement is between Northstar Labs, Inc. ("Client") and Meridian Studio LLC ("Provider").',
+          },
+          {
+            id: "p1",
+            kind: "p",
+            text: "The initial term is [Agreement Term] with payment due within [30/45] days. Manufacturer: [MANUFACTURER NAME]. Start date TBD.",
+          },
+        ],
+      },
+    },
+  });
+  await page.goto(`${origin}/?id=${imported.id}`);
+  await visible(page.getByText("Placeholder MSA").first());
+  await page.getByRole("button", { name: /^Checks/ }).click();
+  await visible(page.getByText("Bracketed placeholder: [Agreement Term]"));
+  await visible(page.getByText("Bracketed placeholder: [MANUFACTURER NAME]"));
+  await visible(page.getByText("Unfilled marker: TBD"));
+
+  const pdf = textPdf(["SERVICES ORDER FORM", "1. Fees", "Annual fee is USD 75,000 payable Net 30."]);
+  await page.locator('input[type="file"][accept*="pdf"]').setInputFiles({
+    name: "Order_Form.pdf",
+    mimeType: "application/pdf",
+    buffer: pdf,
+  });
+  const preview = dialog(page);
+  await heading(preview, "Review and Confirm");
+  await visible(preview.getByText("Embedded PDF text"));
+  await visible(preview.getByText("USD 75,000"));
+  assert.equal(new URL(page.url()).searchParams.get("id"), imported.id);
+  await click(preview, "Confirm into matter");
+  await visible(page.getByText("SERVICES ORDER FORM").first());
+  await visible(page.getByText("Annual fee is USD 75,000 payable Net 30."));
+  console.log("Pre-signature hygiene flags, clean sample, and PDF Review and Confirm ✓");
+}
+
 async function checkRenewalEvidence() {
   const page = await open(origin, 1440, 900);
   await page.getByRole("link", { name: "Ask Quill", exact: true }).click();
@@ -906,6 +984,7 @@ try {
   await click(dialog(b), "Close");
   console.log("Mobile review panel ✓");
   await checkDefinedTermConsistency(a);
+  await checkPresignatureHygiene(a);
   await checkIntake(a);
   const mixedId = await checkMixedReturn(a);
   await checkReviewExceptions(a, mixedId);
