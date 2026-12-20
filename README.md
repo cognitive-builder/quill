@@ -90,6 +90,7 @@ npm run word
 | Access | `access.js` / `access.jsx` — demo vs protected workspace |
 | Model gateway | `model.js`, `prompts.js`, `firstpass.js` — server-side cited Brief answers and first-pass findings; keys never enter the client |
 | Projects & precedent | `projects.js`, `precedent.js` — matter projects, attachment citations, and workspace-only precedent lookup |
+| Eval harness | `quill-eval/` — frozen fixtures and a scorer for citation validity, occupancy, and abstention; not a quality score |
 | Build output | `dist/` — compiled assets, local fonts, [third-party notices](dist/THIRD_PARTY_NOTICES.txt) |
 
 `npm start` rebuilds the client and starts HTTP; `npm run build` rebuilds only. Sync notifies clients to refetch; conflicting writes are refused. This is revision-based collaboration, not real-time character coauthoring. Snapshots keep the first version plus up to 49 recent ones (fewer for large files).
@@ -106,6 +107,7 @@ Stated clearly so expectations stay accurate:
 - **Matter projects** — A project stores standing instructions and TXT/DOCX attachments under this workspace folder. Word and the web desk open the same project for a review. First-pass findings can cite an attachment when the quote matches that file. With AI off, projects stay readable and review falls back to the deterministic rules.
 - **Workspace precedent** — Lookup searches accepted clauses in other matters in this data folder only. Results are labeled **Workspace precedent**. Quill does not ship a market corpus and does not label these results as market or industry standard.
 - **AI operator controls** — Owners can turn cited AI on or off, see provider status and prompt version, and read a metadata-only usage log (actor, action, review id, provider, prompt version). Questions and contract text are not stored. Turning AI off leaves the deterministic desk intact.
+- **Eval harness** — Frozen fixtures and a local scorer report citation validity, occupancy, and abstention. The runner uses the fake provider only. Quill publishes no accuracy score from this kit. Counsel review is required before any public quality statement.
 - **Network** — The server binds to IPv4 loopback only. Demo mode stores plain JSON under `quill-demo-v2/` without authentication. Protected mode adds accounts, HttpOnly sessions, AES-256-GCM at rest, retention, and an activity log; see [ACCESS.md](ACCESS.md). All workspace members can read all matters and internal notes. This is a local deployment model, not a reviewed production security boundary. Use synthetic data only.
 - **DOCX fidelity** — Import covers main-body text, common headings/numbering, paragraph-level text revisions, and comments. Export rebuilds a new package; it is not layout-preserving. Tables and other complex content are routed to Word rather than flattened unsafely. Verify in Word before sharing. Limits include 20 MB compressed, 3,000 paragraphs, and 100,000 characters per paragraph (plus additional XML/review size caps). Prefer small, unencrypted files.
 - **Word sync** — No atomic lock across Word and Quill. Overlapping edits may pause for compare / merge / manual reconcile. Unsupported structures pause instead of corrupting the body.
@@ -117,6 +119,7 @@ npm ci
 npm test
 npm run check:word
 npm run proof
+npm run eval
 npx playwright install chromium
 npm start
 # with the server still running:
@@ -125,6 +128,7 @@ npm run e2e
 
 - `npm run e2e` creates fresh local test reviews (`CHROME`, `QUILL_URL` optional). `WORD_CHECK=1` adds an HTTPS pane check with Office.js outside Word.
 - `npm run proof` (Python 3.9+) runs the offline `quill-proof/` facilitator kit against temporary outputs. The kit is never hosted by the server. See `quill-proof/README.md`.
+- `npm run eval` scores frozen fixtures for citation validity, occupancy, and abstention with the fake provider. It prints counts only. See `quill-eval/README.md`.
 
 Verified on Linux for two-browser collaboration, scoped rules, conflict and role guards, returned rounds, DOCX package checks, compact panes, Office.js load, and shared HTTPS/HTTP state. The development manifest passed Microsoft’s validator. Office unit tests use an API double, not a live Word host. No Windows / macOS / Word-on-the-web user study, assistive-technology study, or counsel-scored benchmark is claimed here.
 
@@ -133,6 +137,7 @@ Verified on Linux for two-browser collaboration, scoped rules, conflict and role
 - [WORD.md](WORD.md) — Word add-in runbook
 - [ACCESS.md](ACCESS.md) — Local workspace access, roles, encryption, retention
 - [quill-proof/README.md](quill-proof/README.md) — Offline proof kit
+- [quill-eval/README.md](quill-eval/README.md) — Frozen citation, occupancy, and abstention eval
 - [dist/THIRD_PARTY_NOTICES.txt](dist/THIRD_PARTY_NOTICES.txt) — Bundled dependency notices
 
 ## License

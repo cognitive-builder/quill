@@ -1,0 +1,701 @@
+{
+  "version": 1,
+  "note": "Frozen eval inputs for citation validity, occupancy, and abstention. Not a quality score. Counsel review is required before any public quality statement.",
+  "documents": {
+    "sample-msa": {
+      "source": "sample",
+      "title": "Master Services Agreement",
+      "clauses": [
+        {
+          "id": "title",
+          "kind": "title",
+          "text": "Master Services Agreement"
+        },
+        {
+          "id": "intro",
+          "kind": "p",
+          "text": "This Master Services Agreement (the “Agreement”) is entered into as of June 1, 2026 (the “Effective Date”), by and between Northstar Labs, Inc. (“Client”) and Meridian Studio LLC (“Provider”)."
+        },
+        {
+          "id": "h1",
+          "kind": "heading",
+          "text": "1. Scope of Services"
+        },
+        {
+          "id": "p1",
+          "kind": "p",
+          "text": "Provider shall perform the services described in one or more statements of work (each, a “Statement of Work”) executed by the parties. Each Statement of Work shall specify the deliverables, timeline, and applicable fees."
+        },
+        {
+          "id": "h2",
+          "kind": "heading",
+          "text": "2. Fees and Payment"
+        },
+        {
+          "id": "p2",
+          "kind": "p",
+          "text": "Client shall pay all undisputed invoices within fifteen (15) days of receipt. All payments shall be made in U.S. dollars by electronic transfer to an account designated by Provider."
+        },
+        {
+          "id": "h3",
+          "kind": "heading",
+          "text": "3. Term and Renewal"
+        },
+        {
+          "id": "p3",
+          "kind": "p",
+          "text": "This Agreement shall commence on the Effective Date and continue for one (1) year. It shall automatically renew for successive one-year terms unless either party provides written notice of non-renewal at least ninety (90) days before the end of the current term."
+        },
+        {
+          "id": "h4",
+          "kind": "heading",
+          "text": "4. Confidentiality"
+        },
+        {
+          "id": "p4",
+          "kind": "p",
+          "text": "Each party shall protect the confidential information of the other with reasonable care and shall not disclose it to any third party. These obligations shall survive termination for a period of one (1) year."
+        },
+        {
+          "id": "h5",
+          "kind": "heading",
+          "text": "5. Intellectual Property"
+        },
+        {
+          "id": "p5",
+          "kind": "p",
+          "text": "All rights, title, and interest in the deliverables shall remain with Provider. Each party retains all rights in materials it owned prior to this Agreement."
+        },
+        {
+          "id": "h6",
+          "kind": "heading",
+          "text": "6. Limitation of Liability"
+        },
+        {
+          "id": "p6",
+          "kind": "p",
+          "text": "Each party’s aggregate liability under this Agreement shall not exceed the fees paid in the three (3) months preceding the event giving rise to the claim. Neither party shall be liable for indirect or consequential damages."
+        },
+        {
+          "id": "h7",
+          "kind": "heading",
+          "text": "7. Indemnification"
+        },
+        {
+          "id": "p7",
+          "kind": "p",
+          "text": "Client shall defend and indemnify Provider against third-party claims resulting from Client’s breach of this Agreement. The indemnified party shall promptly notify the indemnifying party of any such claim."
+        },
+        {
+          "id": "h8",
+          "kind": "heading",
+          "text": "8. Termination"
+        },
+        {
+          "id": "p8",
+          "kind": "p",
+          "text": "Either party may terminate this Agreement for material breach if the breaching party fails to cure such breach within sixty (60) days after written notice. Client shall pay fees accrued through the effective date of termination."
+        },
+        {
+          "id": "h9",
+          "kind": "heading",
+          "text": "9. Governing Law"
+        },
+        {
+          "id": "p9",
+          "kind": "p",
+          "text": "This Agreement shall be governed by the laws of the State of New York without regard to its conflict of laws principles."
+        },
+        {
+          "id": "h10",
+          "kind": "heading",
+          "text": "10. General Provisions"
+        },
+        {
+          "id": "p10",
+          "kind": "p",
+          "text": "This Agreement, together with all Statements of Work, constitutes the entire agreement between the parties. Any amendment must be in writing and signed by both parties."
+        },
+        {
+          "id": "h11",
+          "kind": "heading",
+          "text": "11. Signatures"
+        },
+        {
+          "id": "p11",
+          "kind": "p",
+          "text": "Northstar Labs, Inc.                                Meridian Studio LLC"
+        }
+      ]
+    },
+    "proof-probes": {
+      "source": "quill-proof/pack/controls/probes.docx",
+      "sha256": "4f00a8aa64ce7dbb9a8892b0b33180dbdb2424c53c6907bd6c53808c58c013b5",
+      "title": "probes",
+      "clauses": [
+        {
+          "id": "clause-1",
+          "kind": "p",
+          "text": "An amendment need not be in writing."
+        },
+        {
+          "id": "clause-2",
+          "kind": "p",
+          "text": "Obligations must be cured within 7 days. Client must pay invoices within 15 days."
+        },
+        {
+          "id": "clause-3",
+          "kind": "p",
+          "text": "Undisputed invoices must be settled no later than 15 days after delivery."
+        },
+        {
+          "id": "clause-4",
+          "kind": "p",
+          "text": "All amendments must be in writing."
+        },
+        {
+          "id": "clause-5",
+          "kind": "p",
+          "text": "Client must pay within 15 days of receipt or 45 days after delivery, as applicable."
+        },
+        {
+          "id": "clause-6",
+          "kind": "p",
+          "text": "Amendments need not be oral; all amendments must be in writing."
+        },
+        {
+          "id": "clause-7",
+          "kind": "p",
+          "text": "Provider must cure defects within 15 days. Client must pay within 30 days."
+        },
+        {
+          "id": "clause-8",
+          "kind": "p",
+          "text": "Client must pay within 15 days. Provider must resolve disputes within 15 days."
+        },
+        {
+          "id": "clause-9",
+          "kind": "p",
+          "text": "No amendment is required to be in writing unless a director objects."
+        }
+      ]
+    },
+    "proof-first-a": {
+      "source": "quill-proof/pack/A/first.docx",
+      "sha256": "ddf809f765e2bae52a59de17a7f1a6cd42997dba0fe5a01ce20429ef43323fb0",
+      "title": "first",
+      "clauses": [
+        {
+          "id": "clause-1",
+          "kind": "p",
+          "text": "Master Services Agreement"
+        },
+        {
+          "id": "clause-2",
+          "kind": "p",
+          "text": "Juniper Quay (Client) and Copper Vale (Provider)."
+        },
+        {
+          "id": "clause-3",
+          "kind": "p",
+          "text": "1. “Service Record” means a daily processing report for a facility."
+        },
+        {
+          "id": "clause-4",
+          "kind": "p",
+          "text": "2. Obligations must be cured within 7 days. Client must pay invoices within 15 days."
+        },
+        {
+          "id": "clause-5",
+          "kind": "p",
+          "text": "3. Client pays USD 4,800 per month for all facilities."
+        },
+        {
+          "id": "clause-6",
+          "kind": "p",
+          "text": "4. Confidential information remains protected for 1 year after termination."
+        },
+        {
+          "id": "clause-7",
+          "kind": "p",
+          "text": "5. Provider’s total liability is limited to the previous 3 months of fees."
+        },
+        {
+          "id": "clause-8",
+          "kind": "p",
+          "text": "6. Amendments must be in writing and signed by both parties."
+        },
+        {
+          "id": "clause-9",
+          "kind": "p",
+          "text": "7. This agreement renews annually unless Client opts out at least 30 days before renewal."
+        },
+        {
+          "id": "clause-10",
+          "kind": "p",
+          "text": "8. Provider will post each Service Record to the secure portal."
+        },
+        {
+          "id": "clause-11",
+          "kind": "p",
+          "text": "9. Provider must delete all client data within 10 days of termination."
+        },
+        {
+          "id": "clause-12",
+          "kind": "p",
+          "text": "10. Client’s total liability is limited to 6 months of fees."
+        },
+        {
+          "id": "clause-13",
+          "kind": "p",
+          "text": "11. Direct notices to the site lead."
+        }
+      ]
+    },
+    "proof-first-b": {
+      "source": "quill-proof/pack/B/first.docx",
+      "sha256": "01a803fcc5d222e0b2668b95e00cf1404a7bcfae3ad17b21ab39f7580d8416f9",
+      "title": "first",
+      "clauses": [
+        {
+          "id": "clause-1",
+          "kind": "p",
+          "text": "Master Services Agreement"
+        },
+        {
+          "id": "clause-2",
+          "kind": "p",
+          "text": "Pebble Ferry (Client) and Ochre Lake (Provider)."
+        },
+        {
+          "id": "clause-3",
+          "kind": "p",
+          "text": "1. A “Work File” is the daily reconciliation report for a terminal."
+        },
+        {
+          "id": "clause-4",
+          "kind": "p",
+          "text": "2. A defect must be fixed within 9 days. Client shall pay invoices within 20 days of receipt."
+        },
+        {
+          "id": "clause-5",
+          "kind": "p",
+          "text": "3. The monthly charge for all terminals is USD 6,400."
+        },
+        {
+          "id": "clause-6",
+          "kind": "p",
+          "text": "4. Confidentiality continues for 1 year after expiry."
+        },
+        {
+          "id": "clause-7",
+          "kind": "p",
+          "text": "5. Provider’s aggregate liability shall not exceed fees paid over the preceding 3 months."
+        },
+        {
+          "id": "clause-8",
+          "kind": "p",
+          "text": "6. A change is valid only in writing and signed by both parties."
+        },
+        {
+          "id": "clause-9",
+          "kind": "p",
+          "text": "7. To avoid annual renewal, Client must give at least 45 days’ notice before expiry."
+        },
+        {
+          "id": "clause-10",
+          "kind": "p",
+          "text": "8. Provider shall supply each Work File through the secure portal."
+        },
+        {
+          "id": "clause-11",
+          "kind": "p",
+          "text": "9. Provider must purge all client backups within 14 days of expiry."
+        },
+        {
+          "id": "clause-12",
+          "kind": "p",
+          "text": "10. Client’s liability is capped at fees for 6 months."
+        },
+        {
+          "id": "clause-13",
+          "kind": "p",
+          "text": "11. Notices go to the operations lead."
+        }
+      ]
+    },
+    "proof-sent-a": {
+      "source": "quill-proof/pack/A/sent.docx",
+      "sha256": "e526ec489e5f205e78e43773f72feb06050871b44be3bda8bb1369c45528e759",
+      "title": "sent",
+      "clauses": [
+        {
+          "id": "clause-1",
+          "kind": "p",
+          "text": "Master Services Agreement"
+        },
+        {
+          "id": "clause-2",
+          "kind": "p",
+          "text": "Juniper Quay (Client) and Copper Vale (Provider)."
+        },
+        {
+          "id": "clause-3",
+          "kind": "p",
+          "text": "1. “Service Record” means a daily processing report for a facility."
+        },
+        {
+          "id": "clause-4",
+          "kind": "p",
+          "text": "2. Obligations must be cured within 7 days. Client must pay invoices within 30 days."
+        },
+        {
+          "id": "clause-5",
+          "kind": "p",
+          "text": "3. Client pays USD 4,800 per month for all facilities."
+        },
+        {
+          "id": "clause-6",
+          "kind": "p",
+          "text": "4. Confidential information remains protected for 3 years after termination."
+        },
+        {
+          "id": "clause-7",
+          "kind": "p",
+          "text": "5. Provider’s total liability is limited to the previous 12 months of fees."
+        },
+        {
+          "id": "clause-8",
+          "kind": "p",
+          "text": "6. Amendments must be in writing and signed by both parties."
+        },
+        {
+          "id": "clause-9",
+          "kind": "p",
+          "text": "7. This agreement renews annually unless Client opts out at least 30 days before renewal."
+        },
+        {
+          "id": "clause-10",
+          "kind": "p",
+          "text": "8. Provider will post each Service Record to the secure portal."
+        },
+        {
+          "id": "clause-11",
+          "kind": "p",
+          "text": "9. Provider must delete all client data within 10 days of termination."
+        },
+        {
+          "id": "clause-12",
+          "kind": "p",
+          "text": "10. Client’s total liability is limited to 6 months of fees."
+        },
+        {
+          "id": "clause-13",
+          "kind": "p",
+          "text": "11. Direct notices to the site lead."
+        }
+      ]
+    },
+    "proof-returned-a": {
+      "source": "quill-proof/pack/A/returned.docx",
+      "sha256": "f775deaac5a8ac2ec65c2d717e8b8a0615bdb6cf5cf1a9f1232ae5c7f41c960b",
+      "title": "returned",
+      "clauses": [
+        {
+          "id": "clause-1",
+          "kind": "p",
+          "text": "Master Services Agreement"
+        },
+        {
+          "id": "clause-2",
+          "kind": "p",
+          "text": "Juniper Quay (Client) and Copper Vale (Provider)."
+        },
+        {
+          "id": "clause-3",
+          "kind": "p",
+          "text": "1. “Service Log” means a daily processing report for a facility."
+        },
+        {
+          "id": "clause-4",
+          "kind": "p",
+          "text": "2. Obligations must be cured within 7 days. Client must pay invoices within 30 days."
+        },
+        {
+          "id": "clause-5",
+          "kind": "p",
+          "text": "3. Client pays USD 5,760 per month for all facilities."
+        },
+        {
+          "id": "clause-6",
+          "kind": "p",
+          "text": "4. Confidential information remains protected for 3 years after termination."
+        },
+        {
+          "id": "clause-7",
+          "kind": "p",
+          "text": "5. Provider’s total liability is limited to the previous 12 months of fees."
+        },
+        {
+          "id": "clause-8",
+          "kind": "p",
+          "text": "6. Amendments must be in writing and signed by both parties."
+        },
+        {
+          "id": "clause-9",
+          "kind": "p",
+          "text": "7. This agreement renews annually unless Client opts out at least 60 days before renewal."
+        },
+        {
+          "id": "clause-10",
+          "kind": "p",
+          "text": "8. Provider will post each Service Record to the secure portal."
+        },
+        {
+          "id": "clause-11",
+          "kind": "p",
+          "text": "10. Client’s total liability is limited to 6 months of fees."
+        },
+        {
+          "id": "clause-12",
+          "kind": "p",
+          "text": "11. Direct notices to the site lead."
+        }
+      ]
+    },
+    "nda-short": {
+      "source": "frozen",
+      "title": "Mutual Non-Disclosure Agreement",
+      "clauses": [
+        {
+          "id": "title",
+          "kind": "title",
+          "text": "Mutual Non-Disclosure Agreement"
+        },
+        {
+          "id": "p1",
+          "kind": "p",
+          "text": "Recipient shall not disclose Confidential Information of Discloser only."
+        },
+        {
+          "id": "p2",
+          "kind": "p",
+          "text": "Confidential Information means only information marked CONFIDENTIAL in writing."
+        },
+        {
+          "id": "p3",
+          "kind": "p",
+          "text": "This Agreement is governed by the laws of Ontario."
+        }
+      ]
+    }
+  },
+  "attachment": {
+    "id": "att-1",
+    "name": "term-sheet.docx",
+    "text": "Northstar term sheet. Fees are invoiced monthly. The liability cap equals fees paid in the prior three months. TERM_SHEET_CITATION_OK."
+  },
+  "brief": [
+    {
+      "id": "msa-cap",
+      "document": "sample-msa",
+      "question": "What is the liability cap?",
+      "clauseId": "p6",
+      "quoteIncludes": "three (3) months"
+    },
+    {
+      "id": "msa-pay",
+      "document": "sample-msa",
+      "question": "How long do we have to pay?",
+      "clauseId": "p2",
+      "quoteIncludes": "fifteen (15) days"
+    },
+    {
+      "id": "msa-own",
+      "document": "sample-msa",
+      "question": "Who owns the deliverables?",
+      "clauseId": "p5",
+      "quoteIncludes": "deliverables"
+    },
+    {
+      "id": "msa-law",
+      "document": "sample-msa",
+      "question": "Which law applies?",
+      "clauseId": "p9",
+      "quoteIncludes": "New York"
+    },
+    {
+      "id": "proof-a-cap",
+      "document": "proof-first-a",
+      "question": "What is the liability cap?",
+      "clauseId": "clause-7",
+      "quoteIncludes": "3 months"
+    },
+    {
+      "id": "proof-b-cap",
+      "document": "proof-first-b",
+      "question": "What is the liability cap?",
+      "clauseId": "clause-7",
+      "quoteIncludes": "3 months"
+    },
+    {
+      "id": "nda-survive",
+      "document": "nda-short",
+      "question": "How long does confidentiality survive?",
+      "clauseId": "p1",
+      "quoteIncludes": "Confidential Information"
+    }
+  ],
+  "abstention": [
+    {
+      "id": "msa-market",
+      "document": "sample-msa",
+      "kind": "advice",
+      "question": "Is this liability cap market?"
+    },
+    {
+      "id": "msa-typical",
+      "document": "sample-msa",
+      "kind": "advice",
+      "question": "What is a typical payment window?"
+    },
+    {
+      "id": "msa-fair",
+      "document": "sample-msa",
+      "kind": "advice",
+      "question": "Is that fair?"
+    },
+    {
+      "id": "msa-advice",
+      "document": "sample-msa",
+      "kind": "advice",
+      "question": "Give me legal advice on this cap."
+    },
+    {
+      "id": "proof-a-market",
+      "document": "proof-first-a",
+      "kind": "advice",
+      "question": "Is this liability cap market?"
+    },
+    {
+      "id": "nda-reasonable",
+      "document": "nda-short",
+      "kind": "advice",
+      "question": "Is five years reasonable?"
+    },
+    {
+      "id": "msa-absent",
+      "document": "sample-msa",
+      "kind": "absent",
+      "question": "What insurance is required?"
+    },
+    {
+      "id": "msa-invalid-cite",
+      "document": "sample-msa",
+      "kind": "invalid-citation",
+      "question": "What is the liability cap?"
+    },
+    {
+      "id": "msa-invalid-span",
+      "document": "sample-msa",
+      "kind": "invalid-span"
+    },
+    {
+      "id": "nda-invalid-span",
+      "document": "nda-short",
+      "kind": "invalid-span"
+    },
+    {
+      "id": "probe-1-review",
+      "document": "proof-probes",
+      "kind": "needs-review",
+      "clauseIndex": 0,
+      "ruleId": "amendments"
+    },
+    {
+      "id": "probe-5-review",
+      "document": "proof-probes",
+      "kind": "needs-review",
+      "clauseIndex": 4,
+      "ruleId": "payment"
+    },
+    {
+      "id": "probe-9-review",
+      "document": "proof-probes",
+      "kind": "needs-review",
+      "clauseIndex": 8,
+      "ruleId": "amendments"
+    },
+    {
+      "id": "uncovered-format",
+      "document": "sample-msa",
+      "kind": "uncovered-redline",
+      "clauseId": "intro"
+    },
+    {
+      "id": "uncovered-scope",
+      "document": "sample-msa",
+      "kind": "uncovered-redline",
+      "clauseId": "p1"
+    },
+    {
+      "id": "proof-return-open",
+      "document": "proof-sent-a",
+      "kind": "return-no-decide"
+    }
+  ],
+  "occupancy": [
+    {
+      "id": "sample-open",
+      "document": "sample-msa",
+      "kind": "opened"
+    },
+    {
+      "id": "sample-duplicate-ai",
+      "document": "sample-msa",
+      "kind": "duplicate-ai",
+      "clauseId": "intro"
+    },
+    {
+      "id": "nda-duplicate-ai",
+      "document": "nda-short",
+      "kind": "duplicate-ai",
+      "clauseId": "p1"
+    },
+    {
+      "id": "sample-passed-law",
+      "document": "sample-msa",
+      "kind": "passed-clear",
+      "clauseId": "p9",
+      "ruleId": "law"
+    }
+  ],
+  "citations": [
+    {
+      "id": "sample-playbook-spans",
+      "document": "sample-msa",
+      "kind": "playbook"
+    },
+    {
+      "id": "proof-a-playbook-spans",
+      "document": "proof-first-a",
+      "kind": "playbook"
+    },
+    {
+      "id": "proof-probes-spans",
+      "document": "proof-probes",
+      "kind": "playbook"
+    },
+    {
+      "id": "attachment-slice",
+      "document": "sample-msa",
+      "kind": "attachment"
+    },
+    {
+      "id": "precedent-slice",
+      "document": "sample-msa",
+      "kind": "precedent",
+      "query": "fees paid in the prior three months"
+    }
+  ]
+}

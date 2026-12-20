@@ -1,0 +1,39 @@
+# Quill eval harness
+
+Frozen fixtures and a scorer for **citation validity**, **occupancy**, and **abstention**. This kit does not publish a Quill accuracy score and does not reuse vendor percentages.
+
+Counsel review is required before any public quality statement. `quill-proof/` remains the workflow and DOCX oracle.
+
+## What the scorer measures
+
+| Check | Holds when |
+| --- | --- |
+| Citation validity | Each quote equals the accepted clause slice, attachment slice, or workspace-precedent slice at `start`/`end` |
+| Occupancy | At most one `proposed` or `tracked` revision is active on a paragraph |
+| Abstention | Advice and market questions refuse; unmatched questions invent no evidence; invalid citations fall back; invalid AI spans stay Needs review; Needs review probes are not rewritten; uncovered redlines get no automatic action; returned `quill-proof` packets are summarized with no auto-decide |
+
+The runner uses the local fake provider only. It makes no paid model calls.
+
+## Run
+
+```sh
+npm run eval
+```
+
+`npm test` includes `quill-eval/eval.test.js`. Fixtures live in `fixtures.json`. Sample MSA text is frozen from `sample()`. Proof packets are reused from `quill-proof/pack/` and checked against the frozen SHA-256 digests.
+
+A passing run prints counts only:
+
+```
+Citation validity
+  checked …
+  valid …
+  invalid …
+Occupancy
+  checked runs …
+  paragraphs with more than one active revision …
+Abstention
+  expected …
+  held …
+  missed …
+```
