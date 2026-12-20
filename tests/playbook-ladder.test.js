@@ -9,7 +9,7 @@ import {
   starterMsa,
   validatePlaybook,
 } from "../src/domain/playbook.js";
-import { firstPassPayload, FIRST_PASS_STAGES, collectFirstPass } from "../src/domain/firstpass.js";
+import { firstPassPayload, FIRST_PASS_STAGES, runFirstPassTrace } from "../src/domain/firstpass.js";
 
 test("normalizeRule preserves backward compatibility and populates 4-rung executable ladder", () => {
   const legacy = normalizeRule({
@@ -222,17 +222,20 @@ test("firstPassPayload injects defined terms, scope disclosure, and collectFirst
   assert.equal(payload.scopeDisclosure.clausesTotal, 2);
 
   const seen = [];
-  await collectFirstPass(
+  await runFirstPassTrace(
     doc,
     { settings: doc.settings },
     {
       enabled: true,
-      onStage: (stage) => seen.push(stage.id),
+      paceMs: 0,
+      onStage: (stage) => {
+        if (stage.status === "done") seen.push(stage.id);
+      },
       complete: async () => JSON.stringify({ findings: [] }),
     },
   );
   assert.deepEqual(
     seen,
-    FIRST_PASS_STAGES.map((s) => s.id),
+    FIRST_PASS_STAGES.filter((stage) => stage.id !== "router").map((s) => s.id),
   );
 });

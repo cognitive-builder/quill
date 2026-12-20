@@ -944,6 +944,114 @@
   color: #8f3a1e;
   font-weight: 560;
 }
+.scopeDisclosure .scopeBlock {
+  margin-top: 8px;
+}
+.scopeDisclosure .scopeBlock b {
+  display: block;
+  font-size: 11px;
+  letter-spacing: 0.02em;
+  text-transform: uppercase;
+  color: var(--ink);
+}
+.scopeDisclosure ul {
+  margin: 4px 0 0;
+  padding-left: 16px;
+  max-height: 140px;
+  overflow: auto;
+}
+.scopeDisclosure li {
+  margin: 2px 0;
+  font-size: 11.5px;
+  color: var(--muted);
+}
+.scopeDisclosure q {
+  display: block;
+  margin-top: 2px;
+  color: var(--ink);
+}
+.firstPassTrace {
+  margin: 0 0 10px;
+  padding: 10px 12px;
+  border: 1px solid var(--line);
+  border-radius: 10px;
+  background: #f8fafc;
+}
+.firstPassTrace.compact {
+  margin: 8px 12px 0;
+  padding: 8px 10px;
+}
+.firstPassTrace.compact ol {
+  grid-template-columns: repeat(6, minmax(0, 1fr));
+  gap: 4px;
+}
+.firstPassTrace.compact li {
+  grid-template-columns: 18px 1fr;
+  gap: 4px;
+}
+.firstPassTrace.compact time {
+  display: none;
+}
+.firstPassTrace.compact .firstPassStep {
+  width: 18px;
+  height: 18px;
+  font-size: 10px;
+}
+@media (max-width: 1130px) {
+  .firstPassTrace.compact ol {
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+  }
+}
+.firstPassTrace h4 {
+  margin: 0;
+  font-size: 12px;
+  font-weight: 650;
+}
+.firstPassTrace ol {
+  list-style: none;
+  margin: 8px 0 0;
+  padding: 0;
+  display: grid;
+  gap: 6px;
+}
+.firstPassTrace li {
+  display: grid;
+  grid-template-columns: 22px 1fr auto;
+  gap: 8px;
+  align-items: start;
+  font-size: 12px;
+}
+.firstPassTrace li.pending {
+  opacity: 0.55;
+}
+.firstPassTrace li.running strong {
+  color: #2147c1;
+}
+.firstPassTrace li.done strong {
+  color: #17663a;
+}
+.firstPassStep {
+  width: 22px;
+  height: 22px;
+  border-radius: 999px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  background: #e8eefc;
+  font-size: 11px;
+  font-weight: 700;
+}
+.firstPassTrace small,
+.firstPassHint {
+  display: block;
+  color: var(--muted);
+  font-size: 11.5px;
+}
+.firstPassTrace time {
+  color: var(--muted);
+  font-size: 11px;
+  white-space: nowrap;
+}
 
 /* Layer 2: Risk Score Pills, Accept? Triage, Playbook Scorecard, Pre-flight Cover Email */
 .riskScorePill {

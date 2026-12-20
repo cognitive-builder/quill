@@ -34,6 +34,7 @@ import { postureLabel, reviewTriage } from "../domain/posture.js";
 import { valueSourceLabel } from "./insights-data.js";
 import { hiddenRedlines, reviewScopeLabel, scopeSettings } from "../domain/rounds.js";
 import { ReviewScope } from "./review-scope.jsx";
+import { FirstPassTrace, ScopeDisclosure } from "./first-pass.jsx";
 
 function Comment({ item }) {
   const { doc, focus, act, selected, role } = useDesk();
@@ -389,6 +390,7 @@ export default function Review() {
     modal,
     toast,
     risk: deskRisk,
+    firstPass,
   } = useDesk();
   const [resolved, resolve] = useState(false),
     [past, history] = useState(false);
@@ -410,7 +412,7 @@ export default function Review() {
     };
   }, [doc.id, doc.revision]);
   const hygiene = remoteHygiene || localHygiene;
-  const scopeDisclosure = useMemo(() => buildScopeDisclosure(doc), [doc]);
+  const scopeDisclosure = doc.scopeDisclosure || remoteHygiene?.scopeDisclosure || buildScopeDisclosure(doc);
   const hidden = useMemo(() => hiddenRedlines(doc), [doc]);
   const playbook = useMemo(() => doc.settings?.playbook || starterMsa(), [doc.settings?.playbook]);
   const risk = useMemo(
@@ -689,6 +691,7 @@ export default function Review() {
         </div>
       )}
       <div ref={list} className="cards">
+        <FirstPassTrace trace={firstPass || (doc.firstPassTrace ? { ...doc.firstPassTrace, status: "complete" } : null)} />
         {(checks || proposals || changes) && uncappedCitations.map((citation) => (
           <article key={citation.clauseId} className="checkCard high">
             <div className="line">
@@ -941,21 +944,7 @@ export default function Review() {
               ))}
             </section>
 
-            <section className="scopeDisclosure">
-              <h4>Scope disclosure</h4>
-              <p>
-                Inspected {scopeDisclosure.clausesInspected} of {scopeDisclosure.clausesTotal} paragraphs ·
-                Mode: {scopeDisclosure.reviewScopeMode.replace("_", " ")}
-                {scopeDisclosure.nativeOnlyClauses > 0
-                  ? ` · ${scopeDisclosure.nativeOnlyClauses} Word-only`
-                  : ""}
-              </p>
-              {scopeDisclosure.missingSchedules.length > 0 && (
-                <p className="scopeMissing">
-                  Referenced but not attached: {scopeDisclosure.missingSchedules.join(", ")}
-                </p>
-              )}
-            </section>
+            <ScopeDisclosure doc={doc} disclosure={scopeDisclosure} reveal={reveal} />
           </div>
         ) : (
           <>
@@ -1040,6 +1029,7 @@ export default function Review() {
             )}
           </>
         )}
+        {!checks && <ScopeDisclosure doc={doc} disclosure={scopeDisclosure} reveal={reveal} />}
       </div>
       {lastUndo.length > 0 && role !== "viewer" && (
         <div className="undoBar line">

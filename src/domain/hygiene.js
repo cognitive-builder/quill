@@ -201,6 +201,44 @@ export function checkHygiene(doc, { attachments = [] } = {}) {
   };
 }
 
+const EXHIBIT_HEADING =
+  /^(?:Exhibit|Schedule|Appendix|Annex)\s+[A-Z0-9]+(?:\.[0-9]+)?\b|^Data Processing Addendum\b/i;
+
+function headingForClause(clauses, index) {
+  for (let i = index; i >= 0; i--) {
+    if (clauses[i]?.kind === "heading" || clauses[i]?.kind === "title") return clauses[i].text;
+  }
+  return clauses[index]?.text || "";
+}
+
+function inspectedClause(doc, clause, index, scoped) {
+  if (clause.nativeOnly) return false;
+  if (doc.settings?.scope) return clause.id === doc.settings.scope;
+  if (scoped) return scoped.has(clause.id);
+  return true;
+}
+
+function evidenceSpan(doc, row, source) {
+  const clause = (doc.clauses || []).find((item) => item.id === row.clauseId);
+  const evidence = row.evidence || row;
+  const start = Number(evidence.start);
+  const end = Number(evidence.end);
+  const quote = evidence.quote || row.quote;
+  if (!clause || !Number.isInteger(start) || !Number.isInteger(end) || start < 0 || end <= start) return null;
+  if (end > clause.text.length) return null;
+  const actual = clause.text.slice(start, end);
+  if (quote && actual !== quote) return null;
+  return {
+    clauseId: clause.id,
+    paragraph: (doc.clauses || []).findIndex((item) => item.id === clause.id) + 1,
+    start,
+    end,
+    quote: actual,
+    source,
+    title: row.title || row.ruleId || source,
+  };
+}
+
 export function buildScopeDisclosure(
   doc,
   { aiEnabled = false, promptVersion = null, attachments = [] } = {},
@@ -210,11 +248,41 @@ export function buildScopeDisclosure(
   const mode = doc.settings?.scope ? "selection" : reviewScopeMode(doc.settings || {});
   const nativeOnlyClauses = clauses.filter((c) => c.nativeOnly).length;
   const scoped = scopedClauseIds(doc, doc.settings || {});
-  const inspectedClauses = doc.settings?.scope
-    ? 1
-    : scoped
-      ? clauses.filter((clause) => scoped.has(clause.id) && !clause.nativeOnly).length
-      : clauses.length - nativeOnlyClauses;
+  const clausesRead = [];
+  const exhibitsRead = [];
+  clauses.forEach((clause, index) => {
+    if (!inspectedClause(doc, clause, index, scoped)) return;
+    const label = headingForClause(clauses, index);
+    clausesRead.push({
+      id: clause.id,
+      kind: clause.kind,
+      paragraph: index + 1,
+      label: clause.kind === "p" ? label : clause.text,
+    });
+    if ((clause.kind === "heading" || clause.kind === "title" || EXHIBIT_HEADING.test(clause.text.trim()))
+      && EXHIBIT_HEADING.test(clause.text.trim())) {
+      exhibitsRead.push(clause.text.trim());
+    }
+  });
+  const inspectedClauses = clausesRead.length;
+
+  const seen = new Set();
+  const evidenceSpans = [];
+  const pushSpan = (row, source) => {
+    const span = evidenceSpan(doc, row, source);
+    if (!span) return;
+    const key = `${span.clauseId}:${span.start}:${span.end}:${span.quote}`;
+    if (seen.has(key)) return;
+    seen.add(key);
+    evidenceSpans.push(span);
+  };
+  for (const rule of doc.rules || []) {
+    if (rule.clauseId && rule.evidence) pushSpan(rule, rule.source === "ai" ? "ai" : "playbook");
+  }
+  for (const change of doc.changes || []) {
+    if (change.clauseId && change.evidence) pushSpan(change, change.source === "ai" ? "ai" : "playbook");
+  }
+  for (const issue of hygiene.issues || []) pushSpan(issue, "hygiene");
 
   return {
     revision: doc.revision || 1,
@@ -222,8 +290,11 @@ export function buildScopeDisclosure(
     clausesTotal: clauses.length,
     clausesInspected: Math.max(0, inspectedClauses),
     nativeOnlyClauses,
+    clausesRead,
+    exhibitsRead,
     referencedSchedules: hygiene.referencedSchedules,
     missingSchedules: hygiene.missingSchedules,
+    evidenceSpans,
     attachedContextFiles: [
       ...(doc.settings?.contextName ? [doc.settings.contextName] : []),
       ...(attachments || []).map((a) => a.name).filter(Boolean),

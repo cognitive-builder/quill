@@ -27,7 +27,11 @@ import { confirmedIntakeDoc, extractIntake } from "../domain/intake.js";
 import { defaultPdfOcr } from "../domain/ocr.js";
 import { readPdf } from "../domain/pdf.js";
 import { hiddenRedlines } from "../domain/rounds.js";
-import { collectFirstPass } from "../domain/firstpass.js";
+import {
+  finishApprovalRouter,
+  firstPassPaceMs,
+  runFirstPassTrace,
+} from "../domain/firstpass.js";
 import { buildPreflightProof, composeCoverEmail } from "../domain/handoff.js";
 import { lookupPrecedent, PRECEDENT_LABEL } from "../domain/precedent.js";
 import { extractDealMetrics, scoreDocumentRisk } from "../domain/risk.js";
@@ -1837,31 +1841,37 @@ export function createHandler(options) {
             linked.attachments,
           );
           const scoped = { ...action, settings };
-          const aiFindings = await run(async () => {
-            try {
-              return await collectFirstPass(current, scoped, {
-                enabled,
-                onStage: (stage) => emitProgress(id, stage),
-                complete: enabled
-                  ? (request) => complete(provider, request, { timeoutMs, secrets })
-                  : undefined,
-              });
-            } catch (error) {
-              if (!error?.firstPassFailed) throw error;
-              aiError = error.message;
-              return [];
-            }
-          });
-          // Recheck the source and permissions between distinct model calls.
-          const playbookFindings = await run(() => collectPlaybookFindings(current, playbook, settings, {
+          const paceMs = firstPassPaceMs();
+          const onStage = (stage) => emitProgress(id, stage);
+          const traced = await runFirstPassTrace(current, scoped, {
             enabled,
+            paceMs,
+            onStage,
+            attachments: linked.attachments,
+            playbook,
             complete: enabled
-              ? (request) =>
-                  complete(provider, { ...request, schema: playbookRunSchema }, { timeoutMs, secrets })
+              ? (request) => run(() => complete(provider, request, { timeoutMs, secrets }))
               : undefined,
-          }));
+            collectPlaybook: () =>
+              run(() => collectPlaybookFindings(current, playbook, settings, {
+                enabled,
+                complete: enabled
+                  ? (request) =>
+                      complete(provider, { ...request, schema: playbookRunSchema }, { timeoutMs, secrets })
+                  : undefined,
+              })),
+          });
+          if (traced.aiError) aiError = traced.aiError;
+          const aiFindings = traced.aiFindings || [];
+          const playbookFindings = traced.playbookFindings || [];
           const { aiFindings: _ignored, playbookFindings: _draft, attachments: _files, ...safe } = action;
-          nextAction = { ...safe, settings, aiFindings, playbookFindings };
+          nextAction = {
+            ...safe,
+            settings,
+            aiFindings,
+            playbookFindings,
+            firstPassStages: traced.stages || [],
+          };
           if (enabled) rememberUsage(user, "AI first pass", id, FIRST_PASS_VERSION);
         }
         const doc = ["import", "sample"].includes(nextAction.type)
@@ -1883,6 +1893,31 @@ export function createHandler(options) {
         // explicit evaluation must not make an earlier decision or link live again.
         if (doc.approvals?.length || ["approval", "signature"].includes(doc.lifecycle?.state)) {
           await refreshApprovalRoute(doc, evaluateApprovals(doc, approvalInputs(doc)));
+        }
+        if (nextAction.type === "run" || route === "/api/first-pass") {
+          const linked = loadLinkedProject(doc.id);
+          const aiEnabled = store.aiEnabled() && Boolean(provider);
+          const finished = await finishApprovalRouter(doc, {
+            paceMs: firstPassPaceMs(),
+            onStage: (stage) => emitProgress(id, stage),
+            stages: nextAction.firstPassStages || [],
+          });
+          doc.firstPassTrace = {
+            stages: finished.stages,
+            completedAt: new Date().toISOString(),
+            aiEnabled,
+          };
+          doc.scopeDisclosure = buildScopeDisclosure(doc, {
+            aiEnabled,
+            promptVersion: aiEnabled ? FIRST_PASS_VERSION : null,
+            attachments: linked.attachments,
+          });
+          emitProgress(id, {
+            id: "complete",
+            status: "complete",
+            stages: finished.stages,
+            disclosure: doc.scopeDisclosure,
+          });
         }
         save(doc, ["import", "sample"].includes(nextAction.type) ? user : null);
         store.log(user, `${nextAction.type} · v${doc.revision}`, doc.id);

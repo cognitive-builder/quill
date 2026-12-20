@@ -36,6 +36,7 @@ import { useNavigation } from "./navigation.js";
 import { Workspace, Sidebar } from "./workspace.jsx";
 import Assistant from "./assistant.jsx";
 import Review from "./panel.jsx";
+import { FirstPassTrace } from "./first-pass.jsx";
 import Dialogs from "./dialogs.jsx";
 import { readDocx } from "../domain/docx.js";
 import { starterMsa } from "../domain/playbook.js";
@@ -90,6 +91,7 @@ function App({ role = "owner", protectedMode = false, name: login, username, man
     [drawer, setDrawerOpen] = useState(false);
   const [connected, setConnected] = useState(false);
   const [remoteRisk, setRemoteRisk] = useState(null);
+  const [firstPass, setFirstPass] = useState(null);
   const [playbookDraft, setPlaybookDraft] = useState(null);
   const [wordSelection, setWordSelection] = useState(null);
   const [range, setRange] = useState(null);
@@ -300,11 +302,32 @@ function App({ role = "owner", protectedMode = false, name: login, username, man
     stream.addEventListener("update", (e) => {
       if (Number(e.data) > current.current?.revision) refresh(id).catch((e) => toast(e.message));
     });
+    stream.addEventListener("progress", (e) => {
+      const stage = JSON.parse(e.data);
+      if (stage.status === "complete") {
+        setFirstPass({
+          running: false,
+          status: "complete",
+          stages: stage.stages || [],
+          disclosure: stage.disclosure || null,
+        });
+        return;
+      }
+      setFirstPass((prev) => {
+        const stages = [...(prev?.stages || []).filter((item) => item.id !== stage.id), stage];
+        return { running: true, status: "running", stages };
+      });
+    });
     return () => stream.close();
   }, [id, name, requestedId, reviewing]);
   async function send(action) {
     const doc = current.current;
     try {
+      if (action.type === "run") {
+        show(null);
+        if (!word) setDrawer(true);
+        setFirstPass({ running: true, status: "running", stages: [] });
+      }
       const next = await response("/api/action" + url(doc.id), {
         method: "POST",
         headers: { "Content-Type": "application/json" },
@@ -317,9 +340,18 @@ function App({ role = "owner", protectedMode = false, name: login, username, man
         receive(next);
         if (!word && next.id !== doc.id) navigate("review", { id: next.id });
       }
+      if (action.type === "run") {
+        setFirstPass({
+          running: false,
+          status: "complete",
+          stages: next.firstPassTrace?.stages || [],
+          disclosure: next.scopeDisclosure || null,
+        });
+      }
       if (next.aiError) toast(next.aiError);
       return next;
     } catch (e) {
+      if (action.type === "run") setFirstPass(null);
       toast(e.message);
       refresh(doc.id).catch(() => {});
       throw e;
@@ -499,6 +531,7 @@ function App({ role = "owner", protectedMode = false, name: login, username, man
     find,
     upload: () => uploader.current.click(),
     connected,
+    firstPass,
     risk:
       remoteRisk ||
       (doc
@@ -936,6 +969,7 @@ function Manuscript() {
     role,
     setDrawer,
     risk,
+    firstPass,
   } = useDesk();
   const changes = new Map(doc.changes.filter(openChange).map((c) => [c.clauseId, c]));
   const comments = new Set(doc.comments.filter((c) => !c.resolved).map((c) => c.clauseId));
@@ -1016,6 +1050,12 @@ function Manuscript() {
           onClick={() => show({ type: "comment", clauseId: selected })}
         />
       </div>
+      {(firstPass || doc.firstPassTrace) && (
+        <FirstPassTrace
+          trace={firstPass || { ...doc.firstPassTrace, status: "complete" }}
+          compact
+        />
+      )}
       <div className="stage">
         <aside className="riskMinimap" aria-label="Risk minimap">
           {ticks.map((clause) => {

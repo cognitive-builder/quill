@@ -2,6 +2,7 @@ import { useState } from "react";
 import { RefreshCw, BookOpen, ArrowRight } from "lucide-react";
 import { useDesk, Modal, Diff, shortTime, response } from "./ui.jsx";
 import { PRECEDENT_LABEL } from "../domain/precedent.js";
+import { ScopeDisclosure } from "./first-pass.jsx";
 
 function Precedent({ clauseId, text }) {
   const { doc, role, act } = useDesk();
@@ -143,7 +144,7 @@ function Finding({ r }) {
   );
 }
 export function Rules() {
-  const { doc, show } = useDesk();
+  const { doc, show, reveal } = useDesk();
   const [filter, set] = useState("All");
   const outcomes = [...new Set(doc.rules.map((r) => r.outcome))];
   return (
@@ -164,6 +165,7 @@ export function Rules() {
           {doc.rules.length} results · A missing match does not prove a term is absent. Verify unresolved
           issues manually.
         </p>
+        <ScopeDisclosure doc={doc} reveal={reveal} />
         {doc.rules
           .filter((r) => filter === "All" || filter === r.outcome)
           .map((r, i) => (
