@@ -32,6 +32,12 @@ function Write({ comment }) {
   const [reason, why] = useState(modal.change?.reason || "");
   const [drafting, setDrafting] = useState(false);
   const userTyped = useRef(false);
+  const draftAbort = useRef(null);
+  const cancelDraft = () => {
+    draftAbort.current?.abort();
+    draftAbort.current = null;
+  };
+  useEffect(() => cancelDraft, []);
   const [revision] = useState(doc.revision);
   const [base] = useState(c?.text);
   const live = doc.changes.find((v) => v.clauseId === c?.id && ["tracked", "proposed"].includes(v.status));
@@ -48,6 +54,7 @@ function Write({ comment }) {
   const submit = async (e) => {
     e.preventDefault();
     if (blocked) return;
+    cancelDraft();
     const action = comment
       ? { type: "comment", text: value, audience }
       : { type: "propose", id: modal.change?.id, after: value, reason };
@@ -80,20 +87,27 @@ function Write({ comment }) {
                 const next = e.target.value;
                 setStyle(next);
                 setAudience(next === "counterparty" ? "external" : "internal");
+                cancelDraft();
+                if (userTyped.current) return;
+                const ctrl = new AbortController();
+                draftAbort.current = ctrl;
                 setDrafting(true);
                 try {
                   const draft = await response("/api/comment-draft?id=" + encodeURIComponent(doc.id), {
                     method: "POST",
                     headers: { "Content-Type": "application/json" },
                     body: JSON.stringify({ clauseId: c.id, style: next }),
+                    signal: ctrl.signal,
                   });
-                  if (draft?.text && !userTyped.current) set(draft.text);
-                  if (draft?.audience && !userTyped.current)
-                    setAudience(draft.audience === "external" ? "external" : "internal");
+                  if (!ctrl.signal.aborted && !userTyped.current) {
+                    if (draft?.text) set(draft.text);
+                    if (draft?.audience)
+                      setAudience(draft.audience === "external" ? "external" : "internal");
+                  }
                 } catch {
-                  /* Keep the current draft if the assistant is unavailable. */
+                  /* Keep the current draft if the assistant is unavailable or aborted. */
                 } finally {
-                  setDrafting(false);
+                  if (!ctrl.signal.aborted) setDrafting(false);
                 }
               }}
             >
@@ -116,19 +130,23 @@ function Write({ comment }) {
               onChange={async (e) => {
                 const next = e.target.value;
                 setAudience(next);
-                if (next === "internal") return;
+                cancelDraft();
+                if (next === "internal" || userTyped.current) return;
+                const ctrl = new AbortController();
+                draftAbort.current = ctrl;
                 setDrafting(true);
                 try {
                   const draft = await response("/api/comment-draft?id=" + encodeURIComponent(doc.id), {
                     method: "POST",
                     headers: { "Content-Type": "application/json" },
                     body: JSON.stringify({ clauseId: c.id, style: "counterparty" }),
+                    signal: ctrl.signal,
                   });
-                  if (draft?.text && !userTyped.current) set(draft.text);
+                  if (!ctrl.signal.aborted && !userTyped.current && draft?.text) set(draft.text);
                 } catch {
-                  if (!userTyped.current) set("");
+                  if (!ctrl.signal.aborted && !userTyped.current) set("");
                 } finally {
-                  setDrafting(false);
+                  if (!ctrl.signal.aborted) setDrafting(false);
                 }
               }}
             >
@@ -154,6 +172,7 @@ function Write({ comment }) {
             rows={comment ? 4 : 6}
             onChange={(e) => {
               userTyped.current = true;
+              cancelDraft();
               set(comment ? e.target.value : e.target.value.replace(/[\r\n]/g, " "));
             }}
             placeholder={
