@@ -83,10 +83,24 @@ for (const set of ["A", "B"]) {
     scope,
     selection: { clauseId: scope, quote, start, end: start + 2, revision: 1 },
   });
-  assert.equal(scoped.changes.filter((c) => c.status === "proposed").length, 1);
-  const selected = scoped.changes.find((c) => c.status === "proposed");
-  assert.equal(selected.clauseId, scope);
-  assert.equal(selected.after, text.replace(quote, "30"));
+  const payment = scoped.rules.find((row) => row.ruleId === "payment" && row.clauseId === scope);
+  assert.ok(payment, `${set} scoped payment finding`);
+  assert.equal(payment.evidence.quote, quote);
+  assert.equal(payment.after, text.replace(quote, "30"));
+  if (set === "A") {
+    assert.equal(scoped.changes.filter((c) => c.status === "proposed").length, 1);
+    const selected = scoped.changes.find((c) => c.status === "proposed");
+    assert.equal(selected.clauseId, scope);
+    assert.equal(selected.after, text.replace(quote, "30"));
+  } else {
+    // Client Balanced Fallback 1 is 20 days: Accept? triage, no automatic Standard redline.
+    assert.equal(payment.outcome, "Fallback acceptable");
+    assert.equal(payment.acceptCandidate, true);
+    assert.equal(
+      scoped.changes.filter((c) => c.status === "proposed" && c.ruleId === "payment").length,
+      0,
+    );
+  }
   await assert.rejects(prepareHandoff(scoped, "redline"), /Word/);
   console.log(set, "client cap + numeral-only scoped rule + table handoff blocked (not a Word test) ✓");
   let d = create("proof", await load("sent"));
