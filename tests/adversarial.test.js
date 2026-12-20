@@ -308,7 +308,7 @@ test("eval harness refuses empty fixtures and unbound NDA survival cites", async
   assert.equal(result.held, true, result.report);
 });
 
-test("fallback playbook findings propose preferred wording and comment templates stay internal", () => {
+test("fallback playbook findings stay Accept? triage and comment templates stay internal", () => {
   const book = validatePlaybook({
     name: "Pay",
     kind: "custom",
@@ -332,7 +332,10 @@ test("fallback playbook findings propose preferred wording and comment templates
   const ran = act(fallbackDoc, { type: "run", settings: { ...defaults, playbook: book, playbookId: "pay" } });
   const finding = ran.rules.find((row) => row.ruleId === "pb:pay-window");
   assert.equal(finding.outcome, "Fallback acceptable");
-  assert.ok(ran.changes.some((change) => change.ruleId === "pb:pay-window" && change.status === "proposed"));
+  assert.equal(
+    ran.changes.some((change) => change.ruleId === "pb:pay-window" && change.status === "proposed"),
+    false,
+  );
   assert.ok(ran.comments.some((note) => note.text === "Internal pay note" && note.audience === "internal"));
   assert.equal(
     ran.comments.some((note) => note.text === "Please extend payment." && note.audience === "external"),

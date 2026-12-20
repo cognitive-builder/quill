@@ -1,5 +1,6 @@
 import { claimedAdvice } from "./brief.js";
 import { adoptDefinedTerms, translateFindingTerms } from "./consistency.js";
+import { normalizeStyle, postureHint, postureLabel, walkAwayHit } from "./posture.js";
 import { analyze, defaults, ruleNames } from "./review.js";
 import { playbookGenerateSchema, playbookRunSchema, validateSchema } from "./model.js";
 import { PLAYBOOK_GENERATE_VERSION, PLAYBOOK_RUN_VERSION, playbookGenerateSystem, playbookRunSystem } from "./prompts.js";
@@ -585,6 +586,7 @@ function result(rule, clause, evidence, outcome, extra = {}) {
     comments: rule.comments,
     source: "playbook",
     playbookRule: true,
+    ...(outcome === "Fallback acceptable" ? { acceptCandidate: true } : {}),
   };
 }
 
@@ -633,7 +635,8 @@ export function evaluateRule(doc, rule, settings = {}) {
       after: preferred && preferred !== hit.clause.text ? preferred : hit.clause.text,
       fallback: hit.clause.text,
       preferred,
-      reason: `The contract meets the fallback ${rule.name.toLowerCase()} position.`,
+      acceptCandidate: true,
+      reason: `Counterparty wording already satisfies Fallback 1 for ${rule.name.toLowerCase()}. Accept it unless you choose to push to Standard.`,
     });
   }
   const related = relatedClause(clauses, rule);
@@ -647,11 +650,24 @@ export function evaluateRule(doc, rule, settings = {}) {
   });
 }
 
+function softenAuthoredLight(row, rule, settings) {
+  if (normalizeStyle(settings.style) !== "Light") return row;
+  if (rule.priority !== "Low" || row.outcome !== "Flagged") return row;
+  if (walkAwayHit(settings, rule.id, row.before)) return row;
+  return {
+    ...row,
+    outcome: "Passed",
+    after: row.before,
+    fallback: null,
+    reason: "Light posture leaves this low-priority point unchanged.",
+  };
+}
+
 export function evaluatePlaybook(doc, playbook, settings = {}, ruleId) {
   const book = validatePlaybook(playbook);
   return book.rules
     .filter((rule) => rule.enabled !== false && (!ruleId || rule.id === ruleId))
-    .map((rule) => translateFindingTerms(doc, evaluateRule(doc, rule, settings)));
+    .map((rule) => softenAuthoredLight(translateFindingTerms(doc, evaluateRule(doc, rule, settings)), rule, settings));
 }
 
 export function extraPlaybookRules(playbook) {
@@ -841,6 +857,9 @@ export async function collectPlaybookFindings(doc, playbook, settings, { enabled
       input: JSON.stringify({
         task: "playbook-run",
         party: settings.party,
+        style: settings.style,
+        posture: postureLabel(settings.style),
+        postureHint: postureHint(settings.style),
         rules: playbook.rules,
         clauses: doc.clauses.map(({ id, kind, text, nativeOnly }) => ({
           id,

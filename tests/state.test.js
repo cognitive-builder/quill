@@ -28,7 +28,8 @@ test("the guided review adapts to party, stance, instructions and jurisdiction",
     settings: { ...defaults, party: "Provider", style: "Firm", jurisdiction: "Delaware" },
   });
   assert.match(payment(provider).after, /seven \(7\)/);
-  assert.match(proposals(provider).find((c) => c.clauseId === "p9").after, /Delaware/);
+  assert.equal(provider.rules.find((row) => row.ruleId === "law").outcome, "Fallback acceptable");
+  assert.equal(proposals(provider).some((c) => c.clauseId === "p9"), false);
   const scoped = act(sample, { type: "run", settings: { ...defaults, scope: "p2", instructions: "Net 45" } });
   assert.match(payment(scoped).after, /forty-five \(45\)/);
   assert.equal(proposals(scoped).length, 6);

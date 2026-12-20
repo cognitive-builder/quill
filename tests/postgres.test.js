@@ -599,7 +599,7 @@ integration("lists, reminders and citation warnings skip version objects, with a
   bodies.length = 0;
   const { threads } = await call("assistant");
   const voice = threads[0].turns[0].evidence.find((c) => c.docId === "demo-voice");
-  assert.equal(voice.pendingStatus, "tracked");
+  assert.equal(voice.pendingStatus, undefined);
   assert.match(voice.quote, /60 days/);
   assert.deepEqual(bodies, [], "displaying history must not read every cited contract body");
 

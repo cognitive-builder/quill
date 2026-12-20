@@ -81,9 +81,12 @@ dialog:has(.guide) {
   grid-template-columns: 1fr 1fr;
 }
 .guideBasics {
-  grid-template-columns: 3fr 2fr;
+  grid-template-columns: 1fr;
   align-items: end;
   gap: 12px;
+}
+.guide [aria-label="Negotiation posture"] .choice {
+  margin-top: 7px;
 }
 .guideBasics .choice {
   margin-top: 7px;

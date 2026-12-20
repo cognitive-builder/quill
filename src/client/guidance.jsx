@@ -12,6 +12,7 @@ import {
 } from "lucide-react";
 import { Choice, Modal, response, shortTime, useDesk, word } from "./ui.jsx";
 import { defaults, parseInstructions, ruleNames } from "../domain/review.js";
+import { postureHint, postureLabel } from "../domain/posture.js";
 import { approverLabel, LADDER_RUNGS, normalizeLadder, previewReview, starterMsa } from "../domain/playbook.js";
 import { readDocx } from "../domain/docx.js";
 import { answerQuestion, buildBrief, detectParties } from "../domain/brief.js";
@@ -19,7 +20,6 @@ import { missingPlaybookTerms } from "../domain/redlines.js";
 import { definedTerms } from "../domain/projects.js";
 import "./guidance.css";
 
-const stance = { Light: "Light", Market: "Balanced", Firm: "Firm" };
 const roles = ["Client", "Provider"];
 const nameKey = (party) => (party === "Client" ? "clientName" : "providerName");
 
@@ -1015,7 +1015,7 @@ export function Settings() {
             )}
           </fieldset>
           <fieldset className="guideStack" disabled={!!busy}>
-            <legend>Who do you represent?</legend>
+            <legend>Which party do you represent?</legend>
             <div className="guideParties">
               {roles.map((party) => (
                 <button
@@ -1070,14 +1070,17 @@ export function Settings() {
               I confirm I represent {represented ? `${represented} (${s.party})` : `the ${s.party}`}.
             </label>
           </fieldset>
-          <fieldset className="guideBasics" disabled={!!busy}>
-            <div role="group" aria-label="Negotiation stance">
-              <b>Negotiation stance</b>
+          <fieldset className="guideStack" disabled={!!busy}>
+            <div role="group" aria-label="Negotiation posture">
+              <b>Negotiation posture</b>
               <Choice
-                value={stance[s.style]}
-                options={Object.values(stance)}
-                onChange={(value) => update({ style: value === "Balanced" ? "Market" : value })}
+                value={postureLabel(s.style)}
+                options={["Light", "Balanced", "Aggressive"]}
+                onChange={(value) =>
+                  update({ style: value === "Balanced" ? "Market" : value === "Aggressive" ? "Firm" : "Light" })
+                }
               />
+              <small>{postureHint(s.style)}</small>
             </div>
             <label>
               Governing law

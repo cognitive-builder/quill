@@ -30,6 +30,7 @@ import { checkConsistency } from "../domain/consistency.js";
 import { buildScopeDisclosure, checkHygiene } from "../domain/hygiene.js";
 import { computePlaybookScorecard, starterMsa } from "../domain/playbook.js";
 import { reviewFindings, scoreDocumentRisk } from "../domain/risk.js";
+import { postureLabel, reviewTriage } from "../domain/posture.js";
 import { riskBand, valueSourceLabel } from "./insights-data.js";
 import { hiddenRedlines } from "../domain/rounds.js";
 
@@ -412,9 +413,10 @@ export default function Review() {
     () => new Map(risk.clauseScores.filter((s) => s.changeId).map((s) => [s.changeId, s])),
     [risk],
   );
+  const triage = useMemo(() => reviewTriage(doc), [doc]);
   const checksCount = consistency.summary.total + hygiene.summary.total + risk.missingClauseHints.length + uncappedCitations.length;
   const tabs = {
-    Suggestions: suggestions.length,
+    Suggestions: suggestions.length + triage.acceptCount,
     Changes: tracked.length,
     Comments: threads.length,
     Checks: checksCount,
@@ -530,7 +532,7 @@ export default function Review() {
             <button
               className="deskSettings"
               aria-label="Review settings"
-              title="Confirm party, stance and scope"
+              title="Confirm party, posture and scope"
               onClick={() => show({ type: "settings" })}
             >
               <SlidersHorizontal size={16} />
@@ -544,7 +546,7 @@ export default function Review() {
         <button className="playbook" onClick={() => show({ type: "settings" })}>
           <BookOpen size={17} />
           {doc.settings.party}
-          <span className="tiny" /> {doc.settings.style === "Market" ? "Balanced" : doc.settings.style}
+          <span className="tiny" /> {postureLabel(doc.settings.style)}
           <span className="tiny" />{" "}
           {doc.settings.reviewScopeMode === "tracked_changes"
             ? "Tracked only"
@@ -840,10 +842,25 @@ export default function Review() {
                     />
                   </div>
                 )}
-                {risk.acceptCandidates.length > 0 && (
+                {triage.acceptCount > 0 && (
                   <div className="scorecardRow">
-                    <span className="acceptPill">{risk.acceptCandidates.length} Accept? candidate(s)</span>
+                    <span className="acceptPill">{triage.acceptCount} Accept? candidate{triage.acceptCount === 1 ? "" : "s"}</span>
                   </div>
+                )}
+                {triage.matchedCount > 0 && (
+                  <details className="matchedPlaybook">
+                    <summary>
+                      {triage.matchedCount} clause{triage.matchedCount === 1 ? "" : "s"}{" "}
+                      {triage.matchedCount === 1 ? "matches" : "match"} the playbook
+                    </summary>
+                    <ul>
+                      {triage.matched.map((finding) => (
+                        <li key={finding.id || `${finding.ruleId}-${finding.clauseId}`}>
+                          {finding.title} · {reference(doc, finding.clauseId)}
+                        </li>
+                      ))}
+                    </ul>
+                  </details>
                 )}
                 {risk.escalateEarly && (
                   <p className="scopeMissing">Escalate the flagged language for review.</p>
@@ -879,6 +896,31 @@ export default function Review() {
           </div>
         ) : (
           <>
+            {proposals && triage.acceptCount > 0 && (
+              <section className="acceptTriage" aria-label="Accept? triage">
+                {triage.accept.map((finding) => (
+                  <article className="acceptCard" key={finding.id || `${finding.ruleId}-${finding.clauseId}`}>
+                    <div className="line">
+                      <span className="acceptPill">Accept?</span>
+                      <button
+                        className="issueSource"
+                        onClick={() => reveal(finding)}
+                        title="Show exact evidence"
+                      >
+                        {reference(doc, finding.clauseId)} <ArrowUpRight size={14} />
+                      </button>
+                    </div>
+                    <strong>{finding.title}</strong>
+                    <p>{finding.reason}</p>
+                    {role !== "viewer" && finding.after && finding.after !== finding.before && (
+                      <button className="outline" onClick={() => propose(finding.clauseId)}>
+                        Propose Standard
+                      </button>
+                    )}
+                  </article>
+                ))}
+              </section>
+            )}
             {items.map((c, i) =>
               tab === "Comments" ? (
                 <Comment key={c.id} item={c} />
@@ -892,7 +934,24 @@ export default function Review() {
                 />
               ),
             )}
-            {!items.length && (
+            {proposals && triage.matchedCount > 0 && (
+              <details className="matchedPlaybook">
+                <summary>
+                  {triage.matchedCount} clause{triage.matchedCount === 1 ? "" : "s"}{" "}
+                  {triage.matchedCount === 1 ? "matches" : "match"} the playbook
+                </summary>
+                <ul>
+                  {triage.matched.map((finding) => (
+                    <li key={finding.id || `${finding.ruleId}-${finding.clauseId}`}>
+                      <button className="issueSource" onClick={() => reveal(finding)}>
+                        {finding.title} · {reference(doc, finding.clauseId)}
+                      </button>
+                    </li>
+                  ))}
+                </ul>
+              </details>
+            )}
+            {!items.length && !(proposals && (triage.acceptCount || triage.matchedCount)) && (
               <div className="empty">
                 <ShieldCheck size={30} />
                 <h3>
