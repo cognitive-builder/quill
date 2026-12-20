@@ -268,17 +268,39 @@ export function claimedAdvice(source, value) {
   return recommendation.test(text) && !recommendation.test(String(source || ""));
 }
 
-// A provider can rank retrieved evidence, not assert a conclusion. Validate
-// the entire span (including qualifiers), and render from the source. Even a
-// verbatim substring can say the opposite of the paragraph it came from.
+// A provider can rank retrieved evidence, not assert a conclusion. Accept a
+// citation when the quote is an exact slice of the accepted text supplied for
+// that clause, even if the model returns a shorter start/end than the supplied
+// span. Prefer the model's offsets when they match the quote. If they do not,
+// accept only when that quote occurs once in the supplied span, so the slice
+// is unambiguous. Render from the source so qualifiers stay visible. Reject a
+// paraphrase, pending or tracked wording, another clause, unmatched offsets
+// for a non-unique quote, and a quote that is not found in the supplied span.
+function offsetsMatchQuote(span, citation) {
+  const { start, end, quote } = citation;
+  return Number.isInteger(start) && Number.isInteger(end) && start >= span.start && end <= span.end &&
+    start < end && end - start === quote.length &&
+    span.quote.slice(start - span.start, end - span.start) === quote;
+}
+
+function uniqueQuoteInSpan(span, quote) {
+  const first = span.quote.indexOf(quote);
+  return first >= 0 && first === span.quote.lastIndexOf(quote);
+}
+
+function suppliedSlice(span, citation) {
+  if (!citation || span.clauseId !== citation.clauseId) return false;
+  const { quote } = citation;
+  if (typeof quote !== "string" || !quote || !span.quote.includes(quote)) return false;
+  return offsetsMatchQuote(span, citation) || uniqueQuoteInSpan(span, quote);
+}
+
 export function selectedSpan(output, spans) {
   const { answer, citations } = output || {};
   if (typeof answer !== "string" || !answer.trim() || !Array.isArray(citations) || citations.length !== 1) return -1;
   const [citation] = citations;
-  return spans.findIndex((span) =>
-    span.clauseId === citation?.clauseId && span.start === citation.start && span.end === citation.end &&
-    span.quote === citation.quote && span.quote.trim() === answer.trim(),
-  );
+  if (typeof citation?.quote !== "string" || citation.quote.trim() !== answer.trim()) return -1;
+  return spans.findIndex((span) => suppliedSlice(span, citation));
 }
 
 export function locateCitation(doc, citation) {

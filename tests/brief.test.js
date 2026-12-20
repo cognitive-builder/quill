@@ -1,7 +1,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import { sample } from "../src/domain/review.js";
-import { answerQuestion, assistBrief, buildBrief, detectParties, validateCitations } from "../src/domain/brief.js";
+import { answerQuestion, assistBrief, buildBrief, detectParties, selectedSpan, validateCitations } from "../src/domain/brief.js";
 import { missingPlaybookTerms } from "../src/domain/redlines.js";
 import { complete, fakeProvider, briefSchema } from "../src/domain/model.js";
 import { briefSystem } from "../src/domain/prompts.js";
@@ -113,24 +113,109 @@ test("a model cannot trim a negation or exception, or drop a competing provision
   ];
   const source = { revision: 1, clauses: paragraphs.map((text, i) => ({ id: String(i), text })) };
   const question = "What are the renewal terms?";
-  for (const complete of [
-    ({ spans }) => ({ answer: "Provider shall renew automatically.", citations: [spans[0]] }),
-    ({ spans }) => {
+  const paraphrased = await assistBrief(source, question, {
+    enabled: true,
+    complete: ({ spans }) => ({ answer: "Provider shall renew automatically.", citations: [spans[0]] }),
+  });
+  assert.equal(paraphrased.source, "fallback");
+  assert.deepEqual(paraphrased.evidence.map((item) => item.quote), paragraphs);
+  const shortened = await assistBrief(source, question, {
+    enabled: true,
+    complete: ({ spans }) => {
       const quote = "renew automatically";
       const start = spans[0].quote.indexOf(quote);
       return { answer: quote, citations: [{ clauseId: "0", quote, start, end: start + quote.length }] };
     },
-  ]) {
-    const answer = await assistBrief(source, question, { enabled: true, complete });
-    assert.equal(answer.source, "fallback");
-    assert.deepEqual(answer.evidence.map((item) => item.quote), paragraphs);
-  }
+  });
+  assert.equal(shortened.source, "ai");
+  assert.deepEqual(shortened.evidence.map((item) => item.quote), paragraphs);
+  assert.match(shortened.evidence[0].quote, /shall not renew automatically/);
   const ranked = await assistBrief(source, question, {
     enabled: true, complete: ({ spans }) => ({ answer: spans[1].quote, citations: [spans[1]] }),
   });
   assert.equal(ranked.source, "ai");
   assert.deepEqual(ranked.evidence.map((item) => item.quote), paragraphs.toReversed());
   assert.match(ranked.message, /conflict/);
+});
+
+test("assist accepts an exact shorter citation and still rejects unverified wording", async () => {
+  const payment = doc.clauses.find((clause) => clause.id === "p2").text;
+  const due = "Client shall pay all undisputed invoices within fifteen (15) days of receipt.";
+  const pending = payment.replace("fifteen (15)", "thirty (30)");
+  const question = "When are undisputed invoices due?";
+  const local = answerQuestion(doc, question);
+  assert.equal(local.evidence[0].clauseId, "p2");
+  assert.equal(local.evidence[0].quote, payment);
+
+  const shorter = await assistBrief(doc, question, {
+    enabled: true,
+    complete: ({ spans }) => {
+      const span = spans.find((item) => item.clauseId === "p2");
+      const start = span.quote.indexOf(due);
+      return { answer: due, citations: [{ clauseId: "p2", start, end: start + due.length, quote: due }] };
+    },
+  });
+  assert.equal(shorter.source, "ai");
+  assert.equal(shorter.generated, true);
+  assert.equal(shorter.evidence[0].quote, payment);
+  assert.match(shorter.evidence[0].quote, /fifteen \(15\) days/);
+  assert.doesNotMatch(JSON.stringify(shorter), /thirty \(30\)/);
+
+  const full = await assistBrief(doc, question, {
+    enabled: true,
+    complete: ({ spans }) => ({ answer: spans[0].quote, citations: [spans[0]] }),
+  });
+  assert.equal(full.source, "ai");
+  assert.equal(full.evidence[0].quote, payment);
+
+  const liability = doc.clauses.find((clause) => clause.id === "p6").text;
+  for (const complete of [
+    () => ({
+      answer: "Undisputed invoices are payable within fifteen days.",
+      citations: [{
+        clauseId: "p2", start: 0, end: 52,
+        quote: "Undisputed invoices are payable within fifteen days.",
+      }],
+    }),
+    () => ({
+      answer: pending,
+      citations: [{ clauseId: "p2", start: 0, end: pending.length, quote: pending }],
+    }),
+    () => ({
+      answer: liability,
+      citations: [{ clauseId: "p6", start: 0, end: liability.length, quote: liability }],
+    }),
+    () => ({
+      answer: "Invoices are due on receipt.",
+      citations: [{ clauseId: "p2", start: 0, end: 28, quote: "Invoices are due on receipt." }],
+    }),
+    () => ({
+      answer: "in",
+      citations: [{ clauseId: "p2", start: 0, end: 4, quote: "in" }],
+    }),
+  ]) {
+    const rejected = await assistBrief(doc, question, { enabled: true, complete });
+    assert.equal(rejected.source, "fallback");
+    assert.equal(rejected.generated, false);
+    assert.deepEqual(rejected.evidence.map((item) => item.quote), local.evidence.map((item) => item.quote));
+    assert.doesNotMatch(JSON.stringify(rejected.evidence), /thirty \(30\)/);
+  }
+
+  const miscounted = await assistBrief(doc, question, {
+    enabled: true,
+    complete: () => ({
+      answer: due,
+      citations: [{ clauseId: "p2", start: 0, end: due.length + 2, quote: due }],
+    }),
+  });
+  assert.equal(miscounted.source, "ai");
+  assert.equal(miscounted.evidence[0].quote, payment);
+
+  const spans = local.evidence.map(({ clauseId, heading, paragraph, quote, start, end }) => ({
+    clauseId, heading, paragraph, quote, start, end,
+  }));
+  assert.ok(selectedSpan({ answer: due, citations: [{ clauseId: "p2", start: 0, end: due.length, quote: due }] }, spans) >= 0);
+  assert.equal(selectedSpan({ answer: payment, citations: [spans[0]] }, spans), 0);
 });
 
 test("renewal questions cite the renewal clause, not a fee paragraph that only names the initial term", () => {
