@@ -22,7 +22,7 @@ import {
   Trash2,
   X,
 } from "lucide-react";
-import { Icon, response, useDesk } from "./ui.jsx";
+import { Diff, Icon, openChange, response, useDesk } from "./ui.jsx";
 import "./assistant.css";
 
 const scopes = {
@@ -198,7 +198,7 @@ function AnswerMode({ ai, busy, configure, open, toggle }) {
 }
 
 function Evidence({ item, number }) {
-  const { openDoc } = useDesk();
+  const { doc, openDoc } = useDesk();
   const title = item.title || item.docId;
   if (item.attachmentId)
     return (
@@ -214,19 +214,49 @@ function Evidence({ item, number }) {
         <blockquote>{item.quote}</blockquote>
       </details>
     );
+  // Derive pending edits from the current review, never from the model or
+  // saved answer. A partial selection must not expand into a full clause.
+  const currentDoc = item.docId === doc.id;
+  const stale = currentDoc && item.revision !== doc.revision;
+  const pending =
+    currentDoc &&
+    !stale &&
+    doc.changes.find((change) => change.clauseId === item.clauseId && openChange(change));
+  const showDiff =
+    pending &&
+    pending.before === item.quote &&
+    pending.after !== item.quote &&
+    pending.after?.length <= 4000 &&
+    doc.clauses.some((c) => c.id === item.clauseId && c.text === item.quote);
   return (
-    <button
-      className="aqSource"
-      onClick={() => openDoc(item.docId, item)}
-      title="Show exact quote in Review Desk"
-    >
-      <span>
-        <b>{number}</b>{" "}
-        {[title, item.heading, item.paragraph && `¶ ${item.paragraph}`].filter(Boolean).join(" · ")}{" "}
-        <ArrowUpRight />
-      </span>
-      <span className="aqQuote">{item.quote}</span>
-    </button>
+    <>
+      <button
+        className="aqSource"
+        onClick={() => openDoc(item.docId, item, { keepConversation: true })}
+        title="Show exact quote in Review Desk"
+      >
+        <span>
+          <b>{number}</b>{" "}
+          {[title, item.heading, item.paragraph && `¶ ${item.paragraph}`].filter(Boolean).join(" · ")}{" "}
+          <ArrowUpRight />
+        </span>
+        <small>
+          Accepted text{item.revision && ` · v${item.revision}`}
+          {stale && ` · Now v${doc.revision}. Ask again to refresh.`}
+        </small>
+        <span className="aqQuote">{item.quote}</span>
+      </button>
+      {pending && (
+        <div className="aqPending">
+          <strong>{pending.status === "tracked" ? "Tracked edit" : "Proposed edit"} · Not accepted</strong>
+          {showDiff ? (
+            <Diff before={pending.before} after={pending.after} brief />
+          ) : (
+            "The answer excludes a pending edit to this paragraph."
+          )}
+        </div>
+      )}
+    </>
   );
 }
 

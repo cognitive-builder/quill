@@ -108,9 +108,13 @@ export function localAnswer({ doc, docs, clause, file, question, history }) {
   } else if (evidence.length) {
     const headings = [...new Set(evidence.map((span) => span.heading).filter(Boolean))];
     const quote = evidence[0].quote;
-    message = summary.test(question) && headings.length > 1
-      ? `Key provisions to check: ${headings.join(" · ")}.`
-      : `Closest wording${file ? " in the attachment" : ""}: “${quote.length > 500 ? quote.slice(0, 500) + "…" : quote}”`;
+    const cap = !file && /\bliability\b/i.test(question) && /\b(?:caps?|limits?)\b/i.test(question) &&
+      quote.split(/(?<=[.!?])\s+/).find((sentence) =>
+        sentence.length <= 500 && /\bliability\b.*\b(?:shall not exceed|is capped at|is limited to)\b/i.test(sentence),
+      );
+    if (cap) message = `Liability cap (accepted text): “${cap}” Check the cited paragraph for exceptions.`;
+    else if (summary.test(question) && headings.length > 1) message = `Key provisions to check: ${headings.join(" · ")}.`;
+    else message = `${file ? "Attachment" : "Accepted text"}: “${quote.length > 500 ? quote.slice(0, 500) + "…" : quote}”`;
   }
   return { ...local, message, evidence };
 }

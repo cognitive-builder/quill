@@ -79,6 +79,23 @@ test("local history follows up using current accepted text, orders by last activ
   await assert.rejects(call({ ...ask, threadId: first.id }), { status: 404 });
 });
 
+test("local cap answers quote the accepted sentence, retaining exceptions in the full source", async () => {
+  const { a, call } = fixture();
+  const paragraph = a.clauses.find((c) => c.id === "p6");
+  const sentence = "Total liability shall not exceed the preceding three (3) months of fees.";
+  paragraph.text = `${sentence} This does not apply to fraud or willful misconduct.`;
+  a.changes = [{
+    clauseId: paragraph.id, status: "proposed", before: paragraph.text,
+    after: paragraph.text.replace("three (3)", "twelve (12)"),
+  }];
+  const turn = latest(await call(ask));
+  assert.equal(turn.message, `Liability cap (accepted text): “${sentence}” Check the cited paragraph for exceptions.`);
+  assert.equal(turn.evidence[0].quote, paragraph.text);
+  assert.doesNotMatch(JSON.stringify(await call()), /twelve \(12\)/);
+  const exceptions = latest(await call({ ...ask, question: "What exceptions to liability apply?" }));
+  assert.match(exceptions.message, /fraud or willful misconduct/);
+});
+
 test("protected conversations belong to usernames; demo history is shared", async () => {
   const { call } = fixture();
   const [thread] = (await call({ ...ask, owner: bob.username })).threads;

@@ -18,6 +18,7 @@ import {
   PenLine,
   ScanText,
   Search,
+  Sparkles,
   X,
   Eye,
   Check,
@@ -82,7 +83,7 @@ function App({ role = "owner", protectedMode = false, name: login, manageAccess 
     [visible, toggle] = useState(innerWidth > 1130);
   const [markup, setMarkup] = useState("All markup"),
     [zoom, setZoom] = useState(100),
-    [drawer, setDrawer] = useState(false);
+    [drawer, setDrawerOpen] = useState(false);
   const [connected, setConnected] = useState(false);
   const [playbookDraft, setPlaybookDraft] = useState(null);
   const [wordSelection, setWordSelection] = useState(null);
@@ -98,6 +99,10 @@ function App({ role = "owner", protectedMode = false, name: login, manageAccess 
   const [assistantThread, setAssistantThread] = useState("");
   const reviewing = !word && route.view === "review";
   const requestedId = word ? id : route.id || id;
+  function setDrawer(open) {
+    if (open) setAssistantOpen(false);
+    setDrawerOpen(open);
+  }
   function toast(message) {
     clearTimeout(timer.current);
     setNotice(message);
@@ -208,9 +213,11 @@ function App({ role = "owner", protectedMode = false, name: login, manageAccess 
   }, [reviewing]);
   useEffect(() => {
     setNavOpen(false);
-    if (route.view === "assistant") setAssistantOpen(false);
     if (reviewing && doc) document.title = doc.title + " · Quill";
   }, [route, doc?.title]);
+  useEffect(() => {
+    if (!reviewing) setAssistantOpen(false);
+  }, [route.view]);
   useEffect(() => {
     if (word || !route.id || current.current?.id === requestedId) return;
     const controller = new AbortController();
@@ -345,10 +352,12 @@ function App({ role = "owner", protectedMode = false, name: login, manageAccess 
     }
     show({ type: "edit", clauseId, change: c });
   }
-  async function openDoc(docId, citation) {
+  async function openDoc(docId, citation, { keepConversation = false } = {}) {
     if (bridge.current) return toast("Disconnect Word before switching documents.");
     if (!word) {
-      setAssistantOpen(false);
+      // On desktop the conversation stays next to the highlighted source.
+      // On a phone, dismiss the sheet to make the source readable.
+      setAssistantOpen(keepConversation && innerWidth > 835);
       citationRef.current = citation?.quote ? { ...citation, docId } : null;
       navigate("review", { id: docId, clause: citation?.clauseId });
       return;
@@ -378,7 +387,10 @@ function App({ role = "owner", protectedMode = false, name: login, manageAccess 
     setAssistantOpen,
     assistantThread,
     setAssistantThread,
-    ask: () => setAssistantOpen(!assistantOpen),
+    ask: () => {
+      setDrawer(false);
+      setAssistantOpen(!assistantOpen);
+    },
     act,
     name,
     setName,
@@ -480,19 +492,26 @@ function App({ role = "owner", protectedMode = false, name: login, manageAccess 
               </>
             )}
             <Manuscript />
-            {drawer && (
-              <button className="scrim" onClick={() => setDrawer(false)} aria-label="Close review" />
+            {(drawer || assistantOpen) && (
+              <button
+                className="scrim"
+                aria-label="Close side panel"
+                onClick={() => {
+                  setDrawer(false);
+                  setAssistantOpen(false);
+                }}
+              />
             )}
             <Split side="panel" />
-            <div className={"reviewWrap " + (drawer ? "open" : "")}>
-              <Review />
+            <div className={"reviewWrap " + (drawer || assistantOpen ? "open" : "")}>
+              {assistantOpen ? <Assistant panel /> : <Review />}
             </div>
           </main>
         </div>
       ) : (
         <Workspace />
       )}
-      {!word && route.view !== "assistant" && assistantOpen && <Assistant panel />}
+      {!word && !reviewing && route.view !== "assistant" && assistantOpen && <Assistant panel />}
       {modal && <Dialogs key={modal.type} />}
       {notice && !modal && (
         <div className="toast" role="status">
@@ -584,6 +603,7 @@ function Header() {
     upload,
     navigate,
     setNavOpen,
+    ask,
   } = useDesk();
   return (
     <header>
@@ -660,6 +680,7 @@ function Header() {
         label="Workspace navigation"
         onClick={() => setNavOpen(true)}
       />
+      <Icon icon={Sparkles} className="wsMenuBtn" label="Ask Quill" onClick={ask} />
       <button className="version" onClick={() => show({ type: "history" })}>
         v{doc.revision}
         <ChevronDown size={12} />
