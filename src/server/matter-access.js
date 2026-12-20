@@ -115,6 +115,19 @@ export function withMatterAccess(store, actor, callback) {
   return state.context.run({ actor, hidden, version: state.version }, callback);
 }
 
+// A second process can change the ACL or join a project to a restricted
+// matter without touching this process's in-memory version counters.
+export function recheckMatterAccess(store, actor) {
+  if (!store.protectedMode || actor.role === "owner") return;
+  const state = installed.get(store);
+  const scope = state?.context.getStore();
+  permit(scope && scope.actor.username === actor.username);
+  const current = withMatterAccess(store, actor, () => state.context.getStore().hidden);
+  check(scope.version === state.version && scope.hidden.size === current.size &&
+    [...current].every((id) => scope.hidden.has(id)), "Access changed. Refresh and try again.", 409);
+  delete scope.projects;
+}
+
 // Call before dispatch. Global timer operations require their own owner
 // check, unlike scoped reads/updates on the shared obligations endpoint.
 export function checkMatterRoute(store, actor, route) {

@@ -1,4 +1,6 @@
 import { randomUUID } from "node:crypto";
+import { AsyncLocalStorage } from "node:async_hooks";
+import { isDeepStrictEqual } from "node:util";
 import fs from "node:fs";
 import path from "node:path";
 import pg from "pg";
@@ -45,6 +47,12 @@ export async function migrate(pool) {
 // and immutable document references synchronously, loading bodies only on use.
 // A transaction-scoped tenant lock serializes revision checks across processes.
 class PostgresStorage {
+  context = new AsyncLocalStorage();
+
+  get tx() {
+    return this.context.getStore();
+  }
+
   constructor(store, pool, tenantId) {
     this.store = store;
     this.pool = pool;
@@ -54,14 +62,10 @@ class PostgresStorage {
     this.obligations = store.collectionFile("obligations");
   }
 
-  async transaction(action, { initialize = false, reservation } = {}) {
-    const client = await this.pool.connect();
-    const tenant = this.tenantId;
-    const store = this.store;
-    let committed = false;
-    let committing = false;
+  async transaction(action, options = {}) {
     const tx = {
-      client,
+      options,
+      client: null,
       entries: new Map(),
       dirty: new Set(),
       created: [],
@@ -69,62 +73,111 @@ class PostgresStorage {
       events: [],
       after: [],
     };
-    try {
-      await client.query("BEGIN");
-      await client.query("SELECT set_config('quill.tenant_id', $1, true)", [tenant]);
-      await client.query("SELECT pg_advisory_xact_lock(hashtextextended($1, 0))", [tenant]);
-      this.tx = tx;
-      const result = await client.query("SELECT protected FROM quill_tenants WHERE tenant_id=$1", [tenant]);
-      if (initialize && !result.rowCount) {
-        // Reserve the identity before import. On an interrupted COMMIT the next
-        // startup can check for this tenant under the same database lock.
-        if (reservation) fs.writeFileSync(reservation, tenant, { flag: "wx", mode: 0o600, flush: true });
-        await client.query("INSERT INTO quill_tenants(tenant_id,protected) VALUES ($1,$2)", [
-          tenant,
-          store.protectedMode,
-        ]);
-        this.importWorkspace();
-      } else {
-        check(!reservation, "Workspace already registered. Restore its original PostgreSQL marker.");
-        check(result.rows[0]?.protected === store.protectedMode, "Workspace not found in this database.");
-        await this.loadCatalog();
-      }
-      const stored = await client.query(
-        "SELECT payload FROM quill_workflow_events WHERE tenant_id=$1 ORDER BY sequence",
-        [tenant],
-      );
-      tx.runtime = registerClmWorkflows(
-        new LocalDurableRuntime({
-          journal: {
-            events: [...stored.rows.map((r) => store.decode("workflow-event", r.payload)), ...tx.events],
-            append: (event) => tx.events.push(event),
-          },
-        }),
-      );
-      if (store.protectedMode) store.meta = store.read("access.enc");
-      else store.ai = store.readAiFile();
-      const value = await action();
-      await this.flush();
-      committing = true;
-      await client.query("COMMIT");
-      committed = true;
-      for (const callback of tx.after) callback();
-      return value;
-    } catch (error) {
-      if (!committed) await client.query("ROLLBACK");
-      throw error;
-    } finally {
-      if (this.tx === tx) this.tx = null;
-      client.release();
-      // On uncertain COMMIT retain both objects; never remove a live document.
-      for (const file of committed ? tx.retired : committing ? [] : tx.created) {
-        try {
-          fs.rmSync(file, { force: true });
-        } catch {
-          console.error("Quill could not remove an unreferenced document object.");
+    const value = await this.context.run(tx, async () => {
+      let committing = false;
+      let committed = false;
+      try {
+        await this.begin();
+        const result = await action();
+        await this.flush();
+        committing = true;
+        await tx.client.query("COMMIT");
+        committed = true;
+        return result;
+      } finally {
+        if (committed) tx.client.release();
+        else await this.rollback();
+        tx.client = null;
+        // On uncertain COMMIT retain both objects; never remove a live document.
+        for (const file of committed ? tx.retired : committing ? [] : tx.created) {
+          try {
+            fs.rmSync(file, { force: true });
+          } catch {
+            console.error("Quill could not remove an unreferenced document object.");
+          }
         }
       }
+    });
+    // In particular, webhook delivery must never hold a tenant lock or send
+    // an event for a business transaction that ultimately rolls back.
+    for (const callback of tx.after) await callback();
+    return value;
+  }
+
+  async begin() {
+    const { tx, store, tenantId: tenant } = this;
+    const { initialize, reservation, lazyRuntime } = tx.options;
+    const client = await this.pool.connect();
+    tx.client = client;
+    await client.query("BEGIN");
+    await client.query("SELECT set_config('quill.tenant_id', $1, true)", [tenant]);
+    await client.query("SELECT pg_advisory_xact_lock(hashtextextended($1, 0))", [tenant]);
+    const result = await client.query("SELECT protected FROM quill_tenants WHERE tenant_id=$1", [tenant]);
+    if (initialize && !result.rowCount) {
+      // On an interrupted COMMIT startup can check the reserved identity
+      // under the same database lock.
+      if (reservation) fs.writeFileSync(reservation, tenant, { flag: "wx", mode: 0o600, flush: true });
+      await client.query("INSERT INTO quill_tenants(tenant_id,protected) VALUES ($1,$2)", [
+        tenant, store.protectedMode,
+      ]);
+      this.importWorkspace();
+    } else {
+      check(!reservation, "Workspace already registered. Restore its original PostgreSQL marker.");
+      check(result.rows[0]?.protected === store.protectedMode, "Workspace not found in this database.");
+      await this.loadCatalog();
     }
+    // Reopening a snapshot can occur inside a scoped reviewer request. Load
+    // the server's account record through the adapter, never the HTTP view.
+    if (store.protectedMode) store.meta = this.read("access.enc");
+    else store.ai = store.readAiFile();
+    if (!lazyRuntime) await this.workflowRuntime();
+  }
+
+  async rollback() {
+    const { client } = this.tx;
+    if (!client) return;
+    this.tx.client = null;
+    try {
+      await client.query("ROLLBACK");
+      client.release();
+    } catch (error) {
+      client.release(error);
+      throw error;
+    }
+  }
+
+  // Only a read phase may be suspended. Work receives captured, in-memory
+  // inputs, never a live catalog. Callers must reauthorize and compare the
+  // inputs after resuming, before accepting even a local fallback.
+  async outsideTransaction(work) {
+    const { tx } = this;
+    check(tx?.client && tx.options.lazyRuntime && !tx.runtime && !tx.options.initialize &&
+      !tx.dirty.size && !tx.events.length && !tx.after.length,
+      "Cannot release a transaction with pending work.", 500);
+    await this.rollback();
+    tx.entries.clear();
+    tx.obligations = null;
+    try {
+      return await this.context.run(null, work);
+    } finally {
+      await this.begin();
+    }
+  }
+
+  async workflowRuntime() {
+    const { tx, store } = this;
+    if (tx.runtime) return tx.runtime;
+    const stored = await tx.client.query(
+      "SELECT payload FROM quill_workflow_events WHERE tenant_id=$1 ORDER BY sequence",
+      [this.tenantId],
+    );
+    tx.runtime = registerClmWorkflows(new LocalDurableRuntime({
+      journal: {
+        events: [...stored.rows.map((r) => store.decode("workflow-event", r.payload)), ...tx.events],
+        append: (event) => tx.events.push(event),
+      },
+    }));
+    return tx.runtime;
   }
 
   importWorkspace() {
@@ -152,37 +205,56 @@ class PostgresStorage {
 
   async loadCatalog() {
     const { store, tx, tenantId } = this;
-    const rows = async (sql) => (await tx.client.query(sql, [tenantId])).rows;
-    for (const row of await rows("SELECT * FROM quill_records WHERE tenant_id=$1")) {
+    const { recordsOnly, documentId, includeObligations = true } = tx.options;
+    const rows = async (sql, ...args) => (await tx.client.query(sql, [tenantId, ...args])).rows;
+    const records = "SELECT record_key, object_id, payload FROM quill_records WHERE tenant_id=$1";
+    const auth = ["access.enc", "ai.settings"];
+    // A single protected review still needs the ACL and project membership
+    // to hide links into a restricted project, but not other contract bodies.
+    const catalog = recordsOnly ? await rows(`${records} AND record_key=ANY($2)`, [...auth, ...recordsOnly])
+      : documentId ? await rows(`${records} AND (record_key=ANY($2) OR record_key LIKE 'project-%')`,
+        [...auth, store.collectionFile("matter-permissions")])
+      : await rows(records);
+    for (const row of catalog) {
       tx.entries.set(row.record_key, { object: row.object_id, payload: row.payload });
     }
-    for (const row of await rows("SELECT * FROM quill_contracts WHERE tenant_id=$1")) {
+    if (recordsOnly) return;
+    const contracts = (sql, order = "") => documentId ? rows(`${sql} AND contract_id=$2${order}`, documentId)
+      : rows(sql + order);
+    for (const row of await contracts("SELECT contract_id, object_id, metadata FROM quill_contracts WHERE tenant_id=$1")) {
       tx.entries.set(store.docFile(row.contract_id), {
         object: row.object_id,
         payload: row.metadata,
         steps: [],
       });
     }
-    for (const row of await rows(
-      "SELECT contract_id, step_id, payload FROM quill_approvals WHERE tenant_id=$1 ORDER BY ordinal",
+    for (const row of await contracts(
+      "SELECT contract_id, step_id, payload FROM quill_approvals WHERE tenant_id=$1", " ORDER BY ordinal",
     )) {
       tx.entries.get(store.docFile(row.contract_id)).steps.push(row);
     }
+    if (documentId || !includeObligations) return;
     const obligations = await rows(
-      "SELECT contract_id, obligation_id, payload FROM quill_obligations WHERE tenant_id=$1 ORDER BY ordinal",
+      "SELECT contract_id, obligation_id, ordinal, payload FROM quill_obligations WHERE tenant_id=$1 ORDER BY ordinal",
     );
-    if (obligations.length)
-      tx.entries.set(this.obligations, {
-        value: obligations.map((r) =>
-          store.decode(`obligation/${r.contract_id}/${r.obligation_id}`, r.payload),
-        ),
-      });
+    if (obligations.length) {
+      const items = obligations.map((r) =>
+        store.decode(`obligation/${r.contract_id}/${r.obligation_id}`, r.payload));
+      tx.obligations = new Map(obligations.map((r, i) => [
+        `${r.contract_id}/${r.obligation_id}`, { item: items[i], index: r.ordinal },
+      ]));
+      tx.entries.set(this.obligations, { value: items });
+    }
   }
 
   files() {
     return [...this.tx.entries.keys()];
   }
   has(name) {
+    if (name === this.obligations) {
+      const { recordsOnly, documentId, includeObligations = true } = this.tx.options;
+      check(!recordsOnly && !documentId && includeObligations, "Obligations were not loaded.", 500);
+    }
     return this.tx.entries.has(name);
   }
   afterCommit(action) {
@@ -271,7 +343,12 @@ class PostgresStorage {
   }
   async flush() {
     const { store, tx, tenantId } = this;
+    const { recordsOnly, documentId, includeObligations = true } = tx.options;
     for (const name of tx.dirty) {
+      if (recordsOnly || documentId) {
+        check(name === "access.enc" || recordsOnly?.includes(name),
+          "Write outside the loaded catalog.", 500);
+      }
       if (name === this.obligations) continue;
       const entry = tx.entries.get(name);
       const match =
@@ -303,12 +380,24 @@ class PostgresStorage {
       }
     }
     if (tx.dirty.has(this.obligations)) {
-      await tx.client.query("DELETE FROM quill_obligations WHERE tenant_id=$1", [tenantId]);
+      check(includeObligations, "Obligations were not loaded.", 500);
+      // Preserve unrelated ciphertext, indexes and rows on a single
+      // assignment/status change. Ordinals still round-trip list order.
+      const previous = tx.obligations || new Map();
+      const seen = new Set();
       for (const [i, o] of (tx.entries.get(this.obligations)?.value || []).entries()) {
         if (!this.has(store.docFile(o.docId))) continue;
+        const key = `${o.docId}/${o.id}`;
+        check(!seen.has(key), "Duplicate obligation.", 409);
+        seen.add(key);
+        const prior = previous.get(key);
+        previous.delete(key);
+        if (prior?.index === i && isDeepStrictEqual(o, prior.item)) continue;
         await tx.client.query(
           `INSERT INTO quill_obligations
-          (tenant_id, contract_id, obligation_id, ordinal, status, due_on, payload) VALUES ($1,$2,$3,$4,$5,$6,$7)`,
+          (tenant_id, contract_id, obligation_id, ordinal, status, due_on, payload) VALUES ($1,$2,$3,$4,$5,$6,$7)
+          ON CONFLICT (tenant_id, contract_id, obligation_id) DO UPDATE SET ordinal=excluded.ordinal,
+            status=excluded.status, due_on=excluded.due_on, payload=excluded.payload`,
           [
             tenantId,
             o.docId,
@@ -318,6 +407,12 @@ class PostgresStorage {
             o.dueDate || null,
             store.encode(`obligation/${o.docId}/${o.id}`, o),
           ],
+        );
+      }
+      for (const { item } of previous.values()) {
+        await tx.client.query(
+          "DELETE FROM quill_obligations WHERE tenant_id=$1 AND contract_id=$2 AND obligation_id=$3",
+          [tenantId, item.docId, item.id],
         );
       }
     }

@@ -216,6 +216,10 @@ export class Workspace {
     else action();
   }
 
+  outsideTransaction(work) {
+    return this.storage ? this.storage.outsideTransaction(work) : work();
+  }
+
   docFile(id) {
     check(typeof id === "string" && /^[a-z0-9-]{1,60}$/.test(id), "Document not found", 404);
     return this.protectedMode ? `doc-${id}.enc` : `${id}.json`;
@@ -493,19 +497,22 @@ export class Workspace {
       typeof username === "string" && typeof password === "string" && password.length <= 256,
       "Enter your username and passphrase.",
     );
-    const user = this.meta.users.find((u) => u.username === username.trim().toLowerCase());
-    const candidate = user || this.meta.users[0];
+    const login = username.trim().toLowerCase();
+    const before = this.meta.users.find((u) => u.username === login);
+    const candidate = before || this.meta.users[0];
     this.computing++;
     let digest;
     try {
-      digest = await hash(password, candidate.salt);
+      digest = await this.outsideTransaction(() => hash(password, candidate.salt));
     } finally {
       this.computing--;
     }
+    // An administrator can remove access while derivation is running.
+    const user = this.meta.users.find((u) => u.username === login);
     if (
       !timingSafeEqual(digest, Buffer.from(candidate.digest, "hex")) ||
-      !this.meta.users.includes(user) ||
-      user.role === "disabled"
+      !before || !user || user.role === "disabled" || user.role !== before.role ||
+      user.salt !== before.salt || user.digest !== before.digest || user.sessionVersion !== before.sessionVersion
     ) {
       this.failures.push(this.now());
       this.log(null, "Failed sign-in");
@@ -536,7 +543,7 @@ export class Workspace {
 
   async add(req, body) {
     this.require(req, true);
-    const user = await account(body);
+    const user = await this.outsideTransaction(() => account(body));
     const owner = this.require(req, true);
     const { users } = this.meta;
     check(

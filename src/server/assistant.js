@@ -1,4 +1,5 @@
 import { randomUUID } from "node:crypto";
+import { isDeepStrictEqual } from "node:util";
 import { ASSISTANT_VERSION, MAX_QUOTE, citedAnswer, localAnswer } from "../domain/assistant.js";
 import { locateCitation } from "../domain/brief.js";
 import { locateAttachmentCitation } from "../domain/projects.js";
@@ -109,7 +110,9 @@ function checkCurrentSources(store, docId, revision, evidence) {
   }
 }
 
-export async function assistant({ store, actor, body, provider, timeoutMs, secrets, rememberUsage, authorize }) {
+export async function assistant({
+  store, actor, body, provider, timeoutMs, secrets, rememberUsage, authorize, outside = (work) => work(),
+}) {
   const owner = store.protectedMode ? actor?.username : null;
   check(!store.protectedMode || (typeof owner === "string" && owner), "Sign in to this workspace.", 401);
   let rows = store.readCollection("assistant", []);
@@ -147,7 +150,7 @@ export async function assistant({ store, actor, body, provider, timeoutMs, secre
   const local = localAnswer({ doc, docs, clause, file, question, history });
   let result = local;
   if (!local.structured && local.evidence.length && store.aiEnabled() && provider?.complete) {
-    result = await citedAnswer(local, { provider, timeoutMs, secrets, question, scope, history });
+    result = await outside(() => citedAnswer(local, { provider, timeoutMs, secrets, question, scope, history }));
     // Do not catch authorization or concurrency errors as provider failures.
     const current = await authorize();
     check(
@@ -156,18 +159,19 @@ export async function assistant({ store, actor, body, provider, timeoutMs, secre
       401,
     );
     checkCurrentSources(store, docId, revision, local.evidence);
+    if (file) check(isDeepStrictEqual(file, linkedFile(store, docId, attachmentId)),
+      "The attachment changed. Ask again using the latest text.", 409);
     if (docs) {
       // Portfolio counts and rankings also depend on contracts that didn't
       // match. Recheck the scanned population, not only the displayed quotes.
       const currentDocs = portfolioDocuments(store);
-      check(currentDocs.size === docs.size && [...docs].every(([id, original]) =>
-        currentDocs.has(id) && currentDocs.get(id).revision === original.revision),
+      check(isDeepStrictEqual(currentDocs, docs),
         "The portfolio changed. Ask again using the latest contracts.", 409);
     }
     rows = store.readCollection("assistant", []);
     if (thread) {
       const currentThread = findThread(store, rows, owner, threadId);
-      check(currentThread.updatedAt === thread.updatedAt && currentThread.turns.length === thread.turns.length,
+      check(isDeepStrictEqual(currentThread, thread),
         "This conversation changed. Refresh and ask again.", 409);
       thread = currentThread;
     }

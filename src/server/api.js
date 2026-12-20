@@ -263,7 +263,7 @@ export async function handleV1Api({
   post,
   actor,
   store,
-  requestBody,
+  body,
   check,
   json,
   workflowRuntime,
@@ -276,6 +276,7 @@ export async function handleV1Api({
   getWebhooks,
   getWebhookDeliveries,
   emitWebhook,
+  testWebhook,
   recordProvenance,
 }) {
   // GET /api/v1/contracts
@@ -354,7 +355,6 @@ export async function handleV1Api({
 
   // POST /api/v1/obligations (extract, update status, fire due timers)
   if (post && route === "/api/v1/obligations") {
-    const body = await requestBody(req, 65_536);
     store.authorize(store.require(req), "round");
     let obligations = getObligations();
 
@@ -460,7 +460,6 @@ export async function handleV1Api({
   if (post && route === "/api/v1/webhooks") {
     store.require(req, store.protectedMode);
     store.authorize(actor, "round");
-    const body = await requestBody(req, 32_768);
     let subs = getWebhooks();
 
     if (body.type === "create" || !body.type) {
@@ -481,7 +480,7 @@ export async function handleV1Api({
     }
     if (body.type === "test") {
       const event = WEBHOOK_EVENTS.includes(body.event) ? body.event : "review.state_changed";
-      const deliveries = await emitWebhook(event, { test: true, triggeredBy: actor.name || "Reviewer" });
+      const deliveries = await testWebhook(event, { test: true, triggeredBy: actor.name || "Reviewer" });
       return json({ apiVersion: "v1", deliveries });
     }
     check(false, "Unknown webhook action.");

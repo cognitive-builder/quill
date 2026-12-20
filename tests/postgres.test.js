@@ -7,6 +7,7 @@ import path from "node:path";
 import test from "node:test";
 import { randomUUID } from "node:crypto";
 import { Client } from "pg";
+import { fakeProvider } from "../src/domain/model.js";
 import { Workspace } from "../src/server/access.js";
 import { openHandler } from "../src/server/server.js";
 import { openPostgres } from "../src/server/postgres.js";
@@ -56,7 +57,7 @@ async function start(t, options) {
     await handler.dispose();
   });
   let cookie;
-  return async (route, body, status = 200) => {
+  const call = async (route, body, status = 200) => {
     const response = await fetch(`http://127.0.0.1:${server.address().port}/api/${route}`, {
       method: body ? "POST" : "GET",
       headers: { "Content-Type": "application/json", ...(cookie && { cookie }) },
@@ -66,6 +67,54 @@ async function start(t, options) {
     const data = await response.json();
     assert.equal(response.status, status, `${route}: ${data.error || response.status}`);
     return data;
+  };
+  return Object.assign(call, { server });
+}
+
+// The second operation must commit *before* the first one can finish.
+// A time limit detects a held lock; no sleep is needed to order the events.
+async function bounded(promise) {
+  let timer;
+  try {
+    return await Promise.race([
+      promise,
+      new Promise((_, reject) => {
+        timer = setTimeout(() => reject(Error("Concurrent work was blocked")), 5000);
+      }),
+    ]);
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
+function pauseNext(operation) {
+  let intercept;
+  return {
+    async run(input) {
+      const wait = intercept;
+      intercept = null;
+      if (wait) await wait();
+      return operation(input);
+    },
+    async during(slowRequest, parallel, fail = false) {
+      const entered = Promise.withResolvers();
+      const release = Promise.withResolvers();
+      intercept = async () => {
+        entered.resolve();
+        await release.promise;
+        if (fail) throw Error("Simulated provider failure");
+      };
+      const request = slowRequest();
+      try {
+        await bounded(Promise.race([
+          entered.promise.then(parallel),
+          request.then(() => assert.fail("Request did not wait for the external operation")),
+        ]));
+      } finally {
+        release.resolve();
+      }
+      return request;
+    },
   };
 }
 
@@ -192,6 +241,154 @@ integration("RLS, atomic rollback and stale revision checks survive concurrent p
   assert.equal(unscoped.rows[0].count, "0");
 });
 
+integration("only a clean read may release a client, and resumption sees a fresh catalog", async (t) => {
+  const config = workspace(t);
+  await start(t, config);
+  const storage = await openPostgres(config, (s) => s.storage);
+  t.after(() => storage.pool.end());
+  const { store } = storage;
+  const profile = { lazyRuntime: true, recordsOnly: ["ai.settings"] };
+  await storage.transaction(async () => {
+    assert.equal(storage.tx.runtime, undefined);
+    assert.equal(store.has("sample"), false);
+    assert.throws(() => store.readCollection("obligations", []), /not loaded/);
+    assert.equal(store.aiEnabled(), false);
+    await storage.outsideTransaction(async () => {
+      assert.equal(storage.tx, null);
+      assert.equal(storage.pool.idleCount, storage.pool.totalCount);
+      await storage.transaction(() => store.setAi(null, true), profile);
+    });
+    assert.equal(store.aiEnabled(), true);
+  }, profile);
+  let delivered = false;
+  await assert.rejects(storage.transaction(async () => {
+    store.setAi(null, false);
+    store.afterCommit(() => { delivered = true; });
+    await storage.outsideTransaction(() => assert.fail("Pending writes must not be discarded"));
+  }, profile), /pending work/);
+  assert.equal(delivered, false);
+  await storage.transaction(() => assert.equal(store.aiEnabled(), true));
+});
+
+integration("a partial upload does not serialize the workspace or bypass route limits", async (t) => {
+  const call = await start(t, workspace(t));
+  const accepted = once(call.server, "request");
+  const upload = http.request({
+    hostname: "127.0.0.1", port: call.server.address().port, path: "/api/ai", method: "POST",
+    headers: { "Content-Type": "application/json" },
+  });
+  const done = once(upload, "response");
+  upload.write('{"enabled":');
+  await accepted;
+  try {
+    assert.equal((await bounded(call("doc"))).revision, 1);
+  } finally {
+    upload.end("true}");
+  }
+  const [response] = await done;
+  response.resume();
+  assert.equal(response.statusCode, 200);
+  await call("ai", { enabled: false, extra: "x".repeat(4096) }, 413);
+  assert.equal((await call("ai")).enabled, true);
+});
+
+integration("slow answers cannot overwrite edits, conversations, AI settings or revoked access", async (t) => {
+  const config = workspace(t, true);
+  const provider = pauseNext(fakeProvider().complete);
+  config.ai = { provider: { complete: provider.run }, timeoutMs: 15000 };
+  const owner = { username: "admin", name: "Workspace owner", password: "temporary owner phrase" };
+  const reviewer = { username: "sam", name: "Sam", role: "reviewer", password: "temporary reviewer phrase" };
+  await Workspace.init(config, owner);
+  const admin = await start(t, config);
+  await admin("login", owner);
+  await admin("access", { type: "add", ...reviewer });
+  await admin("ai", { enabled: true });
+  const user = await start(t, config);
+  await user("login", reviewer);
+  const { id } = await user("action", { action: { type: "sample" } });
+  const ask = { type: "ask", docId: id, scope: "document", question: "When are invoices due?" };
+  const edit = { action: { type: "comment", clauseId: "p2", text: "Check this.", expectedRevision: 1 } };
+
+  const stale = await provider.during(
+    () => user("assistant", ask, 409),
+    async () => assert.equal((await user(`action?id=${id}`, edit)).revision, 2),
+  );
+  assert.match(stale.error, /source changed/i);
+  const revoked = await provider.during(
+    () => user("assistant", ask, 409),
+    () => admin("matter-access", { docId: id, restricted: true, grants: [] }),
+    true, // Even an otherwise valid local fallback must recheck the ACL.
+  );
+  assert.match(revoked.error, /access changed/i);
+  await user(`doc?id=${id}`, null, 404);
+  await admin("matter-access", { docId: id, restricted: false });
+  assert.deepEqual((await user("assistant")).threads, []);
+
+  const answer = await provider.during(() => user("assistant", ask), () => admin("action", edit));
+  const [thread] = answer.threads;
+  assert.equal(thread.turns[0].source, "ai", "an unrelated edit should not invalidate an answer");
+  const followUp = { ...ask, threadId: thread.id };
+  const conflict = await provider.during(
+    () => user("assistant", followUp, 409),
+    () => user("assistant", followUp),
+  );
+  assert.match(conflict.error, /conversation changed/i);
+  assert.equal((await user("assistant")).threads[0].turns.length, 2);
+
+  const disabled = await provider.during(
+    () => user("assistant", ask),
+    () => admin("ai", { enabled: false }),
+  );
+  assert.equal(disabled.threads[0].turns[0].source, "local");
+  await admin("ai", { enabled: true });
+  await provider.during(
+    () => user("assistant", ask, 401),
+    () => admin("access", { type: "role", username: reviewer.username, role: "viewer" }),
+  );
+  await user("login", reviewer);
+  assert.deepEqual(await user("assistant"), disabled);
+});
+
+integration("first pass rechecks attached context and metadata even when the revision is unchanged", async (t) => {
+  const provider = pauseNext(fakeProvider().complete);
+  const config = { ...workspace(t), ai: { provider: { complete: provider.run }, timeoutMs: 15000 } };
+  const a = await start(t, config);
+  const b = await start(t, config);
+  await a("ai", { enabled: true });
+  const { project } = await a("projects", { type: "create", name: "Test deal", reviewId: "sample" });
+  const { revision, settings } = await a("doc");
+  const review = (status) => a("first-pass", { author: "Sam", expectedRevision: revision, settings }, status);
+  await provider.during(() => review(409), () => b("projects", {
+    type: "attach", projectId: project.id, name: "terms.txt", text: "Pay invoices within 45 days.",
+  }), true);
+  await provider.during(() => review(409), () => b("lifecycle", { businessUnitId: "bu-assessment-platforms" }));
+  await provider.during(() => review(409), () => b("ai", { enabled: false }));
+  assert.equal((await a("doc")).revision, revision);
+  assert.deepEqual((await a("ai")).usage, []);
+  await b("ai", { enabled: true });
+  const updated = await review(200);
+  assert.equal(updated.revision, revision + 1);
+  assert.ok(updated.changes.some((change) => change.source === "ai"));
+});
+
+integration("webhooks observe committed changes and slow delivery does not lose a concurrent receipt", async (t) => {
+  const webhook = pauseNext(() => ({ ok: true, status: 202 }));
+  const config = { ...workspace(t), webhookDeliver: webhook.run };
+  const call = await start(t, config);
+  await call("v1/webhooks", {
+    type: "create", url: "https://hooks.example.com/review", events: ["review.state_changed"],
+  });
+  const sendTest = () => call("v1/webhooks", { type: "test" });
+  await webhook.during(() => call("lifecycle", { to: "internal_review" }), async () => {
+    assert.equal((await call("lifecycle")).lifecycle.state, "internal_review");
+    await sendTest();
+  });
+  const { deliveries } = await webhook.during(sendTest, () => call("doc"));
+  assert.equal(deliveries[0].statusCode, 202);
+  const { recentDeliveries } = await call("v1/webhooks");
+  assert.equal(new Set(recentDeliveries.map((row) => row.id)).size, 3);
+});
+
 integration(
   "encrypted tenant imports accounts, protects objects, and persists changes on restart",
   async (t) => {
@@ -230,6 +427,27 @@ integration("seeded approvals and obligations round-trip as business records", a
   assert.ok(unread > 0);
   await b("notifications", { type: "read", id: notifications[0].id });
   assert.equal((await a("notifications")).unread, unread - 1);
+
+  const storage = await openPostgres(opts, (s) => s.storage);
+  t.after(() => storage.pool.end());
+  const versions = () => storage.transaction(async () => {
+    const { rows } = await storage.tx.client.query(
+      "SELECT obligation_id, xmin::text AS version FROM quill_obligations ORDER BY ordinal",
+    );
+    return new Map(rows.map((r) => [r.obligation_id, r.version]));
+  });
+  const before = await versions();
+  assert.ok(before.size > 1);
+  const [item] = obligations;
+  await b("v1/obligations", { type: "update", obligationId: item.id, status: "completed" });
+  const after = await versions();
+  assert.deepEqual([...after].filter(([id, version]) => before.get(id) !== version).map(([id]) => id), [item.id]);
+  assert.deepEqual([...after.keys()], [...before.keys()]);
+  const { contract } = await a(`v1/contracts/${item.docId}`);
+  assert.equal(contract.obligations.find((o) => o.id === item.id).status, "completed");
+  await assert.rejects(storage.transaction(() =>
+    storage.store.writeCollection("obligations", [...obligations, item])), /Duplicate obligation/);
+  assert.deepEqual(await versions(), after);
 });
 
 integration(

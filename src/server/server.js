@@ -4,6 +4,7 @@ import fs from "node:fs";
 import { pathToFileURL } from "node:url";
 import { createInterface } from "node:readline/promises";
 import { randomUUID } from "node:crypto";
+import { isDeepStrictEqual } from "node:util";
 import { check, Workspace } from "./access.js";
 import { seedDemoWorkspace } from "./demo.js";
 import { assistant, forgetAssistantDocument } from "./assistant.js";
@@ -14,6 +15,7 @@ import {
   checkMatterRoute,
   installMatterAccess,
   matterPermissions,
+  recheckMatterAccess,
   withMatterAccess,
 } from "./matter-access.js";
 import { inbox, processNotifications } from "./notifications.js";
@@ -164,7 +166,22 @@ function describe(doc) {
   };
 }
 
-async function requestBody(req, limit) {
+// Receive and validate the complete request before checking out a database
+// client. Large imports must not raise the limit for unrelated endpoints.
+const bodyLimits = {
+  "/api/login": 4096, "/api/logout": 4096, "/api/access": 4096, "/api/ai": 4096,
+  "/api/assignments": 4096, "/api/notifications": 4096,
+  "/api/assist": 8192, "/api/comment-draft": 8192, "/api/approvals/email": 16_384,
+  "/api/business-units": 32_768, "/api/portfolio/qa": 32_768, "/api/v1/webhooks": 32_768,
+  "/api/cover-email": 64_000, "/api/workflows/lint": 100_000,
+  "/api/families": 128_000, "/api/memory": 128_000,
+  "/api/workflows": 200_000, "/api/workflows/sessions": 200_000, "/api/workflows/sessions/update": 200_000,
+  "/api/playbooks/generate": 200_000, "/api/projects": 200_000,
+  "/api/mcp": 262_144, "/mcp": 262_144, "/api/matrix": 512_000,
+  "/api/action": 8_000_000, "/api/first-pass": 8_000_000, "/api/import-pdf": 28_000_000,
+};
+async function requestBody(req, route) {
+  const limit = bodyLimits[route] ?? 65_536;
   check(
     req.headers["content-type"]?.split(";")[0] === "application/json",
     "Use this workspace to make changes.",
@@ -177,9 +194,27 @@ async function requestBody(req, limit) {
     check(n <= limit, "Request too large.", 413);
     chunks.push(chunk);
   }
-  const body = JSON.parse(Buffer.concat(chunks));
+  let body;
+  try {
+    body = JSON.parse(Buffer.concat(chunks));
+  } catch {
+    check(false, "Invalid JSON request.");
+  }
   check(body && typeof body === "object", "Invalid request.");
   return body;
+}
+
+function requestCatalog(url) {
+  const route = url.pathname;
+  if (["/api/session", "/api/login", "/api/logout"].includes(route)) return { recordsOnly: [] };
+  if (["/api/doc", "/api/version", "/api/events", "/api/consistency"].includes(route)) {
+    return { documentId: url.searchParams.get("id") || "sample" };
+  }
+  return {
+    includeObligations: route.startsWith("/api/v1/contracts/") ||
+      ["/api/notifications", "/api/v1/obligations", "/api/assignments",
+      "/api/matter-access", "/api/access", "/api/lifecycle"].includes(route),
+  };
 }
 
 export async function openHandler(options) {
@@ -207,15 +242,17 @@ export function createHandler(options) {
     ...(options.workflowOptions || {}),
   });
   let emailApprovalFailures = [];
-  const getBusinessUnits = () =>
-    store.readCollection("business-units", () => store.writeCollection("business-units", seedBusinessUnits()));
-  const getVendors = () =>
-    store.readCollection("vendors", () => store.writeCollection("vendors", seedVendors()));
-  function approvalInputs(doc) {
-    const settings = doc.settings || {};
-    const saved = settings.playbookId && !settings.playbookId.startsWith("starter:")
+  // Defaults are read-only until the first edit. Reading them must not stage
+  // a write before asynchronous assembly or provider work.
+  const getBusinessUnits = () => store.readCollection("business-units", seedBusinessUnits);
+  const getVendors = () => store.readCollection("vendors", seedVendors);
+  const getWorkflows = () => store.readCollection("workflows", seedWorkflows);
+  const savedPlaybooks = (settings) =>
+    settings?.playbookId && !settings.playbookId.startsWith("starter:")
       ? [...store.documents()].flatMap((item) => item.policies || [])
       : [];
+  function approvalInputs(doc) {
+    const settings = doc.settings || {};
     const businessUnit = getBusinessUnits().find((b) => b.id === doc.businessUnitId) || null;
     const vendor = matchVendorForDoc(doc, getVendors());
     const vendorSource = !vendor ? null : vendor.id === doc.vendorId ? "recorded" : "inferred";
@@ -224,7 +261,7 @@ export function createHandler(options) {
       vendor,
       vendorSource,
       verifiedMetadata: Boolean(businessUnit && vendorSource === "recorded"),
-      playbook: resolvePlaybook(settings, saved),
+      playbook: resolvePlaybook(settings, savedPlaybooks(settings)),
       accounts: assignableAccounts(store, doc.id),
       existingSteps: doc.approvals || [],
       now: new Date(store.now()).toISOString(),
@@ -240,8 +277,6 @@ export function createHandler(options) {
     doc.approvals = steps;
     if (doc.lifecycle?.activationGate) doc.lifecycle.activationGate.approvalsComplete = !steps.some(isOpenApproval);
   }
-  const getWorkflows = () =>
-    store.readCollection("workflows", () => store.writeCollection("workflows", seedWorkflows()));
   const getWorkflowSessions = () => store.readCollection("workflow-sessions", []);
   const getMatrices = () => store.readCollection("matrices", []);
   const getFamilies = () => store.readCollection("families", []);
@@ -257,17 +292,31 @@ export function createHandler(options) {
     store.writeCollection("provenance", next);
     return next;
   };
-  const emitWebhook = async (eventType, data) => {
-    const subs = getWebhooks();
-    if (!subs.length) return [];
-    const deliveries = await dispatchWebhookEvent(subs, eventType, data, {
-      deliver: options.webhookDeliver || null,
-    });
+  const logDeliveries = (deliveries) => {
     if (deliveries.length) {
       const prev = getWebhookDeliveries();
-      store.writeCollection("webhook-deliveries", [...prev.slice(-200), ...deliveries]);
+      store.writeCollection("webhook-deliveries", [...prev, ...deliveries].slice(-200));
     }
     return deliveries;
+  };
+  const sendWebhook = (subs, eventType, data) =>
+    dispatchWebhookEvent(subs, eventType, data, { deliver: options.webhookDeliver || null });
+  const emitWebhook = async (eventType, data) => {
+    const subs = getWebhooks();
+    if (!subs.length) return;
+    if (!storage) return logDeliveries(await sendWebhook(subs, eventType, data));
+    // Notifications of real changes are best-effort, and must never escape
+    // a rolled-back transaction. Reopen only the log, after network I/O.
+    store.afterCommit(async () => {
+      try {
+        const deliveries = await sendWebhook(subs, eventType, data);
+        if (deliveries.length) await storage.transaction(() => logDeliveries(deliveries), {
+          lazyRuntime: true, recordsOnly: [store.collectionFile("webhook-deliveries")],
+        });
+      } catch {
+        console.error("Quill could not deliver or log a webhook for a committed change.");
+      }
+    });
   };
   const mcpServer = createMcpServer({
     store,
@@ -388,8 +437,34 @@ export function createHandler(options) {
     }, 30_000).unref();
   });
 
-  async function dispatch(req, res, url, tx) {
-    const workflowRuntime = localRuntime || tx?.runtime;
+  async function dispatch(req, res, url, body, tx) {
+    const runtime = () => localRuntime || storage.workflowRuntime();
+    function reauthorize(actor) {
+      const current = store.require(req);
+      check(current.username === actor.username && current.role === actor.role, "Sign in again.", 401);
+      recheckMatterAccess(store, current);
+      return current;
+    }
+    async function unlocked(actor, work) {
+      const result = await store.outsideTransaction(work);
+      reauthorize(actor);
+      return result;
+    }
+    // Compare only inputs used for this operation, not unrelated reviews or
+    // the access log. Guard the entire operation: a provider failure may turn
+    // into a local fallback, but stale data or lost access must never do so.
+    function modelRequest(actor, read) {
+      const inputs = read();
+      const enabled = store.aiEnabled() && Boolean(provider);
+      const run = async (work) => {
+        if (!enabled) return work();
+        const result = await unlocked(actor, work);
+        check(store.aiEnabled(), "AI was turned off. Refresh and try again.", 409);
+        check(isDeepStrictEqual(inputs, read()), "The source changed. Refresh and try again.", 409);
+        return result;
+      };
+      return { inputs, enabled, run };
+    }
     async function notifyRequests(doc, previous) {
       const pending = new Set(previous.filter((s) => s.status === "pending").map((s) => s.id));
       const added = doc.approvals.filter((s) => s.status === "pending" && !pending.has(s.id) &&
@@ -403,7 +478,7 @@ export function createHandler(options) {
       const changed = steps.length !== previous.length || steps.some((s, i) =>
         s.id !== previous[i].id || s.status !== previous[i].status || s.slaDueAt !== previous[i].slaDueAt,
       );
-      if (entering || changed) doc.approvalWorkflowId = await syncApprovalWorkflow(workflowRuntime, doc, steps);
+      if (entering || changed) doc.approvalWorkflowId = await syncApprovalWorkflow(await runtime(), doc, steps);
       setApprovals(doc, steps);
       await notifyRequests(doc, previous);
     }
@@ -448,6 +523,7 @@ export function createHandler(options) {
       });
       const remainingOpen = approvals.filter(isOpenApproval).length;
       const signal = { stepId, decision, channel, remainingOpen };
+      const workflowRuntime = await runtime();
       doc.approvalWorkflowId = await syncApprovalWorkflow(workflowRuntime, doc, steps);
       const workflow = await workflowRuntime.signalWorkflow(doc.approvalWorkflowId, "approvalDecision", signal);
       setApprovals(doc, approvals);
@@ -473,35 +549,13 @@ export function createHandler(options) {
       if (tx) store.afterCommit(send);
       else send();
     };
-    res.setHeader("Cache-Control", "no-store");
-    res.setHeader("X-Content-Type-Options", "nosniff");
-    res.setHeader("Referrer-Policy", "no-referrer");
     try {
-      if (!/^(localhost|127\.0\.0\.1)(:\d+)?$/.test(req.headers.host))
-        return json({ error: "Open on localhost" }, 403);
       const route = url.pathname;
-      if (!route.startsWith("/api/") && route !== "/mcp") {
-        if (route !== "/word.html") res.setHeader("X-Frame-Options", "SAMEORIGIN");
-        const target = route === "/" ? "index.html" : route.slice(1);
-        if (!/^[\w.-]+\.(html|js|css|woff2?|png|svg|xml)$/.test(target) || !fs.existsSync(`dist/${target}`))
-          return res.writeHead(404).end();
-        res.setHeader("Content-Type", types[target.split(".").pop()]);
-        return fs.createReadStream(`dist/${target}`).pipe(res);
-      }
-      res.setHeader("Cross-Origin-Resource-Policy", "same-origin");
-      const origin = `${req.socket.encrypted ? "https" : "http"}://${req.headers.host}`;
-      check(!req.headers.origin || req.headers.origin === origin, "Open this workspace directly.", 403);
-      check(
-        !req.headers["sec-fetch-site"] || req.headers["sec-fetch-site"] === "same-origin",
-        "Use this workspace directly.",
-        403,
-      );
       const post = req.method === "POST";
       if (req.method === "GET" && route === "/api/session") return json(store.session(req));
       if (post && store.protectedMode && route === "/api/login")
-        return json(await store.login(req, res, await requestBody(req, 4096)));
+        return json(await store.login(req, res, body));
       if (post && store.protectedMode && route === "/api/logout") {
-        await requestBody(req, 4096);
         return json(store.logout(req, res));
       }
       // A signed link is sufficient only in the local demo. A protected
@@ -510,7 +564,6 @@ export function createHandler(options) {
         const nowMs = store.now();
         emailApprovalFailures = emailApprovalFailures.filter((at) => at > nowMs - 60_000);
         check(emailApprovalFailures.length < 20, "Too many invalid approval link attempts. Try again in a minute.", 429);
-        const body = await requestBody(req, 16_384);
         const recipient = store.protectedMode ? store.require(req) : null;
         if (recipient) store.authorize(recipient, "round");
         const token = typeof body.token === "string" ? body.token : "";
@@ -560,7 +613,6 @@ export function createHandler(options) {
     async function authorized(actor, route, post) {
       checkMatterRoute(store, actor, route);
       if (route === "/api/matter-access" && (post || req.method === "GET")) {
-        const body = post ? await requestBody(req, 65_536) : null;
         const result = matterPermissions(store, store.require(req, true), body);
         if (body) await withdrawAssignments([store.load(body.docId)]);
         if (body) store.afterCommit(() => {
@@ -569,23 +621,18 @@ export function createHandler(options) {
         return json(result);
       }
       if (route === "/api/notifications" && (post || req.method === "GET")) {
-        const body = post ? await requestBody(req, 4096) : null;
         return json(await inbox(tx?.client, storage?.tenantId || store.id || "local", store, store.require(req), body));
       }
       if (route === "/api/assistant" && (post || req.method === "GET")) {
-        const body = post ? await requestBody(req, 65_536) : null;
-        const authorize = () => {
-          const current = store.require(req);
-          check(current.username === actor.username, "Sign in again.", 401);
-          return current;
-        };
-        authorize();
-        return json(await assistant({ store, actor, body, provider, timeoutMs, secrets, rememberUsage, authorize }));
+        return json(await assistant({
+          store, actor, body, provider, timeoutMs, secrets, rememberUsage,
+          outside: (work) => store.outsideTransaction(work),
+          authorize: () => reauthorize(actor),
+        }));
       }
       // Layer 6: Native Streamable HTTP Model Context Protocol (MCP) endpoint
       // Accepts both /api/mcp (receives Path=/api protected-mode cookies) and /mcp
       if (post && (route === "/mcp" || route === "/api/mcp")) {
-        const body = await requestBody(req, 262_144);
         const rpcResponse = await mcpServer.handleJsonRpc(body);
         if (!rpcResponse) {
           res.writeHead(204);
@@ -603,10 +650,10 @@ export function createHandler(options) {
           post,
           actor,
           store,
-          requestBody,
+          body,
           check,
           json,
-          workflowRuntime,
+          workflowRuntime: post && route === "/api/v1/obligations" ? await runtime() : null,
           getBusinessUnits,
           getVendors,
           getWorkflowSessions,
@@ -616,6 +663,10 @@ export function createHandler(options) {
           getWebhooks,
           getWebhookDeliveries,
           emitWebhook,
+          testWebhook: async (event, data) => {
+            const subs = getWebhooks();
+            return logDeliveries(await unlocked(actor, () => sendWebhook(subs, event, data)));
+          },
           recordProvenance,
         });
         if (handled !== null) return handled;
@@ -623,14 +674,12 @@ export function createHandler(options) {
       if (route === "/api/ai") {
         if (post) {
           const owner = store.require(req, store.protectedMode);
-          const body = await requestBody(req, 4096);
           store.setAi(owner, body.enabled);
         }
         return json(aiPublic(store.require(req, post && store.protectedMode)));
       }
       if (store.protectedMode && route === "/api/access") {
         if (post) {
-          const body = await requestBody(req, 4096);
           const owner = store.require(req, true);
           switch (body.type) {
             case "add":
@@ -680,7 +729,6 @@ export function createHandler(options) {
       }
       if (post && route === "/api/business-units") {
         store.require(req, store.protectedMode);
-        const body = await requestBody(req, 32_768);
         const bu = validateBusinessUnit(body);
         const list = getBusinessUnits();
         const idx = list.findIndex((x) => x.id === bu.id);
@@ -694,7 +742,6 @@ export function createHandler(options) {
       if (post && route === "/api/vendors") {
         const user = store.require(req);
         store.authorize(user, "vendor");
-        const body = await requestBody(req, 65_536);
         const vendor = validateVendorProfile(body);
         const list = getVendors();
         const idx = list.findIndex((x) => x.id === vendor.id);
@@ -706,10 +753,11 @@ export function createHandler(options) {
         const docs = [...store.documents()];
         return json({
           columns: buildApproverBoard(docs),
-          runtime: approvalRuntimeInfo(store, workflowRuntime),
+          runtime: approvalRuntimeInfo(store, await runtime()),
         });
       }
       if (req.method === "GET" && route === "/api/workflows/runtime") {
+        const workflowRuntime = await runtime();
         return json({
           runtime: workflowRuntime.info(),
           workflows: workflowRuntime.listWorkflows(),
@@ -720,7 +768,6 @@ export function createHandler(options) {
       }
       if (post && route === "/api/workflows") {
         const user = store.require(req, store.protectedMode);
-        const body = await requestBody(req, 200_000);
         const wf = validateWorkflowTemplate(body);
         for (const tpl of wf.templates || []) {
           const lint = lintTemplate(tpl.body || "");
@@ -734,7 +781,6 @@ export function createHandler(options) {
         return json(wf);
       }
       if (post && route === "/api/workflows/lint") {
-        const body = await requestBody(req, 100_000);
         return json(lintTemplate(body.template || ""));
       }
       if (req.method === "GET" && route === "/api/workflows/sessions") {
@@ -745,7 +791,6 @@ export function createHandler(options) {
       if (post && (route === "/api/workflows/sessions" || updatingIntake || pushingIntake)) {
         const user = store.require(req);
         store.authorize(user, "import");
-        const body = await requestBody(req, pushingIntake ? 65_536 : 200_000);
         const stale = "This intake has changed. Reload the saved intake before continuing.";
         let source;
         if (updatingIntake || pushingIntake) {
@@ -837,7 +882,10 @@ export function createHandler(options) {
             reason: session.deflection.message,
           });
         } else if (generate) {
-          artifacts = await generatePacket(wf, session);
+          artifacts = await unlocked(user, () => generatePacket(wf, session));
+          check(isDeepStrictEqual(wf, getWorkflows().find((w) => w.id === target)) &&
+            isDeepStrictEqual(bu, getBusinessUnits().find((b) => b.id === unitId) || null),
+            "The workflow or business unit changed. Reload the intake and try again.", 409);
           session.generatedArtifacts = artifacts.map(({ docxBase64: _b, ...meta }) => meta);
           if (body.openAsReview && artifacts[0]?.doc) {
             // Label the workspace copy, not the legal text or the exported file.
@@ -852,6 +900,7 @@ export function createHandler(options) {
         if (createdDoc) session.linkedReviewId = createdDoc.id;
         session.completedAt = generate || session.status === "kicked_out" ? session.updatedAt : null;
         const runtimeId = `intake-${session.id}`;
+        const workflowRuntime = await runtime();
         if (!workflowRuntime.getWorkflow(runtimeId)) {
           await workflowRuntime.startWorkflow("guided_intake_session", {
             workflowId: runtimeId,
@@ -859,8 +908,8 @@ export function createHandler(options) {
           });
         }
 
-        // Assembly yields to other requests on disk workspaces. Check again
-        // immediately before writing either the matter or the session.
+        // Assembly yields to other requests. Check again immediately before
+        // writing either the matter or the session.
         const sessions = getWorkflowSessions();
         if (source) check(sessions.find((s) => s.id === source.id)?.revision === source.revision, stale, 409);
         if (createdDoc) save(createdDoc, user);
@@ -879,7 +928,6 @@ export function createHandler(options) {
       const id = url.searchParams.get("id") || "sample";
       if (post && route === "/api/assignments") {
         check(store.protectedMode, "Account assignments require a protected workspace.", 403);
-        const body = await requestBody(req, 4096);
         const owner = store.require(req, true);
         const doc = store.load(id);
         const account = assignableAccounts(store, id).find((u) => u.username === body.username);
@@ -974,8 +1022,7 @@ export function createHandler(options) {
         }
         if (route === "/api/risk") {
           const linked = loadLinkedProject(id);
-          const saved = [...store.documents()].flatMap((item) => item.policies || []);
-          const playbook = resolvePlaybook(doc.settings || {}, saved);
+          const playbook = resolvePlaybook(doc.settings || {}, savedPlaybooks(doc.settings));
           return json({
             risk: scoreDocumentRisk(doc, {
               playbook,
@@ -1008,6 +1055,7 @@ export function createHandler(options) {
           });
         }
         if (route === "/api/approvals") {
+          const workflowRuntime = await runtime();
           const inputs = approvalInputs(doc);
           const steps = evaluateApprovals(doc, inputs);
           return json({
@@ -1029,12 +1077,10 @@ export function createHandler(options) {
       }
       if (post && route === "/api/playbooks/generate") {
         const owner = store.require(req, store.protectedMode);
-        const body = await requestBody(req, 200_000);
         check(typeof body.text === "string" && body.text.trim(), "Choose a TXT or DOCX file with text.");
         check(body.text.length <= 50000, "Playbook source must be 50,000 characters or less.");
-        const enabled = store.aiEnabled() && Boolean(provider);
-        const before = store.has(id) ? store.load(id).revision : null;
-        const draft = await collectPlaybookDraft(body.text, body.name, {
+        const { enabled, run } = modelRequest(owner, () => store.has(id) ? store.load(id).revision : null);
+        const draft = await run(() => collectPlaybookDraft(body.text, body.name, {
           enabled,
           complete: enabled
             ? (request) =>
@@ -1044,21 +1090,18 @@ export function createHandler(options) {
                   { timeoutMs, secrets },
                 )
             : undefined,
-        });
-        if (before != null) check(store.load(id).revision === before, "Generate must not change the review.");
+        }));
         if (enabled) rememberUsage(owner, "AI playbook generate", store.has(id) ? id : null, PLAYBOOK_GENERATE_VERSION);
         return json({ ...draft, promptVersion: PLAYBOOK_GENERATE_VERSION });
       }
       if (post && route === "/api/comment-draft") {
-        const body = await requestBody(req, 8192);
         check(typeof body.clauseId === "string" && body.clauseId, "Choose a paragraph to draft a comment.");
         check(store.has(id), "Document not found", 404);
-        const doc = store.load(id);
-        const before = doc.revision;
-        const enabled = store.aiEnabled() && Boolean(provider);
-        const saved = [...store.documents()].flatMap((item) => item.policies || []);
-        const playbook = activePlaybook(doc, saved);
-        const draft = await collectCommentDraft(
+        const { enabled, run, inputs: { doc, playbook } } = modelRequest(actor, () => {
+          const doc = store.load(id);
+          return { doc, playbook: activePlaybook(doc, savedPlaybooks(doc.settings)) };
+        });
+        const draft = await run(() => collectCommentDraft(
           doc,
           { clauseId: body.clauseId, style: body.style || "internal" },
           {
@@ -1073,20 +1116,16 @@ export function createHandler(options) {
                   )
               : undefined,
           },
-        );
-        check(store.load(id).revision === before, "Comment draft must not change the review.");
+        ));
         if (enabled) rememberUsage(actor, "AI comment draft", id, draft.promptVersion);
-        return json({ ...draft, revision: before });
+        return json({ ...draft, revision: doc.revision });
       }
       if (post && route === "/api/assist") {
-        const body = await requestBody(req, 8192);
         check(typeof body.question === "string" && body.question.trim(), "Ask a question about this contract.");
         check(body.question.length <= 500, "Question must be 500 characters or less.");
         check(store.has(id), "Document not found", 404);
-        const doc = store.load(id);
-        const before = doc.revision;
-        const enabled = store.aiEnabled() && Boolean(provider);
-        const result = await assistBrief(doc, body.question, {
+        const { enabled, run, inputs: doc } = modelRequest(actor, () => store.load(id));
+        const result = await run(() => assistBrief(doc, body.question, {
           enabled,
           complete: enabled
             ? ({ question, party, spans }) =>
@@ -1100,12 +1139,11 @@ export function createHandler(options) {
                   { timeoutMs, secrets },
                 )
             : undefined,
-        });
-        check(store.load(id).revision === before, "Assist must not change the review.");
+        }));
         if (enabled) rememberUsage(actor, "AI assist", id, result.generated ? PROMPT_VERSION : null);
         return json({
           ...result,
-          revision: before,
+          revision: doc.revision,
           promptVersion: result.generated ? PROMPT_VERSION : null,
         });
       }
@@ -1157,7 +1195,6 @@ export function createHandler(options) {
       if (post && route === "/api/matrix") {
         const user = store.require(req);
         store.authorize(user, "round");
-        const body = await requestBody(req, 512_000);
         const docs = [...store.documents()];
         let matrices = getMatrices();
 
@@ -1196,7 +1233,7 @@ export function createHandler(options) {
           const idx = matrices.findIndex((m) => m.id === body.matrixId);
           check(idx >= 0, "Matrix not found", 404);
           const { matrix, summary } = await rerunMatrix(matrices[idx], docs, {
-            workflowRuntime,
+            workflowRuntime: await runtime(),
             force: Boolean(body.force),
           });
           matrices = matrices.map((m, i) => (i === idx ? matrix : m));
@@ -1223,7 +1260,6 @@ export function createHandler(options) {
       if (post && route === "/api/families") {
         const user = store.require(req);
         store.authorize(user, "round");
-        const body = await requestBody(req, 128_000);
         const docs = [...store.documents()];
         const docsById = new Map(docs.map((d) => [d.id, d]));
         let families = getFamilies();
@@ -1285,7 +1321,6 @@ export function createHandler(options) {
         return json(searchRepository(docs, q, filters));
       }
       if (post && route === "/api/portfolio/qa") {
-        const body = await requestBody(req, 32_768);
         check(typeof body.question === "string" && body.question.trim() && body.question.length <= 2_000,
           "Ask a portfolio question of up to 2,000 characters.");
         const docs = [...store.documents()];
@@ -1303,7 +1338,6 @@ export function createHandler(options) {
       if (post && route === "/api/memory") {
         const user = store.require(req);
         store.authorize(user, "round");
-        const body = await requestBody(req, 128_000);
         let memory = getMemory();
         const author = user.name || body.author || "Reviewer";
 
@@ -1329,31 +1363,28 @@ export function createHandler(options) {
       }
       // Layer 5: Bounded Verified Deal Desk Copilot
       if (post && route === "/api/copilot") {
-        const body = await requestBody(req, 65_536);
         check(typeof body.question === "string" && body.question.trim(), "Ask Deal Desk Copilot a question.");
-        const docs = [...store.documents()];
         const reviewId = body.docId || url.searchParams.get("id") || null;
-        const doc = reviewId && store.has(reviewId) ? store.load(reviewId) : null;
-        const families = getFamilies();
-        const family = doc ? families.find((f) => (f.members || []).some((m) => m.docId === doc.id)) || null : null;
-        const enabled = store.aiEnabled() && Boolean(provider);
-        const result = await runDealDeskCopilot({
+        const emptyMemory = createMemoryStore();
+        const { enabled, run, inputs } = modelRequest(actor, () => {
+          const docs = [...store.documents()].sort((a, b) => a.id.localeCompare(b.id));
+          const doc = docs.find((d) => d.id === reviewId) || null;
+          const family = doc ? getFamilies().find((f) => f.members?.some((m) => m.docId === doc.id)) || null : null;
+          return { doc, docs, family, vendors: getVendors(), memoryStore: store.readCollection("memory", emptyMemory) };
+        });
+        const result = await run(() => runDealDeskCopilot({
           question: body.question,
-          doc,
-          docs,
-          family,
-          vendors: getVendors(),
-          memoryStore: getMemory(),
+          ...inputs,
           audience: body.audience === "external" ? "external" : "internal",
           maxSteps: Number(body.maxSteps) || 5,
           complete: enabled
             ? ({ system, user: input, schema }) =>
                 complete(provider, { system, input, schema }, { timeoutMs, secrets })
             : null,
-        });
-        store.log(actor, `Copilot query (${result.mode})`, doc?.id || null);
+        }));
+        store.log(actor, `Copilot query (${result.mode})`, inputs.doc?.id || null);
         recordProvenance({
-          docId: doc?.id || null,
+          docId: inputs.doc?.id || null,
           eventType: "copilot.query",
           actor: actor.name || "Reviewer",
           model: result.mode === "ai_verified" ? providerLabel(provider) : "deterministic",
@@ -1366,7 +1397,6 @@ export function createHandler(options) {
       if (post && route === "/api/projects") {
         const user = store.require(req);
         store.authorize(user, "linkProject");
-        const body = await requestBody(req, 200_000);
         const author = user.name || body.author || "Alex Morgan";
         const now = new Date().toISOString();
         if (body.type === "create") {
@@ -1464,7 +1494,6 @@ export function createHandler(options) {
         const user = store.require(req);
         store.authorize(user, "round");
         check(store.has(id), "Document not found", 404);
-        const body = await requestBody(req, 65_536);
         let doc = store.load(id);
         check(managesMatter(user, doc.ownerUsername), "Only the matter or workspace owner can update the lifecycle.", 403);
         if (body.businessUnitId !== undefined) doc = { ...doc, businessUnitId: body.businessUnitId || null };
@@ -1499,6 +1528,7 @@ export function createHandler(options) {
           });
           doc = { ...doc, lifecycle };
           if (body.reversibleAction === "cancel_approval" || body.reversibleAction === "revoke_signature") {
+            const workflowRuntime = await runtime();
             const wf = approvalWorkflow(workflowRuntime, doc);
             if (wf?.status === "running") {
               await workflowRuntime.signalWorkflow(wf.workflowId, body.reversibleAction === "cancel_approval" ? "cancelApproval" : "revokeSignature", {
@@ -1526,7 +1556,7 @@ export function createHandler(options) {
           if (lifecycle.state === "active") {
             const { extracted, obligations } = reconcileObligations(doc, getObligations());
             store.writeCollection("obligations", obligations);
-            const watch = await scheduleRenewalWatch(workflowRuntime, doc, extracted);
+            const watch = await scheduleRenewalWatch(await runtime(), doc, extracted);
             await emitWebhook("contract.activated", {
               docId: doc.id,
               title: doc.title,
@@ -1557,7 +1587,6 @@ export function createHandler(options) {
         const user = store.require(req);
         store.authorize(user, "round");
         check(store.has(id), "Document not found", 404);
-        const body = await requestBody(req, 65_536);
         const doc = store.load(id);
         const type = body.type || "evaluate";
         check(["evaluate", "decide", "nudge", "mintEmailToken"].includes(type), "Unknown approval action.");
@@ -1607,6 +1636,7 @@ export function createHandler(options) {
           step.emailTokenDigest = emailLink.digest;
           step.emailTokenUsed = false;
         }
+        const workflowRuntime = await runtime();
         doc.approvalWorkflowId = await syncApprovalWorkflow(workflowRuntime, doc, steps);
         if (type === "nudge") {
           await workflowRuntime.signalWorkflow(doc.approvalWorkflowId, "nudgeApprover", { stepId: step.id });
@@ -1632,7 +1662,6 @@ export function createHandler(options) {
         const user = store.require(req);
         store.authorize(user, "round");
         check(store.has(id), "Document not found", 404);
-        const body = await requestBody(req, 64_000);
         const doc = store.load(id);
         const note = await composeCoverEmail(doc, {
           recipientName: typeof body.recipientName === "string" ? body.recipientName.slice(0, 80) : "Team",
@@ -1649,19 +1678,18 @@ export function createHandler(options) {
       if (post && route === "/api/import-pdf") {
         const user = store.require(req);
         store.authorize(user, "import");
-        const body = await requestBody(req, 28_000_000);
         const author = user.name || body.author || "Alex Morgan";
         check(typeof author === "string" && author.trim() && author.length <= 80, "Enter your name.");
         check(typeof body.dataBase64 === "string" && body.dataBase64.length > 0, "Choose a PDF file.");
         const bytes = Buffer.from(body.dataBase64, "base64");
-        const parsed = await readPdf(bytes, typeof body.name === "string" ? body.name : "document.pdf");
+        const parsed = await unlocked(user, () =>
+          readPdf(bytes, typeof body.name === "string" ? body.name : "document.pdf"));
         const doc = create(randomUUID(), parsed, author);
         save(doc, user);
         store.log(user, `import-pdf · v${doc.revision}`, doc.id);
         return json(view(doc));
       }
       if (post && (route === "/api/action" || route === "/api/first-pass")) {
-        const body = await requestBody(req, 8_000_000);
         const user = store.require(req);
         const action =
           route === "/api/first-pass"
@@ -1680,63 +1708,61 @@ export function createHandler(options) {
         check(store.has(id), "Document not found", 404);
         let nextAction = action;
         let aiError = null;
-        if (action.type === "redlines") {
+        const currentReview = () => {
           const current = store.load(id);
           check(
             action.expectedRevision === current.revision,
             "Another reviewer updated this document. Check the changes and retry.",
             409,
           );
-          const enabled = store.aiEnabled() && Boolean(provider);
-          const saved = [...store.documents()].flatMap((item) => item.policies || []);
-          const playbook = resolvePlaybook(action.settings || current.settings || {}, saved);
+          return current;
+        };
+        if (action.type === "redlines") {
+          const { enabled, run, inputs: { current, playbook } } = modelRequest(user, () => {
+            const current = currentReview();
+            const settings = action.settings || current.settings || {};
+            return { current, playbook: resolvePlaybook(settings, savedPlaybooks(settings)) };
+          });
           const review = summarizeRedlines(current, {
             source: ["tracked", "return", "auto"].includes(action.source) ? action.source : "auto",
             playbook,
             settings: current.settings,
           });
-          const redlineAi = await collectRedlineAi(current, review, playbook, {
+          const redlineAi = await run(() => collectRedlineAi(current, review, playbook, {
             enabled,
             complete: enabled
               ? (request) =>
                   complete(provider, { ...request, schema: redlineReviewSchema }, { timeoutMs, secrets })
               : undefined,
-          });
+          }));
           const { redlineAi: _ignored, playbook: _draft, ...safe } = action;
           nextAction = { ...safe, playbook, redlineAi };
           if (enabled) rememberUsage(user, "AI redline review", id, REDLINE_REVIEW_VERSION);
         }
         if (action.type === "rewrite") {
-          const current = store.load(id);
-          const enabled = store.aiEnabled() && Boolean(provider);
-          const rewritten = await collectRewriteAi(current, action, {
+          const { enabled, run, inputs: current } = modelRequest(user, currentReview);
+          const rewritten = await run(() => collectRewriteAi(current, action, {
             enabled,
             complete: enabled
               ? (request) =>
                   complete(provider, { ...request, schema: clauseRewriteSchema }, { timeoutMs, secrets })
               : undefined,
-          });
+          }));
           const { rewriteAfter: _ignored, after: _after, ...safe } = action;
           nextAction = { ...safe, rewriteAfter: rewritten?.after };
         }
         if (action.type === "insertMissing") {
           const current = store.load(id);
-          const saved = [...store.documents()].flatMap((item) => item.policies || []);
-          const playbook = resolvePlaybook(current.settings || {}, saved);
+          const playbook = resolvePlaybook(current.settings || {}, savedPlaybooks(current.settings));
           const { playbook: _draft, ...safe } = action;
           nextAction = { ...safe, playbook };
         }
         if (action.type === "run") {
-          const current = store.load(id);
-          check(
-            action.expectedRevision === current.revision,
-            "Another reviewer updated this document. Check the changes and retry.",
-            409,
-          );
-          const enabled = store.aiEnabled() && Boolean(provider);
-          const saved = [...store.documents()].flatMap((item) => item.policies || []);
-          const playbook = resolvePlaybook(action.settings || {}, saved);
-          const linked = loadLinkedProject(id);
+          const { enabled, run, inputs: { current, playbook, linked } } = modelRequest(user, () => ({
+            current: currentReview(),
+            playbook: resolvePlaybook(action.settings || {}, savedPlaybooks(action.settings)),
+            linked: loadLinkedProject(id),
+          }));
           const settings = applyProjectSettings(
             {
               ...(action.settings || {}),
@@ -1748,26 +1774,29 @@ export function createHandler(options) {
             linked.attachments,
           );
           const scoped = { ...action, settings };
-          let aiFindings = [];
-          try {
-            aiFindings = await collectFirstPass(current, scoped, {
-              enabled,
-              onStage: (stage) => emitProgress(id, stage),
-              complete: enabled
-                ? (request) => complete(provider, request, { timeoutMs, secrets })
-                : undefined,
-            });
-          } catch (error) {
-            if (!error?.firstPassFailed) throw error;
-            aiError = error.message;
-          }
-          const playbookFindings = await collectPlaybookFindings(current, playbook, settings, {
+          const aiFindings = await run(async () => {
+            try {
+              return await collectFirstPass(current, scoped, {
+                enabled,
+                onStage: (stage) => emitProgress(id, stage),
+                complete: enabled
+                  ? (request) => complete(provider, request, { timeoutMs, secrets })
+                  : undefined,
+              });
+            } catch (error) {
+              if (!error?.firstPassFailed) throw error;
+              aiError = error.message;
+              return [];
+            }
+          });
+          // Recheck the source and permissions between distinct model calls.
+          const playbookFindings = await run(() => collectPlaybookFindings(current, playbook, settings, {
             enabled,
             complete: enabled
               ? (request) =>
                   complete(provider, { ...request, schema: playbookRunSchema }, { timeoutMs, secrets })
               : undefined,
-          });
+          }));
           const { aiFindings: _ignored, playbookFindings: _draft, attachments: _files, ...safe } = action;
           nextAction = { ...safe, settings, aiFindings, playbookFindings };
           if (enabled) rememberUsage(user, "AI first pass", id, FIRST_PASS_VERSION);
@@ -1821,10 +1850,36 @@ export function createHandler(options) {
     }
   }
   async function serve(req, res) {
+    res.setHeader("Cache-Control", "no-store");
+    res.setHeader("X-Content-Type-Options", "nosniff");
+    res.setHeader("Referrer-Policy", "no-referrer");
     try {
       const url = new URL(req.url, "http://localhost");
-      if (!storage || (!url.pathname.startsWith("/api/") && url.pathname !== "/mcp")) return await dispatch(req, res, url);
-      return await storage.transaction(() => dispatch(req, res, url, storage.tx));
+      check(/^(localhost|127\.0\.0\.1)(:\d+)?$/.test(req.headers.host), "Open on localhost", 403);
+      const route = url.pathname;
+      if (!route.startsWith("/api/") && route !== "/mcp") {
+        if (route !== "/word.html") res.setHeader("X-Frame-Options", "SAMEORIGIN");
+        const target = route === "/" ? "index.html" : route.slice(1);
+        if (!/^[\w.-]+\.(html|js|css|woff2?|png|svg|xml)$/.test(target) || !fs.existsSync(`dist/${target}`))
+          return res.writeHead(404).end();
+        res.setHeader("Content-Type", types[target.split(".").pop()]);
+        return fs.createReadStream(`dist/${target}`).pipe(res);
+      }
+      res.setHeader("Cross-Origin-Resource-Policy", "same-origin");
+      const origin = `${req.socket.encrypted ? "https" : "http"}://${req.headers.host}`;
+      check(!req.headers.origin || req.headers.origin === origin, "Open this workspace directly.", 403);
+      check(!req.headers["sec-fetch-site"] || req.headers["sec-fetch-site"] === "same-origin",
+        "Use this workspace directly.", 403);
+      if (req.method === "POST" && store.protectedMode && !["/api/login", "/api/logout"].includes(route)) {
+        // Avoid buffering an anonymous import. Re-check the full session
+        // against current account data under the lock after the upload.
+        check(store.sessions.has(store.token(req)), "Sign in to this workspace.", 401);
+      }
+      const body = req.method === "POST" ? await requestBody(req, route) : null;
+      if (!storage) return await dispatch(req, res, url, body);
+      return await storage.transaction(() => dispatch(req, res, url, body, storage.tx), {
+        lazyRuntime: true, ...requestCatalog(url),
+      });
     } catch (error) {
       if (res.headersSent) return res.end();
       res.removeHeader("Set-Cookie");
