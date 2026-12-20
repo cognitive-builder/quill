@@ -27,6 +27,8 @@ function stableStepId(reviewId, approverRole, scopeKey) {
   return `apr-${hash}`;
 }
 
+const BLOCKED_PATH_KEYS = new Set(["__proto__", "constructor", "prototype"]);
+
 function evaluateCondition(expr, ctx) {
   const clean = String(expr || "").trim();
   if (!clean) return false;
@@ -35,7 +37,11 @@ function evaluateCondition(expr, ctx) {
   const m = clean.match(/^([a-zA-Z0-9_.]+)\s*(>=|<=|==|!=|>|<)\s*(.+)$/);
   if (!m) return false;
   const [, pathStr, op, rawRight] = m;
-  const left = pathStr.split(".").reduce((obj, k) => (obj && typeof obj === "object" ? obj[k] : undefined), ctx);
+  const left = pathStr.split(".").reduce((obj, k) => {
+    if (!obj || typeof obj !== "object" || BLOCKED_PATH_KEYS.has(k)) return undefined;
+    if (!Object.prototype.hasOwnProperty.call(obj, k)) return undefined;
+    return obj[k];
+  }, ctx);
   let right = rawRight.trim();
   if (right === "true") right = true;
   else if (right === "false") right = false;

@@ -169,8 +169,11 @@ export function createHandler(options) {
   const workflowRuntime = createWorkflowRuntime({
     kind: options.workflowRuntime || env.QUILL_WORKFLOW_RUNTIME || "local",
     folder: store.folder,
+    cipherKey: store.workflowJournalKey(),
+    aad: store.id ? `${store.id}/workflows-journal` : null,
     ...(options.workflowOptions || {}),
   });
+  let emailApprovalFailures = [];
   const getBusinessUnits = () =>
     store.readCollection("business-units", () => store.writeCollection("business-units", seedBusinessUnits()));
   const getVendors = () =>
@@ -328,25 +331,39 @@ export function createHandler(options) {
       }
       // Zero-login HMAC-signed single-use email-link approval endpoint (authenticated solely by signed token)
       if (post && route === "/api/approvals/email") {
+        const nowMs = store.now();
+        emailApprovalFailures = emailApprovalFailures.filter((at) => at > nowMs - 60_000);
+        check(emailApprovalFailures.length < 20, "Too many invalid approval link attempts. Try again in a minute.", 429);
         const body = await requestBody(req, 16_384);
         const token = typeof body.token === "string" ? body.token : "";
         const decision = body.decision === "revision_requested" ? "revision_requested" : "approved";
         const note = typeof body.note === "string" ? body.note : "";
-        // Decode claims first (signature verified below against workspace secret & stored digest)
-        const claims = verifyEmailApprovalToken(token, { secret: store.approvalSecret() });
-        check(store.has(claims.reviewId), "Document not found", 404);
-        const doc = store.load(claims.reviewId);
-        const step = (doc.approvals || []).find((s) => s.id === claims.stepId);
-        check(step, "Approval step not found.", 404);
-        verifyEmailApprovalToken(token, {
-          secret: store.approvalSecret(),
-          expectedDigest: step.emailTokenDigest,
-          used: Boolean(step.emailTokenUsed),
-        });
+        let claims;
+        let doc;
+        let step;
+        try {
+          // Decode claims first (signature verified below against workspace secret & stored digest)
+          claims = verifyEmailApprovalToken(token, { secret: store.approvalSecret() });
+          check(store.has(claims.reviewId), "Document not found", 404);
+          doc = store.load(claims.reviewId);
+          step = (doc.approvals || []).find((s) => s.id === claims.stepId);
+          check(step, "Approval step not found.", 404);
+          verifyEmailApprovalToken(token, {
+            secret: store.approvalSecret(),
+            expectedDigest: step.emailTokenDigest,
+            used: Boolean(step.emailTokenUsed),
+          });
+        } catch (err) {
+          if (err?.status === 401 || err?.status === 404) {
+            emailApprovalFailures.push(nowMs);
+          }
+          throw err;
+        }
+        const approverActor = claims.assignee || step.assignee || "Email Approver";
         const nextApprovals = applyApprovalDecision(doc.approvals || [], {
           stepId: step.id,
           decision,
-          actor: claims.assignee || step.assignee || "Email Approver",
+          actor: approverActor,
           channel: "email_link",
           note,
         });
@@ -362,11 +379,27 @@ export function createHandler(options) {
             remainingOpen: remaining,
           });
         }
+        recordProvenance({
+          docId: doc.id,
+          eventType: "approvals.email_decide",
+          actor: approverActor,
+          outputSummary: `Email-link approval decision "${decision}" on step ${step.id} (${remaining} pending)`,
+          metadata: { stepId: step.id, decision, channel: "email_link" },
+        });
+        await emitWebhook("approval.decided", {
+          docId: doc.id,
+          title: doc.title,
+          stepId: step.id,
+          decision,
+          channel: "email_link",
+          actor: approverActor,
+        });
         return json({ ok: true, reviewId: doc.id, stepId: step.id, decision, remainingOpen: remaining, approvals: nextApprovals });
       }
       const actor = store.require(req);
       // Layer 6: Native Streamable HTTP Model Context Protocol (MCP) endpoint
-      if (post && route === "/mcp") {
+      // Accepts both /api/mcp (receives Path=/api protected-mode cookies) and /mcp
+      if (post && (route === "/mcp" || route === "/api/mcp")) {
         const body = await requestBody(req, 262_144);
         const rpcResponse = await mcpServer.handleJsonRpc(body);
         if (!rpcResponse) {
@@ -474,7 +507,7 @@ export function createHandler(options) {
       }
       if (post && route === "/api/vendors") {
         const user = store.require(req);
-        store.authorize(user, "project");
+        store.authorize(user, "vendor");
         const body = await requestBody(req, 65_536);
         const vendor = validateVendorProfile(body);
         const list = getVendors();

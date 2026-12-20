@@ -9,9 +9,15 @@ function fail(message, status = 400) {
   throw Object.assign(new Error(message), { status });
 }
 
+const BLOCKED_PATH_KEYS = new Set(["__proto__", "constructor", "prototype"]);
+
 export function getPath(obj, dotPath) {
   if (!dotPath || typeof dotPath !== "string") return undefined;
-  return dotPath.split(".").reduce((acc, key) => (acc != null && typeof acc === "object" ? acc[key] : undefined), obj);
+  return dotPath.split(".").reduce((acc, key) => {
+    if (acc == null || typeof acc !== "object" || BLOCKED_PATH_KEYS.has(key)) return undefined;
+    if (!Object.prototype.hasOwnProperty.call(acc, key)) return undefined;
+    return acc[key];
+  }, obj);
 }
 
 // --- Business-day date helpers ---

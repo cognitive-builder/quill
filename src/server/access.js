@@ -4,6 +4,7 @@ import path from "node:path";
 import {
   createCipheriv,
   createDecipheriv,
+  createHmac,
   randomBytes,
   randomUUID,
   scrypt,
@@ -34,6 +35,7 @@ const allowed = new Set([
   "insertMissing",
   "rewrite",
   "linkProject",
+  "vendor",
   "applyConsistencyFix",
 ]);
 
@@ -217,12 +219,19 @@ export class Workspace {
   }
 
   approvalSecret() {
-    if (this.key) return this.key.toString("hex");
+    if (this.key) {
+      return createHmac("sha256", this.key).update("quill-approval-hmac-v1", "utf8").digest("hex");
+    }
     const rec = this.readCollection("hmac-secret", null);
     if (rec?.secret) return rec.secret;
     const secret = randomBytes(32).toString("hex");
     this.writeCollection("hmac-secret", { secret });
     return secret;
+  }
+
+  workflowJournalKey() {
+    if (!this.key) return null;
+    return createHmac("sha256", this.key).update("quill-workflow-journal-v1", "utf8").digest();
   }
 
   projectFile(id) {

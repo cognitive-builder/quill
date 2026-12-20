@@ -384,7 +384,8 @@ export default function OperationsModal({ initialTab = "obligations" }) {
                 <span className="clmPill ok">JSON-RPC 2.0 · Read-Only Verified Tools</span>
               </div>
               <p className="clmSub" style={{ margin: 0 }}>
-                Streamable HTTP: <code className="hashChip">POST /mcp</code> · Stdio CLI:{" "}
+                Streamable HTTP: <code className="hashChip">POST /api/mcp</code> (or{" "}
+                <code className="hashChip">POST /mcp</code>) · Stdio CLI:{" "}
                 <code className="hashChip">npm run mcp</code>
               </p>
               <div className="row" style={{ gap: 6, flexWrap: "wrap" }}>

@@ -1,6 +1,8 @@
 // Versioned /api/v1/* REST API & HMAC-SHA256 Signed Lifecycle Webhooks (Layer 6).
 
 import { createHmac, randomBytes, randomUUID, timingSafeEqual } from "node:crypto";
+import { lookup as dnsLookup } from "node:dns/promises";
+import { isIP } from "node:net";
 import { checkConsistency } from "../domain/consistency.js";
 import { checkHygiene } from "../domain/hygiene.js";
 import { scoreDocumentRisk } from "../domain/risk.js";
@@ -58,26 +60,74 @@ export function verifyWebhookSignature(
   return { valid: true, reason: null };
 }
 
-function isSafeWebhookUrl(rawUrl, { allowPrivate = false } = {}) {
+function isMetadataIp(ip) {
+  const norm = String(ip || "").toLowerCase().replace(/^\[|\]$/g, "");
+  if (norm === "169.254.169.254" || norm.startsWith("169.254.")) return true;
+  if (norm.startsWith("::ffff:")) return isMetadataIp(norm.slice(7));
+  if (/^::ffff:a9fe:/i.test(norm)) return true;
+  return false;
+}
+
+export function isPrivateOrReservedIp(ip) {
+  const norm = String(ip || "").toLowerCase().replace(/^\[|\]$/g, "").split("%")[0];
+  if (!norm) return true;
+
+  // Handle IPv4-mapped IPv6 addresses (e.g. ::ffff:127.0.0.1 or ::ffff:7f00:1)
+  if (norm.startsWith("::ffff:")) {
+    const rest = norm.slice(7);
+    if (isIP(rest) === 4) return isPrivateOrReservedIp(rest);
+    const hexMatch = rest.match(/^([0-9a-f]{1,4}):([0-9a-f]{1,4})$/i);
+    if (hexMatch) {
+      const hi = parseInt(hexMatch[1], 16);
+      const lo = parseInt(hexMatch[2], 16);
+      const v4 = `${(hi >> 8) & 255}.${hi & 255}.${(lo >> 8) & 255}.${lo & 255}`;
+      return isPrivateOrReservedIp(v4);
+    }
+    return true;
+  }
+
+  const ver = isIP(norm);
+  if (ver === 4) {
+    const parts = norm.split(".").map(Number);
+    if (parts.length !== 4 || parts.some((n) => !Number.isInteger(n) || n < 0 || n > 255)) return true;
+    const [a, b] = parts;
+    if (a === 0 || a === 10 || a === 127) return true; // 0.0.0.0/8, 10.0.0.0/8, 127.0.0.0/8
+    if (a === 169 && b === 254) return true; // 169.254.0.0/16 link-local / cloud metadata
+    if (a === 172 && b >= 16 && b <= 31) return true; // 172.16.0.0/12
+    if (a === 192 && b === 168) return true; // 192.168.0.0/16
+    if (a === 100 && b >= 64 && b <= 127) return true; // 100.64.0.0/10 CGNAT
+    if (a >= 224) return true; // multicast & reserved
+    return false;
+  }
+
+  if (ver === 6) {
+    if (norm === "::" || norm === "::1") return true;
+    if (/^(?:fc|fd|fe[89ab]|ff)/i.test(norm)) return true; // ULA, link-local, multicast
+    return false;
+  }
+
+  return true;
+}
+
+export function isSafeWebhookUrl(rawUrl, { allowPrivate = false } = {}) {
   try {
     const u = new URL(rawUrl);
     if (!["http:", "https:"].includes(u.protocol)) return false;
     const host = u.hostname.toLowerCase().replace(/^\[|\]$/g, "");
+    if (!host) return false;
     // Always block cloud metadata & link-local SSRF targets
-    if (host === "169.254.169.254" || host === "metadata.google.internal" || host.startsWith("169.254.")) {
+    if (host === "metadata.google.internal" || host === "metadata.goog" || isMetadataIp(host)) {
+      return false;
+    }
+    // Reject alternate numeric IPv4 encodings (hex 0x7f000001, decimal integer 2130706433, octal 0177.0.0.1)
+    if (/^(?:0x[0-9a-f]+|\d+)$/i.test(host) || /^0\d+\./.test(host)) {
       return false;
     }
     if (!allowPrivate) {
-      if (
-        host === "localhost" ||
-        host === "0.0.0.0" ||
-        host === "::1" ||
-        host.startsWith("127.") ||
-        host.startsWith("10.") ||
-        host.startsWith("192.168.") ||
-        /^172\.(1[6-9]|2\d|3[0-1])\./.test(host) ||
-        /^(?:fc|fd|fe80)/i.test(host)
-      ) {
+      if (host === "localhost" || host.endsWith(".localhost") || host.endsWith(".local")) {
+        return false;
+      }
+      if (isIP(host) && isPrivateOrReservedIp(host)) {
         return false;
       }
     }
@@ -85,6 +135,31 @@ function isSafeWebhookUrl(rawUrl, { allowPrivate = false } = {}) {
   } catch {
     return false;
   }
+}
+
+export async function validateResolvedWebhookHost(rawUrl, { allowPrivate = false, lookup = dnsLookup } = {}) {
+  if (!isSafeWebhookUrl(rawUrl, { allowPrivate })) {
+    throw Object.assign(new Error("Disallowed webhook URL."), { status: 400 });
+  }
+  const u = new URL(rawUrl);
+  const host = u.hostname.toLowerCase().replace(/^\[|\]$/g, "");
+  if (isIP(host)) {
+    if (isMetadataIp(host) || (!allowPrivate && isPrivateOrReservedIp(host))) {
+      throw Object.assign(new Error("Webhook host resolves to a disallowed IP address."), { status: 400 });
+    }
+    return [host];
+  }
+  const records = await lookup(host, { all: true });
+  const addrs = (Array.isArray(records) ? records : [records]).map((r) => r?.address || r).filter(Boolean);
+  if (!addrs.length) {
+    throw Object.assign(new Error("Webhook host could not be resolved."), { status: 400 });
+  }
+  for (const addr of addrs) {
+    if (isMetadataIp(addr) || (!allowPrivate && isPrivateOrReservedIp(addr))) {
+      throw Object.assign(new Error(`Webhook host resolved to disallowed IP (${addr}).`), { status: 400 });
+    }
+  }
+  return addrs;
 }
 
 export function createWebhookSubscription({ url, events = WEBHOOK_EVENTS, secret = null, label = "", allowPrivate = false }) {
@@ -112,7 +187,7 @@ export async function dispatchWebhookEvent(
   subscriptions = [],
   eventType,
   data = {},
-  { deliver = null, nowSec = Math.floor(Date.now() / 1000) } = {},
+  { deliver = null, lookup = dnsLookup, fetchImpl = fetch, nowSec = Math.floor(Date.now() / 1000) } = {},
 ) {
   const deliveries = [];
   const matching = (subscriptions || []).filter(
@@ -146,10 +221,12 @@ export async function dispatchWebhookEvent(
         ok = Boolean(res?.ok ?? true);
         statusCode = Number(res?.status || (ok ? 200 : 500));
       } else {
-        const res = await fetch(sub.url, {
+        await validateResolvedWebhookHost(sub.url, { allowPrivate: Boolean(sub.allowPrivate), lookup });
+        const res = await fetchImpl(sub.url, {
           method: "POST",
           headers,
           body,
+          redirect: "error",
           signal: AbortSignal.timeout(5000),
         });
         ok = res.ok;
