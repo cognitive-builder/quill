@@ -37,6 +37,8 @@ If startup is interrupted and `.quill-postgres.pending` remains, retry with the 
 
 Back up the **database and the entire stopped workspace folder together**, including the tenant marker, `objects/`, and `workspace.id` where present. Protect the matching key separately. Test restoration into an isolated database before retiring a backup. Database-only restores cannot recover missing document bodies. Never commit the data directory.
 
+See [protected recovery](RECOVERY.md) for the procedure and the opt-in `npm run check:recovery` rehearsal. A dump under the application role can omit other tenants under row-level security. Do not treat that rehearsal as a production backup command.
+
 ## Storage boundaries
 
 - PostgreSQL holds contract metadata and revisions, individual approval steps and obligations, workspace records, workflow events, notification jobs and per-user read receipts. Protected payloads retain AES-GCM encryption; structural fields such as IDs, states, revisions and due dates are visible to database operators.

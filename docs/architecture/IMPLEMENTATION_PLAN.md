@@ -60,7 +60,7 @@ flowchart LR
   - `src/domain/lifecycle.js` — Pure Contract FSM (`draft` through `active` + `cancelled`/`terminated`/`expired`), transition guards, reversible actions (`cancel_approval`, `revoke_signature`, `redraft`), `ballInCourt` tracker, and `Activate Contract` gate.
   - `src/domain/approvals.js` — Deterministic clause-scoped dynamic approval engine recomputing steps from selected playbook rungs + `dealVariables` + `vendor.infoSec`, emitting explainable `LOGIC CONDITION` strings, dependency ordering, wait-time SLA tracking, and single-use HMAC-signed email-link approval tokens.
 - **Server & UI:**
-  - Endpoints for `/api/business-units`, `/api/vendors`, `/api/reviews/:id/lifecycle`, `/api/reviews/:id/approvals`, `/api/approvals/board`, and zero-login `/api/approvals/email/:token`.
+  - Endpoints for `/api/business-units`, `/api/vendors`, `/api/lifecycle?id=…`, `/api/approvals?id=…`, `/api/assignments?id=…`, `/api/approvals/board`, and `POST /api/approvals/email` (token in the request body). Protected links require the assigned account and a shared matter; only the unprotected demo allows a token alone.
   - UI: Matter header FSM pill + `Currently with` badge, live **`Approvals`** inspector tab, cross-matter **Approver-Column Bottleneck Board** with `Waiting X d` and `Nudge`, and **Vendor / BU** metadata sidebar.
 - **Tests:** `tests/lifecycle-fsm.test.js`, `tests/dynamic-approvals.test.js`, `tests/vendors-multibu.test.js`.
 
