@@ -12,10 +12,13 @@ import { createHandler } from "../src/server/server.js";
 import {
   briefSchema,
   complete,
+  DEFAULT_AI_MODEL,
+  DEFAULT_AI_TIMEOUT_MS,
   fakeProvider,
   httpProvider,
   redact,
   resolveProvider,
+  supportsTemperature,
   validateSchema,
 } from "../src/domain/model.js";
 import { briefSystem, PROMPT_VERSION } from "../src/domain/prompts.js";
@@ -108,6 +111,114 @@ test("HTTP provider keeps the key on the request and redacts it from errors", as
       return true;
     },
   );
+});
+
+test("HTTP provider defaults to gpt-5.4 and handles reasoning-model temperature rules", async () => {
+  assert.equal(DEFAULT_AI_MODEL, "gpt-5.4");
+  assert.equal(DEFAULT_AI_TIMEOUT_MS, 30000);
+  assert.equal(supportsTemperature("gpt-5.4"), true);
+  assert.equal(supportsTemperature("gpt-5.4-mini"), true);
+  assert.equal(supportsTemperature("gpt-5.4", "low"), false);
+  assert.equal(supportsTemperature("gpt-5.6-luna"), false);
+  assert.equal(supportsTemperature("gpt-5.6-luna", "none"), true);
+  assert.equal(supportsTemperature("gpt-6-luna", "none"), true);
+  assert.equal(supportsTemperature("gpt-6.1-sol"), false);
+  assert.equal(supportsTemperature("gpt-6.2-astra"), false);
+  assert.equal(supportsTemperature("gpt-6.2-astra", "none"), false);
+  assert.equal(supportsTemperature("o3-mini"), false);
+
+  const sent = [];
+  const fetchImpl = async (_url, options) => {
+    sent.push(JSON.parse(options.body));
+    return {
+      ok: true,
+      json: async () => ({
+        choices: [{ message: { content: JSON.stringify({ answer: "ok", citations: [] }) } }],
+      }),
+    };
+  };
+
+  await complete(
+    httpProvider({ endpoint: "https://example.test/v1/chat", key: "k", model: DEFAULT_AI_MODEL, fetchImpl }),
+    { system: briefSystem, input: "{}", schema: briefSchema },
+  );
+  await complete(
+    httpProvider({ endpoint: "https://example.test/v1/chat", key: "k", model: "gpt-6.2-astra", fetchImpl }),
+    { system: briefSystem, input: "{}", schema: briefSchema },
+  );
+  await complete(
+    httpProvider({
+      endpoint: "https://example.test/v1/chat",
+      key: "k",
+      model: "gpt-5.6-terra",
+      reasoningEffort: "low",
+      fetchImpl,
+    }),
+    { system: briefSystem, input: "{}", schema: briefSchema },
+  );
+  await complete(
+    httpProvider({
+      endpoint: "https://example.test/v1/chat",
+      key: "k",
+      model: "gpt-5.6-luna",
+      reasoningEffort: "none",
+      fetchImpl,
+    }),
+    { system: briefSystem, input: "{}", schema: briefSchema },
+  );
+
+  assert.equal(sent[0].model, "gpt-5.4");
+  assert.equal(sent[0].temperature, 0);
+  assert.equal("reasoning_effort" in sent[0], false);
+
+  assert.equal(sent[1].model, "gpt-6.2-astra");
+  assert.equal("temperature" in sent[1], false);
+  assert.equal("reasoning_effort" in sent[1], false);
+
+  assert.equal(sent[2].model, "gpt-5.6-terra");
+  assert.equal("temperature" in sent[2], false);
+  assert.equal(sent[2].reasoning_effort, "low");
+
+  assert.equal(sent[3].model, "gpt-5.6-luna");
+  assert.equal(sent[3].temperature, 0);
+  assert.equal(sent[3].reasoning_effort, "none");
+});
+
+test("resolveProvider defaults to gpt-5.4 and forwards QUILL_AI_REASONING_EFFORT", async (t) => {
+  const received = [];
+  const server = http
+    .createServer(async (req, res) => {
+      const chunks = [];
+      for await (const chunk of req) chunks.push(chunk);
+      received.push(JSON.parse(Buffer.concat(chunks).toString("utf8")));
+      res.writeHead(200, { "Content-Type": "application/json" });
+      res.end(
+        JSON.stringify({
+          choices: [{ message: { content: JSON.stringify({ answer: "ok", citations: [] }) } }],
+        }),
+      );
+    })
+    .listen(0, "127.0.0.1");
+  await once(server, "listening");
+  t.after(() => server.close());
+  const endpoint = `http://127.0.0.1:${server.address().port}/v1/chat/completions`;
+
+  const def = resolveProvider({ QUILL_AI_KEY: "k", QUILL_AI_ENDPOINT: endpoint });
+  await complete(def, { system: briefSystem, input: "{}", schema: briefSchema });
+
+  const custom = resolveProvider({
+    QUILL_AI_KEY: "k",
+    QUILL_AI_ENDPOINT: endpoint,
+    QUILL_AI_MODEL: "gpt-6.1-sol",
+    QUILL_AI_REASONING_EFFORT: "medium",
+  });
+  await complete(custom, { system: briefSystem, input: "{}", schema: briefSchema });
+
+  assert.equal(received[0].model, "gpt-5.4");
+  assert.equal(received[0].temperature, 0);
+  assert.equal(received[1].model, "gpt-6.1-sol");
+  assert.equal("temperature" in received[1], false);
+  assert.equal(received[1].reasoning_effort, "medium");
 });
 
 function options(t, extra = {}) {

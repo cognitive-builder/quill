@@ -242,10 +242,31 @@ function abortError() {
   });
 }
 
+export const DEFAULT_AI_MODEL = "gpt-5.4";
+export const DEFAULT_AI_TIMEOUT_MS = 30000;
+
+const ALWAYS_REASONING_MODEL =
+  /^(?:o[134](?:-|$)|gpt-5(?:$|-mini|-nano|-pro|-chat)|gpt-6(?:$|\.\d+)?-(?:astra|sol)\b|.*-pro(?:-|$))/i;
+const DEFAULT_REASONING_MODEL =
+  /^(?:o[134](?:-|$)|gpt-5(?:$|-)|gpt-5\.[5-9]|gpt-5\.\d{2}|gpt-[6-9]|gpt-\d{2})/i;
+const NO_TEMPERATURE_MODEL = /-chat(?:-|$)/i;
+
+export function supportsTemperature(model, reasoningEffort = "") {
+  const id = String(model || "").trim();
+  const effort = String(reasoningEffort || "")
+    .trim()
+    .toLowerCase();
+  if (NO_TEMPERATURE_MODEL.test(id)) return false;
+  if (effort && effort !== "none") return false;
+  if (ALWAYS_REASONING_MODEL.test(id)) return false;
+  if (DEFAULT_REASONING_MODEL.test(id)) return effort === "none";
+  return true;
+}
+
 export async function complete(
   provider,
   request,
-  { timeoutMs = 8000, secrets = [] } = {},
+  { timeoutMs = DEFAULT_AI_TIMEOUT_MS, secrets = [] } = {},
 ) {
   if (!provider?.complete) fail("No model provider is configured.");
   const controller = new AbortController();
@@ -516,25 +537,36 @@ export function fakeProvider({ mode = "cite", delayMs = 0 } = {}) {
   };
 }
 
-export function httpProvider({ endpoint, key, model, fetchImpl = fetch }) {
+export function httpProvider({
+  endpoint,
+  key,
+  model,
+  reasoningEffort = "",
+  fetchImpl = fetch,
+}) {
+  const effort = String(reasoningEffort || "")
+    .trim()
+    .toLowerCase();
   return {
     name: "configured",
     async complete({ system, input, signal }) {
+      const payloadBody = {
+        model,
+        response_format: { type: "json_object" },
+        messages: [
+          { role: "system", content: system },
+          { role: "user", content: input },
+        ],
+      };
+      if (effort) payloadBody.reasoning_effort = effort;
+      if (supportsTemperature(model, effort)) payloadBody.temperature = 0;
       const response = await fetchImpl(endpoint, {
         method: "POST",
         headers: {
           "Content-Type": "application/json",
           Authorization: `Bearer ${key}`,
         },
-        body: JSON.stringify({
-          model,
-          temperature: 0,
-          response_format: { type: "json_object" },
-          messages: [
-            { role: "system", content: system },
-            { role: "user", content: input },
-          ],
-        }),
+        body: JSON.stringify(payloadBody),
         signal,
       });
       const payload = await response.json().catch(() => ({}));
@@ -564,7 +596,8 @@ export function resolveProvider(env = process.env, override) {
     return httpProvider({
       endpoint,
       key,
-      model: env.QUILL_AI_MODEL || "gpt-4o-mini",
+      model: env.QUILL_AI_MODEL || DEFAULT_AI_MODEL,
+      reasoningEffort: env.QUILL_AI_REASONING_EFFORT || "",
     });
   return null;
 }

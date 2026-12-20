@@ -43,6 +43,7 @@ import {
   clauseRewriteSchema,
   commentDraftSchema,
   complete,
+  DEFAULT_AI_TIMEOUT_MS,
   playbookGenerateSchema,
   playbookRunSchema,
   providerLabel,
@@ -100,9 +101,13 @@ async function requestBody(req, limit) {
 export function createHandler(options) {
   const store = new Workspace(options);
   const clients = new Map();
-  const provider = resolveProvider(options.env || process.env, options.ai?.provider);
-  const timeoutMs = options.ai?.timeoutMs ?? Number(process.env.QUILL_AI_TIMEOUT_MS || 8000);
-  const secrets = [options.env?.QUILL_AI_KEY || process.env.QUILL_AI_KEY].filter(Boolean);
+  const env = options.env || process.env;
+  const provider = resolveProvider(env, options.ai?.provider);
+  const rawTimeout = Number(env.QUILL_AI_TIMEOUT_MS);
+  const timeoutMs =
+    options.ai?.timeoutMs ??
+    (Number.isFinite(rawTimeout) && rawTimeout > 0 ? rawTimeout : DEFAULT_AI_TIMEOUT_MS);
+  const secrets = [env.QUILL_AI_KEY].filter(Boolean);
   const aiPublic = (actor) => {
     const canConfigure = !store.protectedMode || actor.role === "owner";
     return {
