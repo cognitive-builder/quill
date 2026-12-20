@@ -538,17 +538,62 @@ export function applyRound(doc, action, author, role) {
   return decide(doc, round, result, action, author, role);
 }
 
+export const REVIEW_SCOPE_MODES = ["entire", "tracked_changes", "since_version"];
+
+export const REVIEW_SCOPE_LABELS = {
+  entire: "Review Entire Document",
+  tracked_changes: "Review Tracked Changes",
+  since_version: "Review Changes Since Version",
+};
+
+export function reviewScopeMode(settings = {}) {
+  if (REVIEW_SCOPE_MODES.includes(settings.reviewScopeMode)) return settings.reviewScopeMode;
+  if (settings.changedOnly) return "since_version";
+  return "entire";
+}
+
+export function reviewScopeLabel(settings = {}) {
+  return REVIEW_SCOPE_LABELS[reviewScopeMode(settings)];
+}
+
+export function scopeSettings(mode, doc, settings = {}) {
+  const nextMode = REVIEW_SCOPE_MODES.includes(mode) ? mode : "entire";
+  const rounds = doc.rounds || [];
+  const baseline =
+    nextMode === "since_version"
+      ? (settings.baselineRoundId && rounds.some((round) => round.id === settings.baselineRoundId)
+          ? settings.baselineRoundId
+          : rounds.at(-1)?.id) || null
+      : null;
+  return {
+    reviewScopeMode: nextMode,
+    changedOnly: nextMode === "since_version",
+    baselineRoundId: baseline,
+  };
+}
+
+function workingText(doc, clause) {
+  const tracked = (doc.changes || []).find((change) => change.status === "tracked" && change.clauseId === clause.id);
+  return tracked?.after ?? clause.text;
+}
+
 export function changedClauseIds(doc, roundId = null) {
   const rounds = doc.rounds || [];
   const target = roundId ? rounds.find((r) => r.id === roundId) : rounds.at(-1);
   const sent = target?.sent;
   if (!Array.isArray(sent) || !sent.length) return [];
-  const before = new Map(sent.map((row) => [row.id, row.base ?? row.text]));
-  const ids = new Set(
-    doc.clauses
-      .filter((clause) => !before.has(clause.id) || before.get(clause.id) !== clause.text)
-      .map((clause) => clause.id),
-  );
+  const snapshot = new Map(sent.map((row) => [row.id, row]));
+  const ids = new Set();
+  for (const clause of doc.clauses || []) {
+    const row = snapshot.get(clause.id);
+    if (!row) {
+      ids.add(clause.id);
+      continue;
+    }
+    const sentText = row.text;
+    const sentBase = row.base ?? row.text;
+    if (clause.text !== sentBase || workingText(doc, clause) !== sentText) ids.add(clause.id);
+  }
   const latestReturn = target?.returns?.at(-1);
   for (const issue of latestReturn?.issues || []) {
     const sentRow = issue.source >= 0 ? sent[issue.source] : null;
@@ -564,7 +609,7 @@ export function trackedClauseIds(doc) {
 }
 
 export function scopedClauseIds(doc, settings = {}) {
-  const mode = settings.reviewScopeMode || (settings.changedOnly ? "since_version" : "entire");
+  const mode = reviewScopeMode(settings);
   if (mode === "tracked_changes") return new Set(trackedClauseIds(doc));
   if (mode === "since_version") return new Set(changedClauseIds(doc, settings.baselineRoundId || null));
   return null;
@@ -602,12 +647,14 @@ export function hiddenRedlines(doc) {
         resolved: isResolvedReturnIssue(issue),
       };
     });
+  const count = items.filter((item) => !item.resolved).length;
   return {
+    title: "Hidden/Untracked Redline Alert",
     roundId: round.id,
     roundName: round.name,
     returnId: latest.id,
     returnName: latest.name,
-    count: items.filter((item) => !item.resolved).length,
+    count,
     totalCount: items.length,
     items,
   };

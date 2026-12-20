@@ -14,6 +14,8 @@ export const defaults = {
   contextName: "",
   context: "",
   autoComment: false,
+  changedOnly: false,
+  baselineRoundId: null,
 };
 
 export function sample() {

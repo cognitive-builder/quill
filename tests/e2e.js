@@ -157,6 +157,137 @@ async function checkDefinedTermConsistency(page) {
   console.log("Defined-term consistency inspector, checked reference, and apply fix ✓");
 }
 
+async function checkReviewScope(page) {
+  await page.setViewportSize({ width: 1440, height: 900 });
+  const imported = await post("action?id=sample", {
+    author: "Review lead",
+    action: {
+      type: "import",
+      doc: {
+        title: "Scope Review MSA",
+        clauses: [
+          {
+            id: "intro",
+            kind: "p",
+            text: 'This Master Services Agreement is entered into by Northstar Labs, Inc. ("Client") and Meridian Studio LLC ("Provider").',
+          },
+          { id: "h2", kind: "heading", text: "2. Fees and Payment" },
+          {
+            id: "p2",
+            kind: "p",
+            text: "Client shall pay all undisputed invoices within fifteen (15) days of receipt.",
+          },
+          { id: "h6", kind: "heading", text: "6. Limitation of Liability" },
+          {
+            id: "p6",
+            kind: "p",
+            text: "Each party’s aggregate liability under this Agreement shall not exceed the fees paid in the twelve (12) months preceding the claim.",
+          },
+          { id: "h9", kind: "heading", text: "9. Governing Law" },
+          {
+            id: "p9",
+            kind: "p",
+            text: "This Agreement shall be governed by the laws of the State of New York.",
+          },
+        ],
+      },
+    },
+  });
+  await page.goto(`${origin}/?id=${imported.id}`);
+  const deskScope = page.getByLabel("Review scope", { exact: true });
+  await visible(deskScope);
+  assert.deepEqual(await deskScope.locator("option").allTextContents(), [
+    "Review Entire Document",
+    "Review Tracked Changes",
+    "Review Changes Since Version",
+  ]);
+  await click(page, "Review settings");
+  const settings = dialog(page);
+  await visible(settings.getByRole("group", { name: "Review scope" }));
+  await visible(settings.getByRole("button", { name: "Review Entire Document", exact: true }));
+  await visible(settings.getByRole("button", { name: "Review Tracked Changes", exact: true }));
+  await visible(settings.getByRole("button", { name: "Review Changes Since Version", exact: true }));
+  await settings.getByRole("checkbox", { name: /I confirm I represent/ }).check();
+  await click(settings, "Run review");
+  const entire = await (await fetch(`${origin}/api/doc?id=${imported.id}`)).json();
+  const entireCount = entire.changes.filter((change) => change.status === "proposed").length;
+  assert.ok(entireCount >= 1);
+  const payment = entire.changes.find((change) => change.status === "proposed" && change.clauseId === "p2");
+  assert.ok(payment);
+  await post(`action?id=${imported.id}`, {
+    author: "Review lead",
+    action: { type: "decide", ids: [payment.id], status: "tracked", expectedRevision: entire.revision },
+  });
+  await page.reload();
+  await page.getByLabel("Review scope", { exact: true }).selectOption("tracked_changes");
+  await page.waitForFunction(
+    () => document.querySelector('select[aria-label="Review scope"]')?.value === "tracked_changes",
+  );
+  let tracked = await (await fetch(`${origin}/api/doc?id=${imported.id}`)).json();
+  for (let i = 0; i < 20 && tracked.settings.reviewScopeMode !== "tracked_changes"; i++) {
+    await new Promise((resolve) => setTimeout(resolve, 150));
+    tracked = await (await fetch(`${origin}/api/doc?id=${imported.id}`)).json();
+  }
+  assert.equal(tracked.settings.reviewScopeMode, "tracked_changes");
+  assert.equal(
+    tracked.changes.filter((change) => change.status === "proposed" && change.clauseId !== "p2").length,
+    0,
+  );
+  await post(`action?id=${imported.id}`, {
+    author: "Review lead",
+    action: {
+      type: "round",
+      name: "Round 1",
+      mode: "redline",
+      expectedRevision: tracked.revision,
+    },
+  });
+  const sent = await (await fetch(`${origin}/api/doc?id=${imported.id}`)).json();
+  const round = sent.rounds.at(-1);
+  await post(`action?id=${imported.id}`, {
+    author: "Review lead",
+    action: {
+      type: "return",
+      name: "Vendor reply.docx",
+      roundId: round.id,
+      expectedRevision: sent.revision,
+      doc: {
+        clauses: round.sent.map(({ id, kind, text }) => ({
+          id,
+          kind,
+          text: id === "p6" ? text.replace("twelve (12) months", "one (1) month") : text,
+        })),
+      },
+    },
+  });
+  await page.reload();
+  await visible(page.getByRole("alert").filter({ hasText: "Hidden/Untracked Redline Alert" }));
+  await visible(page.getByText(/changed text outside Word Track Changes/));
+  await page.getByLabel("Review scope", { exact: true }).selectOption("since_version");
+  await page.waitForFunction(
+    () => document.querySelector('select[aria-label="Review scope"]')?.value === "since_version",
+  );
+  await visible(page.getByLabel("Prior saved round"));
+  let since = await (await fetch(`${origin}/api/doc?id=${imported.id}`)).json();
+  for (let i = 0; i < 20 && since.settings.reviewScopeMode !== "since_version"; i++) {
+    await new Promise((resolve) => setTimeout(resolve, 150));
+    since = await (await fetch(`${origin}/api/doc?id=${imported.id}`)).json();
+  }
+  assert.equal(since.settings.reviewScopeMode, "since_version");
+  assert.equal(since.settings.baselineRoundId, round.id);
+  const pane = await open(`${origin}/word.html?id=${imported.id}`, 340, 800);
+  const paneScope = pane.getByLabel("Review scope", { exact: true });
+  await visible(paneScope);
+  assert.deepEqual(await paneScope.locator("option").allTextContents(), [
+    "Review Entire Document",
+    "Review Tracked Changes",
+    "Review Changes Since Version",
+  ]);
+  await visible(pane.getByRole("alert").filter({ hasText: "Hidden/Untracked Redline Alert" }));
+  await pane.close();
+  console.log("3-mode review scope, Word pane scope, and Hidden/Untracked Redline Alert ✓");
+}
+
 async function checkDealRiskScoring(page) {
   await page.setViewportSize({ width: 1440, height: 900 });
   const imported = await post("action?id=sample", {
@@ -1224,6 +1355,7 @@ try {
   await checkPlaybookLadders(a);
   await checkNegotiationPosture(a);
   await checkDealRiskScoring(a);
+  await checkReviewScope(a);
   const mixedId = await checkMixedReturn(a);
   await checkReviewExceptions(a, mixedId);
   assert.deepEqual(errors, []);

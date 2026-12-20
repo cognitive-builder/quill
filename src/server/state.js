@@ -130,6 +130,18 @@ function run(doc, settings, ruleId, revision = doc.revision + 1, aiFindings = []
   );
   if (s.playbook) s.playbook = validatePlaybook(s.playbook);
   if (s.playbook?.kind === "msa") s.overrides = { ...overridesFromPlaybook(s.playbook), ...s.overrides };
+  s.reviewScopeMode = s.reviewScopeMode || (s.changedOnly ? "since_version" : "entire");
+  s.changedOnly = s.reviewScopeMode === "since_version";
+  if (s.reviewScopeMode === "since_version") {
+    requireValue(doc.rounds?.length, "Save a sent round before reviewing changes since a version.");
+    if (!s.baselineRoundId) s.baselineRoundId = doc.rounds.at(-1).id;
+    requireValue(
+      doc.rounds.some((round) => round.id === s.baselineRoundId),
+      "Choose a saved round to compare.",
+    );
+  } else {
+    s.baselineRoundId = null;
+  }
   if (s.selection) {
     const p = doc.clauses.find((v) => v.id === s.scope);
     requireValue(
@@ -160,7 +172,7 @@ function run(doc, settings, ruleId, revision = doc.revision + 1, aiFindings = []
         ["playbook", "ai"].includes(c.source) &&
         !c.escalated &&
         !c.conflict &&
-        matches(c)
+        (matches(c) || (changed && (!c.clauseId || !changed.has(c.clauseId))))
       ),
   );
   const occupied = new Set(
@@ -228,7 +240,11 @@ function run(doc, settings, ruleId, revision = doc.revision + 1, aiFindings = []
       }
     }
   }
-  doc.rules = [...doc.rules.filter((r) => !matches(r)), ...rules];
+  const keepPriorRules = Boolean(ruleId || s.scope || s.selection);
+  doc.rules = [
+    ...(keepPriorRules ? doc.rules.filter((r) => !matches(r)) : changed ? [] : doc.rules.filter((r) => !matches(r))),
+    ...rules,
+  ];
   for (const r of rules) {
     if (r.nativeComment && r.clauseId) {
       const exists = doc.comments.some(

@@ -2,6 +2,7 @@ import { claimedAdvice } from "./brief.js";
 import { adoptDefinedTerms, translateFindingTerms } from "./consistency.js";
 import { normalizeStyle, postureHint, postureLabel, walkAwayHit } from "./posture.js";
 import { analyze, defaults, ruleNames } from "./review.js";
+import { scopedClauseIds } from "./rounds.js";
 import { playbookGenerateSchema, playbookRunSchema, validateSchema } from "./model.js";
 import { PLAYBOOK_GENERATE_VERSION, PLAYBOOK_RUN_VERSION, playbookGenerateSystem, playbookRunSystem } from "./prompts.js";
 
@@ -681,15 +682,20 @@ export function usesRegexEngine(playbook) {
 
 export function previewReview(doc, settings = {}, ruleId) {
   const playbook = settings.playbook;
+  const scoped = scopedClauseIds(doc, settings);
+  const inScope = (row) =>
+    !scoped || (row.clauseId && scoped.has(row.clauseId)) || (!row.clauseId && !scoped && !settings.scope);
   if (!usesRegexEngine(playbook)) {
     const custom = evaluatePlaybook(doc, playbook, settings, ruleId);
     const instructions = analyze(doc, { ...settings, playbook: undefined }).filter((row) =>
       String(row.ruleId).startsWith("custom:"),
     );
-    return [...instructions, ...custom].filter((row) => !ruleId || row.ruleId === ruleId);
+    return [...instructions, ...custom].filter((row) => (!ruleId || row.ruleId === ruleId) && inScope(row));
   }
   const overrides = { ...(settings.overrides || {}), ...overridesFromPlaybook(playbook) };
-  const regex = analyze(doc, { ...defaults, ...settings, overrides }).filter((row) => !ruleId || row.ruleId === ruleId);
+  const regex = analyze(doc, { ...defaults, ...settings, overrides }).filter(
+    (row) => (!ruleId || row.ruleId === ruleId) && inScope(row),
+  );
   const extra = extraPlaybookRules(playbook);
   if (!extra.length) return regex;
   const authored = evaluatePlaybook(
@@ -698,7 +704,7 @@ export function previewReview(doc, settings = {}, ruleId) {
     settings,
     ruleId,
   );
-  return [...regex, ...authored];
+  return [...regex, ...authored.filter(inScope)];
 }
 
 export function resolvePlaybook(settings = {}, saved = []) {

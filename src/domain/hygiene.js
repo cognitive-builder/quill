@@ -1,3 +1,5 @@
+import { reviewScopeMode, scopedClauseIds } from "./rounds.js";
+
 // Deterministic pre-signature hygiene validator and explicit Scope Disclosure:
 // 1) Unfilled template placeholders ([Agreement Term], [30/45], TBD, ____)
 // 2) Party / legal entity name drift across recitals, body, and signature blocks
@@ -205,11 +207,14 @@ export function buildScopeDisclosure(
 ) {
   const clauses = doc.clauses || [];
   const hygiene = checkHygiene(doc, { attachments });
-  const mode =
-    doc.settings?.reviewScopeMode ||
-    (doc.settings?.changedOnly ? "since_version" : doc.settings?.scope ? "selection" : "entire");
+  const mode = doc.settings?.scope ? "selection" : reviewScopeMode(doc.settings || {});
   const nativeOnlyClauses = clauses.filter((c) => c.nativeOnly).length;
-  const inspectedClauses = doc.settings?.scope ? 1 : clauses.length - nativeOnlyClauses;
+  const scoped = scopedClauseIds(doc, doc.settings || {});
+  const inspectedClauses = doc.settings?.scope
+    ? 1
+    : scoped
+      ? clauses.filter((clause) => scoped.has(clause.id) && !clause.nativeOnly).length
+      : clauses.length - nativeOnlyClauses;
 
   return {
     revision: doc.revision || 1,

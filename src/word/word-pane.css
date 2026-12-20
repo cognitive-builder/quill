@@ -85,6 +85,29 @@
   border-left: 2px solid #829deb;
   font: 14px/17px var(--serif);
 }
+.wordBar + .review .reviewTop {
+  padding: 2px 12px 0;
+}
+.wordBar + .review .reviewTop .playbook {
+  margin: 2px 0 0;
+  padding: 4px 7px;
+}
+.wordBar + .review .reviewScope.compact {
+  margin-top: 2px;
+}
+.wordBar + .review .reviewScopeSelect {
+  padding: 2px 8px;
+}
+.wordBar + .review .reviewTop .coverage {
+  padding: 1px 0 0;
+}
+.wordBar + .review .tabs button {
+  padding: 6px 0 7px;
+}
+.wordBar + .review .filter {
+  min-height: 32px;
+  padding: 1px 8px;
+}
 dialog.wordRecovery {
   width: min(440px, 94vw);
   padding: 15px;
