@@ -2,7 +2,7 @@ import { analyze } from "./review.js";
 import { firstPassSchema, validateSchema } from "./model.js";
 import { FIRST_PASS_VERSION, firstPassSystem } from "./prompts.js";
 import { scopedClauseIds } from "./rounds.js";
-import { extractDefinitions } from "./consistency.js";
+import { definedTermReplacements, extractDefinitions } from "./consistency.js";
 import { buildScopeDisclosure } from "./hygiene.js";
 
 export const FIRST_PASS_STAGES = [
@@ -50,6 +50,8 @@ export function firstPassPayload(doc, settings = {}, ruleId) {
     projectInstructions: next.projectInstructions || "",
     attachments: (next.attachments || []).map(({ id, name, text }) => ({ id, name, text })),
     definedTerms: definitions,
+    definedTermReplacements:
+      next.definedTermTranslation === false ? [] : definedTermReplacements(doc),
     scopeDisclosure,
     clauses,
     regex,

@@ -65,6 +65,55 @@ function escapeRegex(str) {
   return str.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
 }
 
+export function definedTermReplacements(doc) {
+  const { byKey } = extractDefinitions(doc);
+  const replacements = [];
+  for (const group of SYNONYM_GROUPS) {
+    const defined = group.variants.filter((variant) => byKey.has(variant.toLowerCase()));
+    if (defined.length !== 1) continue;
+    const canonical = byKey.get(defined[0].toLowerCase()).term;
+    for (const variant of group.variants) {
+      if (variant.toLowerCase() === canonical.toLowerCase()) continue;
+      replacements.push({ from: variant, to: canonical, family: group.family });
+    }
+  }
+  return replacements.sort((a, b) => b.from.length - a.from.length || a.from.localeCompare(b.from));
+}
+
+// Rewrite house or generic synonyms to the contract's defined terms.
+// Longer phrases run first so "Client Data" is not split by a later "Client" rule.
+export function adoptDefinedTerms(doc, text) {
+  if (typeof text !== "string" || !text) return text;
+  let next = text;
+  for (const { from, to } of definedTermReplacements(doc)) {
+    const pattern = new RegExp(`\\b${escapeRegex(from)}(?:['’]s)?\\b`, "g");
+    next = next.replace(pattern, (match) => {
+      if (!from.includes(" ") && match[0] !== match[0].toUpperCase()) return match;
+      return to + match.slice(from.length);
+    });
+  }
+  return next;
+}
+
+export function translateFindingTerms(doc, finding) {
+  if (!finding) return finding;
+  const after = typeof finding.after === "string" ? adoptDefinedTerms(doc, finding.after) : finding.after;
+  const fallback =
+    typeof finding.fallback === "string" ? adoptDefinedTerms(doc, finding.fallback) : finding.fallback;
+  const preferred =
+    typeof finding.preferred === "string" ? adoptDefinedTerms(doc, finding.preferred) : finding.preferred;
+  const next = { ...finding, after, fallback, preferred };
+  if (
+    next.outcome === "Flagged" &&
+    typeof next.after === "string" &&
+    typeof next.before === "string" &&
+    next.after === next.before
+  ) {
+    next.outcome = "Passed";
+  }
+  return next;
+}
+
 function activeChangeFor(doc, clauseId) {
   return (doc.changes || []).find(
     (c) => c.clauseId === clauseId && (c.status === "tracked" || c.status === "proposed"),
@@ -172,11 +221,24 @@ function replaceAt(text, start, end, replacement) {
   return text.slice(0, start) + replacement + text.slice(end);
 }
 
+function coveredByLongerVariant(text, start, found) {
+  for (const group of SYNONYM_GROUPS) {
+    for (const variant of group.variants) {
+      if (variant.length <= found.length) continue;
+      if (text.slice(start, start + variant.length).toLowerCase() !== variant.toLowerCase()) continue;
+      const after = text[start + variant.length];
+      if (!after || !/[A-Za-z0-9]/.test(after)) return true;
+    }
+  }
+  return false;
+}
+
 export function checkConsistency(doc) {
   const rows = effectiveClauses(doc);
   const { terms, byKey } = extractDefinitions(doc);
   const sections = extractSectionIndex(doc);
   const issues = [];
+  const references = [];
   let checkedReferences = 0;
 
   // 1) Defined-term drift (e.g., contract defines "Client Data" but text uses "Customer Data")
@@ -187,11 +249,16 @@ export function checkConsistency(doc) {
     const unwanted = group.variants.filter((v) => v.toLowerCase() !== canonical.toLowerCase());
     for (const row of rows) {
       if (row.kind === "title" || !row.workingText) continue;
-      for (const wrong of unwanted) {
+      const occupied = [];
+      const ranked = [...unwanted].sort((a, b) => b.length - a.length || a.localeCompare(b));
+      for (const wrong of ranked) {
         const re = new RegExp(`\\b${escapeRegex(wrong)}\\b`, "g");
         for (const match of row.workingText.matchAll(re)) {
           const start = match.index;
           const end = start + match[0].length;
+          if (occupied.some((span) => start < span.end && end > span.start)) continue;
+          if (coveredByLongerVariant(row.workingText, start, match[0])) continue;
+          occupied.push({ start, end });
           // Skip lowercase generic references for single-word terms like "client" or "provider"
           // unless capitalized as a defined term.
           if (!wrong.includes(" ") && match[0][0] !== match[0][0].toUpperCase()) continue;
@@ -239,8 +306,22 @@ export function checkConsistency(doc) {
         const end = start + match[0].length;
         // Skip leading paragraph numbering if at start of paragraph
         if (start === 0) continue;
-        if (sections.has(refNum)) {
+        const recordChecked = (target) => {
           checkedReferences++;
+          references.push({
+            id: `con:ok:${row.id}:${start}:${refNum}`,
+            status: "checked",
+            text: match[0],
+            clauseId: row.id,
+            paragraph: row.paragraph,
+            start,
+            end,
+            target,
+            heading: sections.get(target)?.heading || null,
+          });
+        };
+        if (sections.has(refNum)) {
+          recordChecked(refNum);
           continue;
         }
         // If referencing a subsection (e.g. 14.3) where only top-level headings exist (1..14),
@@ -248,11 +329,22 @@ export function checkConsistency(doc) {
         const hasSubsections = [...sections.keys()].some((k) => k.includes("."));
         const topNum = refNum.split(".")[0];
         if (refNum.includes(".") && !hasSubsections && sections.has(topNum)) {
-          checkedReferences++;
+          recordChecked(topNum);
           continue;
         }
         const suggestion = nearestExistingSection(refNum, sections);
         const replacement = suggestion ? `${prefix} ${suggestion}` : null;
+        references.push({
+          id: `con:bad:${row.id}:${start}:${refNum}`,
+          status: "broken",
+          text: match[0],
+          clauseId: row.id,
+          paragraph: row.paragraph,
+          start,
+          end,
+          target: refNum,
+          heading: null,
+        });
         issues.push({
           id: `con:xref:${row.id}:${start}:${refNum}`,
           kind: "broken_cross_reference",
@@ -351,7 +443,9 @@ export function checkConsistency(doc) {
   return {
     revision: doc.revision || 1,
     definedTerms: terms,
+    replacements: definedTermReplacements(doc),
     sectionsIndexed: [...sections.values()],
+    references,
     checkedReferences,
     summary: {
       total: issues.length,

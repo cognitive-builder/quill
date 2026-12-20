@@ -1,4 +1,5 @@
 import { claimedAdvice } from "./brief.js";
+import { adoptDefinedTerms, translateFindingTerms } from "./consistency.js";
 import { span, spell, statements } from "./durations.js";
 
 export const defaults = {
@@ -276,13 +277,21 @@ function phrase(topic, pattern, allow = (s) => s) {
     return { evidence: span(row.evidence.start + m.index + m[0].lastIndexOf(m[1]), m[1]) };
   };
 }
+const CLIENT_PARTY = "client|customer|buyer|subscriber";
+const PROVIDER_PARTY = "provider|vendor|supplier|contractor|consultant";
 const ownership = phrase(
   /\b(?:rights?|title|interest|ownership)\b.*\bdeliverables\b/i,
-  /\b(?:rights|interest|ownership) in the deliverables (shall (?:remain with provider|transfer to client(?: upon (?:creation|full payment))?))$/i,
+  new RegExp(
+    `\\b(?:rights|interest|ownership) in the deliverables (shall (?:remain with (?:${PROVIDER_PARTY})|transfer to (?:${CLIENT_PARTY})(?: upon (?:creation|full payment))?))$`,
+    "i",
+  ),
 );
 const indemnity = phrase(
   /\bindemnif(?:y|ies)\b/i,
-  /^((?:client shall defend and indemnify provider|each party shall defend and indemnify the other party)(?: against third[-‐‑ ]party claims resulting from (?:client['’]s|its own) breach(?: of this agreement)?)?)$/i,
+  new RegExp(
+    `^(((?:${CLIENT_PARTY}) shall defend and indemnify (?:${PROVIDER_PARTY})|each party shall defend and indemnify the other party)(?: against third[-‐‑ ]party claims resulting from (?:(?:${CLIENT_PARTY})['’]s|its own) breach(?: of this agreement)?)?)$`,
+    "i",
+  ),
 );
 const law = phrase(
   /\b(?:governed by|governing law|laws of)\b/i,
@@ -365,10 +374,10 @@ function playbook({ party, style, jurisdiction }, days) {
         client
           ? s
               .replace(
-                /^client shall defend and indemnify provider/i,
+                new RegExp(`^(?:${CLIENT_PARTY}) shall defend and indemnify (?:${PROVIDER_PARTY})`, "i"),
                 "Each party shall defend and indemnify the other party",
               )
-              .replace(/client['’]s breach/i, "its own breach")
+              .replace(new RegExp(`(?:${CLIENT_PARTY})['’]s breach`, "i"), "its own breach")
           : s,
       reason: client
         ? "Reciprocal terms distribute the cost of third-party claims."
@@ -552,12 +561,14 @@ export function analyze(doc, settings = {}) {
               issue: "Several possible targets in this paragraph. Select one provision to review.",
             }
           : hits[0];
-      results.push(result(ruleId, rule, override, c, hit, tracked));
+      results.push(translateFindingTerms(doc, result(ruleId, rule, override, c, hit, tracked)));
     }
     if (!scope && !selection && count === results.length)
       results.push(result(ruleId, rule, override, null, null, tracked));
   }
-  return results;
+  return results.map((row) =>
+    String(row.ruleId || "").startsWith("custom:") ? row : translateFindingTerms(doc, row),
+  );
 }
 
 function locateAttachment(attachments, citation) {
@@ -671,7 +682,9 @@ export function mergeFirstPass(doc, regexResults, findings = [], settings = {}) 
       });
       continue;
     }
-    results.push({ ...finding, outcome: "Flagged" });
+    results.push(translateFindingTerms(doc, { ...finding, after: adoptDefinedTerms(doc, after), outcome: "Flagged" }));
   }
-  return results;
+  return results.map((row) =>
+    String(row.ruleId || "").startsWith("custom:") ? row : translateFindingTerms(doc, row),
+  );
 }

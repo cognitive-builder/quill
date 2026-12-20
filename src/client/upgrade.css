@@ -756,6 +756,16 @@
   color: #1f6b3a;
   font-size: 12px;
 }
+.checkedRefs {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+.checkedRef {
+  width: 100%;
+  text-align: left;
+  cursor: pointer;
+}
 .checkCard {
   display: flex;
   flex-direction: column;

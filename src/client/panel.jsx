@@ -624,6 +624,12 @@ export default function Review() {
                     : `Clean · ${consistency.checkedReferences} refs verified`}
                 </small>
               </div>
+              {consistency.checkedReferences > 0 && (
+                <small className="checksMeta">
+                  {consistency.checkedReferences} valid cross-reference
+                  {consistency.checkedReferences === 1 ? "" : "s"} checked
+                </small>
+              )}
               {consistency.issues.length === 0 ? (
                 <div className="checkOk">
                   <ShieldCheck size={16} />
@@ -678,6 +684,29 @@ export default function Review() {
                     )}
                   </article>
                 ))
+              )}
+              {(consistency.references || []).some((ref) => ref.status === "checked") && (
+                <div className="checkedRefs" aria-label="Checked cross-references">
+                  {(consistency.references || [])
+                    .filter((ref) => ref.status === "checked")
+                    .map((ref) => (
+                      <button
+                        key={ref.id}
+                        className="checkOk checkedRef"
+                        onClick={() =>
+                          focus(ref.clauseId, {
+                            evidence: { start: ref.start, end: ref.end, quote: ref.text },
+                          })
+                        }
+                      >
+                        <ShieldCheck size={16} />
+                        <span>
+                          {ref.text} · Checked
+                          {ref.heading && ref.heading.length <= 42 ? ` · ${ref.heading}` : ""}
+                        </span>
+                      </button>
+                    ))}
+                </div>
               )}
             </section>
 

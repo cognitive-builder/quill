@@ -1,4 +1,5 @@
 import { claimedAdvice } from "./brief.js";
+import { adoptDefinedTerms, translateFindingTerms } from "./consistency.js";
 import { analyze, defaults, ruleNames } from "./review.js";
 import { playbookGenerateSchema, playbookRunSchema, validateSchema } from "./model.js";
 import { PLAYBOOK_GENERATE_VERSION, PLAYBOOK_RUN_VERSION, playbookGenerateSystem, playbookRunSystem } from "./prompts.js";
@@ -622,7 +623,7 @@ export function evaluatePlaybook(doc, playbook, settings = {}, ruleId) {
   const book = validatePlaybook(playbook);
   return book.rules
     .filter((rule) => rule.enabled !== false && (!ruleId || rule.id === ruleId))
-    .map((rule) => evaluateRule(doc, rule, settings));
+    .map((rule) => translateFindingTerms(doc, evaluateRule(doc, rule, settings)));
 }
 
 export function extraPlaybookRules(playbook) {
@@ -777,7 +778,7 @@ export function mergePlaybookAi(doc, results, findings = []) {
     const outcome = ["Passed", "Fallback acceptable", "Flagged", "Missing", "Needs review"].includes(raw.outcome)
       ? raw.outcome
       : "Needs review";
-    const after = typeof raw.after === "string" && raw.after ? raw.after : paragraph.text;
+    const after = adoptDefinedTerms(doc, typeof raw.after === "string" && raw.after ? raw.after : paragraph.text);
     next[index] = {
       ...current,
       id: findingId(raw.ruleId, paragraph.id),

@@ -10,7 +10,7 @@ import {
   validatePlaybook,
 } from "../domain/playbook.js";
 import { applyRound, scopedClauseIds } from "../domain/rounds.js";
-import { buildConsistencyFixProposal } from "../domain/consistency.js";
+import { buildConsistencyFixProposal, translateFindingTerms } from "../domain/consistency.js";
 import {
   applyRedlineReview,
   applyRevise,
@@ -192,7 +192,7 @@ function run(doc, settings, ruleId, revision = doc.revision + 1, aiFindings = []
       changedIds: changed ? [...changed] : undefined,
     }).filter((r) => matches(r) || (!r.clauseId && !changed && !s.scope && !s.selection)),
     ...authored,
-  ];
+  ].map((row) => (String(row.ruleId || "").startsWith("custom:") ? row : translateFindingTerms(doc, row)));
   if (s.selection && !rules.length) {
     const passed = analyze(doc, { ...s, selection: null }).filter(
       (row) => row.clauseId === s.scope && row.outcome === "Passed",
@@ -698,7 +698,15 @@ export function update(current, a, author, role = "owner", workspacePolicies = c
       );
       requireValue(!existing?.conflict, "An owner must resolve competing proposals first.");
       requireValue(!existing?.escalated, "Resolve this escalation before editing.");
-      requireValue(plan.after !== target.text, "No wording change needed.");
+      const working = existing?.after ?? target.text;
+      requireValue(plan.after !== working, "No wording change needed.");
+      if (plan.after === target.text && existing?.status === "proposed") {
+        existing.status = "dismissed";
+        existing.revision = version;
+        event(existing, "Consistency fix restored accepted wording", author, version, plan.issue.found);
+        label = `Consistency fix · ${plan.issue.found}`;
+        break;
+      }
       const span = changedSpan(target.text, plan.after);
       const nextChange = {
         id: uuid(),

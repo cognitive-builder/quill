@@ -23,6 +23,7 @@ Return JSON only:
 {"findings":[{"clauseId":"...","start":0,"end":10,"quote":"exact accepted slice","after":"full proposed paragraph","reason":"why this wording","priority":"High|Medium|Low","title":"short title","fallback":null,"attachment":{"id":"...","start":0,"end":10,"quote":"exact attachment slice"}}]}
 Each quote must equal the accepted paragraph text sliced at start/end. after must be the full paragraph text, not a fragment.
 Adopt the contract's defined terms from definedTerms when proposing replacement wording.
+If definedTermReplacements is present, rewrite generic synonyms in after to the listed canonical terms.
 If a project attachment supports the finding, cite it with an attachment quote that equals that file's text sliced at start/end. Do not call workspace files market or industry practice.
 Use only clauseId values from the provided clauses. Prefer paragraphs the regex results did not already Flag.
 If nothing additional is supported, return {"findings":[]}.
