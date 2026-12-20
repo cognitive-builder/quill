@@ -265,6 +265,36 @@
 .aqByline {
   margin: 18px 0 6px;
 }
+.renewalGroups {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  margin: 12px 0 4px;
+}
+.renewalGroups button {
+  min-height: 44px;
+  padding: 6px 10px;
+  font-size: 12.5px;
+  border: 1px solid var(--line);
+  color: #485671;
+  white-space: normal;
+}
+.renewalGroups b {
+  border-radius: 6px;
+  background: #edf0f6;
+  padding: 2px 6px;
+  font-variant-numeric: tabular-nums;
+}
+.renewalGroups [aria-pressed="true"],
+.aqSource[aria-current="true"] {
+  background: #f3f4ff;
+  border-color: #928be1;
+  color: #40349d;
+}
+.renewalGroups [aria-pressed="true"] b {
+  background: #5147ba;
+  color: white;
+}
 .reviewExceptions summary {
   padding: 12px 0;
   min-height: 44px;

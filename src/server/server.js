@@ -1306,7 +1306,8 @@ export function createHandler(options) {
           "Ask a portfolio question of up to 2,000 characters.");
         const docs = [...store.documents()];
         const result = answerPortfolioQuestion(docs, body.question, { limit: Number(body.limit) });
-        return json({ ...result, citations: result.citations.map(citationView(store)) });
+        const display = citationView(store);
+        return json({ ...display.coverage(result), citations: display.citations(result.citations) });
       }
       // Layer 5: Institutional Memory & Weekly Playbook Gap Report
       if (req.method === "GET" && route === "/api/memory") {
@@ -1374,8 +1375,11 @@ export function createHandler(options) {
           outputSummary: result.answer.slice(0, 300),
           citations: result.citations,
         });
-        if (result.audience === "internal") return json({ ...result, citations: result.citations.map(citationView(store)) });
-        return json(result);
+        if (result.audience === "external") return json(result);
+        const display = citationView(store);
+        return json({
+          ...result, citations: display.citations(result.citations), exceptions: display.coverage(result.exceptions),
+        });
       }
       if (post && route === "/api/projects") {
         const user = store.require(req);

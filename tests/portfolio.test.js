@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { buildHorizonBrief, buildPortfolioRiskMap, searchRepository } from "../src/domain/portfolio.js";
+import { answerPortfolioQuestion, buildHorizonBrief, buildPortfolioRiskMap, searchRepository } from "../src/domain/portfolio.js";
 import { riskLayout } from "../src/client/risk-layout.js";
 
 const now = "2026-05-04T12:00:00Z";
@@ -15,6 +15,23 @@ function contract(id, ruleId = "liability") {
     changes: [{ id: "c1", clauseId: "p1", ruleId, status: "proposed", escalated: true }],
   };
 }
+
+test("long affirmative and negative excerpts include the actual renewal wording at paragraph-relative offsets", () => {
+  const docs = ["automatically renews", "shall not automatically renew"].map((term, i) => ({
+    ...contract(String(i)),
+    clauses: [{ id: "term", kind: "p", text: `Scope. ${"Service ".repeat(630)}agreement ${term} at each anniversary.` }],
+  }));
+  const page = answerPortfolioQuestion(docs, "Which contracts renew automatically?");
+  const [yes] = page.citations;
+  const [no] = page.oppositeCitations;
+  assert.match(yes.quote, /automatically renews/);
+  assert.match(no.quote, /shall not automatically renew/);
+  for (const item of [yes, no]) {
+    assert.equal(item.excerpt, true);
+    assert.ok(item.quote.length <= 4000);
+    assert.equal(docs[item.docId].clauses[0].text.slice(item.start, item.end), item.quote);
+  }
+});
 
 test("Morning brief groups the same issue without losing distinct matters, IDs or per-contract details", () => {
   const docs = Array.from({ length: 48 }, (_, i) => contract(`doc-${i}`));

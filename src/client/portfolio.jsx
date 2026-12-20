@@ -15,7 +15,7 @@ import { PendingEdit, response, useDesk } from "./ui.jsx";
 import { taskRoute } from "./navigation.js";
 import { accountLabel, matterReference, riskBand, valueSourceLabel } from "./insights-data.js";
 import { riskLayout } from "./risk-layout.js";
-import ReviewExceptions from "./review-exceptions.jsx";
+import EvidenceGroups from "./review-exceptions.jsx";
 import "./portfolio.css";
 
 const QUADRANT_META = {
@@ -842,13 +842,16 @@ export default function PortfolioPage() {
                     <span className="clmPill neutral">
                       Steps: {copilotRes.stepsUsed}/{copilotRes.stepBudget}
                     </span>
-                    <span className="clmPill ok">Verified citations: {copilotRes.citations?.length || 0}</span>
+                    <span className="clmPill ok">
+                      Verified citations: {copilotRes.citations.length + (copilotRes.exceptions?.oppositeCitations?.length || 0)}
+                    </span>
                     <span className={`clmPill ${copilotRes.leakBlocked ? "high" : "ok"}`}>
                       Leak guard: {copilotRes.leakBlocked ? "Blocked" : "Clean"}
                     </span>
                   </div>
-                  <ReviewExceptions coverage={copilotRes.exceptions} />
-                  <CitationLinks citations={copilotRes.citations} />
+                  <EvidenceGroups coverage={copilotRes.exceptions} matches={copilotRes.citations}>
+                    {(rows) => <CitationLinks citations={rows} />}
+                  </EvidenceGroups>
                   {copilotRes.trace?.length > 0 && (
                     <div className="traceList">
                       {copilotRes.trace.map((t) => (
@@ -916,8 +919,9 @@ export default function PortfolioPage() {
                 {qaRes && (
                   <div className="clmScrollFeed" style={{ whiteSpace: "pre-wrap", fontSize: 12.5 }}>
                     {qaRes.answer}
-                    <ReviewExceptions coverage={qaRes} />
-                    <CitationLinks citations={qaRes.citations} />
+                    <EvidenceGroups coverage={qaRes} matches={qaRes.citations}>
+                      {(rows) => <CitationLinks citations={rows} />}
+                    </EvidenceGroups>
                   </div>
                 )}
               </form>

@@ -1,8 +1,39 @@
+import { useState } from "react";
 import { ArrowUpRight } from "lucide-react";
 import { useDesk } from "./ui.jsx";
 import { matterReference } from "./insights-data.js";
 
-export default function ReviewExceptions({ coverage, keepConversation = false }) {
+// Keep affirmative and negative citations mutually exclusive, with separate
+// links (not evidence) for matters the accepted text cannot resolve.
+export default function EvidenceGroups({ coverage, matches, keepConversation = false, anchor, children }) {
+  const other = coverage?.oppositeCitations;
+  const [alternate, select] = useState(() => !!anchor && !!other?.some((c) => c.docId === anchor.docId));
+  return (
+    <>
+      <ReviewExceptions coverage={coverage} keepConversation={keepConversation} />
+      {other?.length > 0 ? (
+        <div className="renewalGroups" role="group" aria-label="Renewal evidence">
+          {[false, true].map((opposite) => (
+            <button
+              key={String(opposite)}
+              type="button"
+              aria-pressed={alternate === opposite}
+              onClick={() => select(opposite)}
+            >
+              {coverage.positive !== opposite ? "Auto-renewal" : "No auto-renewal"}
+              <b>{opposite ? coverage.oppositeDocs : coverage.matchedDocs}</b>
+            </button>
+          ))}
+        </div>
+      ) : coverage?.oppositeDocs > 0 && (
+        <small>This saved answer has no links for the other group. Ask again to see its sources.</small>
+      )}
+      {children(alternate && other?.length ? other : matches)}
+    </>
+  );
+}
+
+function ReviewExceptions({ coverage, keepConversation }) {
   const { openDoc } = useDesk();
   const { reviewNeeded: rows, unresolvedDocs } = coverage || {};
   if (!rows?.length) return null;

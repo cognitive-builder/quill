@@ -322,19 +322,42 @@ export function searchRepository(docs = [], query = "", filters = {}) {
   };
 }
 
-function resultPage(question, docs, hits, limit, details = {}) {
-  const size = Number.isInteger(limit) && limit > 0 ? Math.min(100, limit) : 100;
+export const MAX_QUOTE = 4000;
+
+// Keep the match (and its preceding negation) inside a bounded excerpt.
+// Renewal statements may start partway through the paragraph.
+function quoteWindow(text, at, offset = 0) {
+  const from = Math.max(0, Math.min(at - 1500, text.length - MAX_QUOTE));
+  const quote = text.slice(from, from + MAX_QUOTE);
+  const start = offset + from;
+  return { start, end: start + quote.length, quote, ...(quote.length < text.length && { excerpt: true }) };
+}
+
+function renewalSummary(matched, scanned, { positive, oppositeDocs, unresolvedDocs, conflictingDocs }) {
+  const verb = (yes, n) => yes ? `provide${n === 1 ? "s" : ""} for` : `explicitly rule${n === 1 ? "s" : ""} out`;
+  const first = `${matched} of ${scanned} accessible contracts ${verb(positive, matched)} automatic renewal.`;
+  const second = positive
+    ? `${oppositeDocs} explicitly rule${oppositeDocs === 1 ? "s" : ""} it out.`
+    : `${oppositeDocs} ${verb(true, oppositeDocs)} it.`;
+  const unclear = unresolvedDocs
+    ? ` ${unresolvedDocs} need${unresolvedDocs === 1 ? "s" : ""} review (${conflictingDocs} with conflicting language).`
+    : "";
+  return `${first} ${second}${unclear}`;
+}
+
+function resultPage(question, docs, hits, size, details = {}) {
   const citations = hits.slice(0, size).map(({ score, matchedCount, ...hit }) => hit);
   const scannedDocs = docs.length;
   const matchedDocs = hits.length;
   const truncated = citations.length < matchedDocs;
+  const { oppositeDocs } = details;
   const summary = details.mode === "automatic_renewal"
-    ? `${matchedDocs} of ${scannedDocs} accessible contracts ${details.positive ? "provide for automatic renewal" : "explicitly rule out automatic renewal"}. ` +
-      `${details.oppositeDocs} state the opposite; ${details.unresolvedDocs} need review (including ${details.conflictingDocs} with conflicting language).`
+    ? renewalSummary(matchedDocs, scannedDocs, details)
     : `Text matches in ${matchedDocs} of ${scannedDocs} accessible contracts. Check the wording and exceptions; a text match alone does not establish a term.`;
   return {
     question, mode: "text", ...details, scannedDocs, matchedDocs, truncated, citations,
-    answer: `${summary}${truncated ? ` Showing ${citations.length} of ${matchedDocs} matches.` : ""}`,
+    answer: summary + (truncated ? ` Showing ${citations.length} of ${matchedDocs} matches.` : "") +
+      (oppositeDocs > size ? ` Showing ${size} of ${oppositeDocs} contrary provisions.` : ""),
   };
 }
 
@@ -346,10 +369,12 @@ function provisionWord(word) {
 }
 
 export function answerPortfolioQuestion(docs = [], question = "", { limit } = {}) {
+  const size = Number.isInteger(limit) && limit > 0 ? Math.min(100, limit) : 100;
   const positive = automaticRenewalQuery(question);
   const hits = [];
   if (positive != null) {
-    let oppositeDocs = 0, unresolvedDocs = 0, conflictingDocs = 0;
+    let unresolvedDocs = 0, conflictingDocs = 0;
+    const opposite = [];
     const reviewNeeded = [];
     for (const doc of docs) {
       const terms = renewalTerms(termStatements(doc));
@@ -358,17 +383,25 @@ export function answerPortfolioQuestion(docs = [], question = "", { limit } = {}
         if (terms.conflicting) conflictingDocs++;
         // An absence is not evidence. Keep exceptions separate from verified
         // matches so people can check the originals without a false citation.
-        if (reviewNeeded.length < 100) reviewNeeded.push({
+        if (reviewNeeded.length < size) reviewNeeded.push({
           docId: doc.id, title: doc.title || doc.matter || doc.id, matter: doc.matter,
           reason: terms.conflicting ? "Conflicting provisions"
             : terms.citation ? "Conditional or unclear wording" : "No clear automatic renewal provision found",
         });
-      } else if (terms.autoRenew !== positive) oppositeDocs++;
-      else hits.push({ ...contractRef(doc), revision: doc.revision, ...terms.citation });
+      } else {
+        // Contrary terms are inspectable evidence, not matches to the question.
+        const group = terms.autoRenew === positive ? hits : opposite;
+        const { clauseId, quote, start } = terms.citation;
+        group.push({
+          ...contractRef(doc), revision: doc.revision, clauseId,
+          ...quoteWindow(quote, quote.search(/\b(?:automatic|auto[- ‐‑–]?renew|renew)/i), start),
+        });
+      }
     }
-    hits.sort((a, b) => a.title.localeCompare(b.title) || a.docId.localeCompare(b.docId));
-    return resultPage(question, docs, hits, limit, {
-      mode: "automatic_renewal", positive, oppositeDocs, unresolvedDocs, conflictingDocs, reviewNeeded,
+    const byTitle = (a, b) => a.title.localeCompare(b.title) || a.docId.localeCompare(b.docId);
+    return resultPage(question, docs, hits.sort(byTitle), size, {
+      mode: "automatic_renewal", positive, unresolvedDocs, conflictingDocs, reviewNeeded,
+      oppositeDocs: opposite.length, oppositeCitations: opposite.sort(byTitle).slice(0, size),
     });
   }
   const stop = new Set([
@@ -381,7 +414,7 @@ export function answerPortfolioQuestion(docs = [], question = "", { limit } = {}
   const tokens = [...new Set(tokenize(question).filter((t) => !stop.has(t)).map(provisionWord))];
   if (!tokens.length) {
     return {
-      ...resultPage(question, docs, [], limit),
+      ...resultPage(question, docs, [], size),
       answer: "Please ask a specific question about contract provisions, renewals, liability caps, or governing law.",
     };
   }
@@ -397,11 +430,9 @@ export function answerPortfolioQuestion(docs = [], question = "", { limit } = {}
       if (!best || score > best.score) {
         // Keep the complete provision whenever possible, not a fragment
         // beginning in the middle of a negation or ending before an exception.
-        const at = clause.text.length > 4000
+        const at = clause.text.length > MAX_QUOTE
           ? [...clause.text.matchAll(/[a-z0-9]{2,}/gi)].find((m) => matched.includes(provisionWord(m[0].toLowerCase())))?.index || 0
           : 0;
-        const start = Math.max(0, at - 1500);
-        const end = Math.min(clause.text.length, start + 4000);
         best = {
           score,
           matchedCount: matched.length,
@@ -409,10 +440,7 @@ export function answerPortfolioQuestion(docs = [], question = "", { limit } = {}
           title: doc.title || doc.matter || doc.id,
           revision: doc.revision,
           clauseId: clause.id,
-          ...(end - start < clause.text.length && { excerpt: true }),
-          start,
-          end,
-          quote: clause.text.slice(start, end),
+          ...quoteWindow(clause.text, at),
         };
       }
     }
@@ -427,5 +455,5 @@ export function answerPortfolioQuestion(docs = [], question = "", { limit } = {}
       : hits;
 
   filtered.sort((a, b) => b.score - a.score || a.docId.localeCompare(b.docId));
-  return resultPage(question, docs, filtered, limit);
+  return resultPage(question, docs, filtered, size);
 }

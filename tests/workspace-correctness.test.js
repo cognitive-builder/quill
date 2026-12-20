@@ -141,15 +141,32 @@ test("Ask Quill, Portfolio and Deal Desk find exactly the same 13 renewals out o
     }
   }
   const external = await call("copilot", { docId, question, audience: "external" });
-  assert.doesNotMatch(JSON.stringify(external), /pendingStatus|Not accepted/);
+  assert.doesNotMatch(JSON.stringify(external), /pendingStatus|Not accepted|oppositeCitations/);
   const others = await ask("portfolio", "Which contracts do not auto-renew?");
   assert.equal(others.coverage.matchedDocs, 9);
   assert.equal(others.evidence.some((e) => expected.includes(e.docId)), false);
+  assert.deepEqual(others.coverage.oppositeCitations, assistant.evidence);
+  assert.deepEqual(assistant.coverage.oppositeCitations, others.evidence);
+  const contrary = [
+    "demo-accessibility", "demo-annotation", "demo-benefits", "demo-captions", "demo-controls",
+    "demo-illustrations", "demo-pilot", "demo-print-run", "demo-workbooks",
+  ];
+  for (const group of [portfolio, assistant.coverage, copilot.exceptions]) {
+    assert.equal(group.oppositeDocs, 9);
+    assert.deepEqual(group.oppositeCitations.map((row) => row.docId).sort(), contrary);
+    for (const item of group.oppositeCitations) {
+      const { clauses } = await call(`doc?id=${item.docId}`);
+      assert.equal(clauses.find((c) => c.id === item.clauseId).text.slice(item.start, item.end), item.quote);
+      assert.match(item.quote, /shall not automatically renew/);
+    }
+  }
   const page = await call("portfolio/qa", { question, limit: 3 });
   assert.equal(page.matchedDocs, 13);
   assert.equal(page.scannedDocs, 22);
   assert.equal(page.citations.length, 3);
   assert.match(page.answer, /Showing 3 of 13/);
+  assert.equal(page.oppositeCitations.length, 3);
+  assert.match(page.answer, /Showing 3 of 9/);
   const value = await ask("document", "What is the total contract value?");
   assert.match(value.message, /USD 2,400,000/);
   assert.match(value.evidence[0].quote, /Fees for the initial term total USD 2,400,000/);

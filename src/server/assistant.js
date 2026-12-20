@@ -51,13 +51,17 @@ function selectedClause(doc, clauseId, selection) {
   return span;
 }
 
-function sourceIds(turn) {
-  return new Set([turn.docId, ...turn.evidence.map((span) => span.docId), ...(turn.contextDocIds || [])]);
+export function assistantSourceIds(turn) {
+  const ids = new Set([turn.docId, ...(turn.contextDocIds || [])]);
+  for (const list of [turn.evidence, turn.coverage?.oppositeCitations, turn.coverage?.reviewNeeded]) {
+    for (const item of list || []) ids.add(item.docId);
+  }
+  return ids;
 }
 
 function accessible(store, thread, checked = new Set()) {
   for (const turn of thread.turns) {
-    for (const id of sourceIds(turn)) {
+    for (const id of assistantSourceIds(turn)) {
       if (!checked.has(id) && !store.has(id)) return false;
       checked.add(id);
     }
@@ -80,7 +84,7 @@ function findThread(store, rows, owner, threadId) {
 // provenance. A later revision must not lend its edits to an old quotation.
 export function citationView(store) {
   const states = new Map();
-  return (span) => {
+  const display = (span) => {
     if (span.attachmentId) return span;
     if (!states.has(span.docId)) states.set(span.docId, citationState(store, span.docId));
     const { revision, pending } = states.get(span.docId);
@@ -88,18 +92,24 @@ export function citationView(store) {
     const pendingStatus = pending.get(span.clauseId);
     return pendingStatus ? { ...span, pendingStatus } : span;
   };
+  return {
+    citations: (rows) => rows.map(display),
+    coverage: (data) => data?.oppositeCitations
+      ? { ...data, oppositeCitations: data.oppositeCitations.map(display) } : data,
+  };
 }
 
 function historyView(store, rows, owner) {
   const checked = new Set();
-  const display = citationView(store);
+  const view = citationView(store);
   return {
     threads: rows
       .filter((row) => row.owner === owner && accessible(store, row, checked))
       .map(({ id, title, updatedAt, turns }) => ({
         id, title, updatedAt,
         turns: turns.map(({ contextDocIds, ...turn }) => ({
-          ...turn, evidence: turn.evidence.map(display),
+          ...turn, evidence: view.citations(turn.evidence),
+          ...(turn.coverage && { coverage: view.coverage(turn.coverage) }),
         })),
       })),
   };
@@ -107,7 +117,7 @@ function historyView(store, rows, owner) {
 
 export function forgetAssistantDocument(store, docId) {
   const rows = store.readCollection("assistant", []);
-  const keep = rows.filter((thread) => !thread.turns.some((turn) => sourceIds(turn).has(docId)));
+  const keep = rows.filter((thread) => !thread.turns.some((turn) => assistantSourceIds(turn).has(docId)));
   if (keep.length !== rows.length) store.writeCollection("assistant", keep);
 }
 

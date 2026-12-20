@@ -275,6 +275,7 @@ test("affirmative, negative, conditional and conflicting renewals remain distinc
   const no = { ...yes, id: "q", text: "This agreement shall not automatically renew." };
   a.clauses = [yes, { ...no, pendingInsert: true }];
   b.clauses = [no, { ...yes, kind: "heading" }];
+  b.changes = [{ clauseId: no.id, status: "tracked", before: no.text, after: yes.text }];
   docs.set("c", { id: "c", revision: 2, clauses: [yes, no] });
   docs.set("d", { id: "d", revision: 3, clauses: [{ ...yes, text: "The agreement may renew automatically with approval." }] });
   docs.set("e", { id: "e", revision: 4, clauses: [yes] });
@@ -287,6 +288,14 @@ test("affirmative, negative, conditional and conflicting renewals remain distinc
     assert.deepEqual(turn.evidence.map((e) => e.docId), [expected]);
     assert.equal(turn.coverage.scannedDocs, 4);
     assert.equal(turn.coverage.oppositeDocs, 1);
+    const otherDoc = expected === "a" ? b : a;
+    const [other] = turn.coverage.oppositeCitations;
+    assert.equal(turn.coverage.oppositeCitations.length, 1);
+    assert.equal(other.docId, otherDoc.id);
+    assert.equal(other.revision, otherDoc.revision);
+    assert.equal(other.clauseId, otherDoc.clauses[0].id);
+    assert.equal(other.quote, otherDoc.clauses[0].text.slice(other.start, other.end));
+    assert.equal(other.pendingStatus, otherDoc === b ? "tracked" : undefined);
     assert.equal(turn.coverage.conflictingDocs, 1);
     assert.equal(turn.coverage.unresolvedDocs, 2);
     assert.deepEqual(turn.coverage.reviewNeeded.map(({ docId, reason }) => [docId, reason]), [
@@ -301,6 +310,25 @@ test("affirmative, negative, conditional and conflicting renewals remain distinc
   assert.deepEqual(usage, []);
   denied.add("d");
   assert.deepEqual((await call()).threads.map((t) => t.id).length, 1);
+});
+
+test("a renewal question with zero matches has bounded, separate evidence for the opposite direction", async () => {
+  const { call, docs, denied } = fixture();
+  docs.clear();
+  for (let i = 0; i < 101; i++) {
+    const id = `no-${String(i).padStart(3, "0")}`;
+    docs.set(id, { id, revision: 1, title: "Same title",
+      clauses: [{ id: "term", kind: "p", text: "The Agreement shall not automatically renew." }] });
+  }
+  const turn = latest(await call({ ...portfolio, docId: "no-000", question: "Which contracts auto-renew?" }));
+  assert.deepEqual(turn.evidence, []);
+  assert.equal(turn.coverage.matchedDocs, 0);
+  assert.equal(turn.coverage.oppositeDocs, 101);
+  assert.equal(turn.coverage.oppositeCitations.length, 100);
+  assert.equal(turn.coverage.oppositeCitations.at(-1).docId, "no-099");
+  assert.match(turn.message, /Showing 100 of 101 contrary provisions/);
+  denied.add("no-100");
+  assert.deepEqual(await call(), { threads: [] }, "An undisplayed record still affects the answer");
 });
 
 test("coverage is counted before limiting citations, and provider inputs remain bounded", async () => {

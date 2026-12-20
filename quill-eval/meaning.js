@@ -28,7 +28,11 @@ export async function meaningChecks() {
     const result = localAnswer({ doc: docs.get("no"), docs, question });
     record(question, result.coverage?.matchedDocs === expected && result.evidence.length === expected &&
       result.coverage.unresolvedDocs === 3 && result.coverage.conflictingDocs === 1 &&
-      result.evidence.every(({ docId }) => expected === 1 ? docId === "no" : docId.startsWith("yes-")));
+      result.evidence.every(({ docId }) => expected === 1 ? docId === "no" : docId.startsWith("yes-")) &&
+      result.coverage.oppositeCitations?.length === 9 - expected &&
+      result.coverage.oppositeCitations.every(({ docId, quote }) => expected === 1
+        ? docId.startsWith("yes-") && quote.includes("automatically renews")
+        : docId === "no" && quote.includes("not renew automatically")));
   }
   const conflict = localAnswer({ doc: docs.get("disputed"), question: "Does this contract renew automatically?" });
   record("retain both contradictory terms", /conflict/i.test(conflict.message) && conflict.evidence.length === 2);

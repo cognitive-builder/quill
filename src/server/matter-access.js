@@ -1,5 +1,6 @@
 import { AsyncLocalStorage } from "node:async_hooks";
 import { check } from "./access.js";
+import { assistantSourceIds } from "./assistant.js";
 
 const ACL = "matter-permissions";
 const installed = new WeakMap();
@@ -160,10 +161,8 @@ function privateIds(scope, name, rows, privateLinks) {
         (row.owner !== scope.actor.username ||
           row.turns.some(
             (turn) =>
-              hidden(turn.docId) ||
               (turn.scope === "attachment" && privateLinks.has(turn.docId)) ||
-              turn.contextDocIds?.some(hidden) ||
-              turn.evidence?.some((e) => hidden(e.docId)),
+              [...assistantSourceIds(turn)].some(hidden),
           )))
     )
       ids.add(row.id);

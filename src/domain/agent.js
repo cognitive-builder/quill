@@ -42,6 +42,7 @@ function verifyCitationAgainstDocs(citation, docsById) {
     docId: doc.id,
     title: doc.title || doc.matter || doc.id,
     clauseId: clause.id,
+    ...(citation.excerpt && { excerpt: true }),
     start,
     end,
     quote: actual,
@@ -240,7 +241,9 @@ function executeTool(tool, input, ctx) {
       summary: qa.answer,
       data: { matchedDocs: qa.matchedDocs, mode: qa.mode },
       citations: qa.citations,
-      ...(qa.reviewNeeded?.length && { exceptions: {
+      ...(qa.mode === "automatic_renewal" && { exceptions: {
+        positive: qa.positive, matchedDocs: qa.matchedDocs, oppositeDocs: qa.oppositeDocs,
+        oppositeCitations: qa.oppositeCitations.map((c) => verifyCitationAgainstDocs(c, docsById)).filter(Boolean),
         reviewNeeded: qa.reviewNeeded, unresolvedDocs: qa.unresolvedDocs,
       } }),
     };

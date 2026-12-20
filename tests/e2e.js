@@ -143,11 +143,46 @@ async function checkRenewalEvidence() {
   assert.match(await comparison.locator("del").innerText(), /60/);
   assert.match(await comparison.locator("ins").innerText(), /thirty \(30\)/);
   assert.doesNotMatch(await page.locator("#clause-term").innerText(), /thirty \(30\)/);
-  await visible(page.locator(".aqPanel").getByRole("log"));
+  await visible(voice.locator('button[aria-current="true"]'));
   await page.goBack();
   await visible(voice.getByText("Tracked edit · Not accepted"));
+  const negative = button(page, /^No auto-renewal\s*9$/);
+  await negative.press("Enter");
+  assert.equal(await negative.getAttribute("aria-pressed"), "true");
+  assert.equal(await rows.count(), 9);
+  assert.ok((await rows.locator(".aqQuote").allTextContents()).every((text) => /shall not automatically renew/.test(text)));
+  const workbook = rows.filter({ hasText: "Practice Workbook Order Form" });
+  const contrary = await workbook.locator(".aqQuote").innerText();
+  await workbook.getByRole("button").click();
+  await page.waitForURL((url) => url.searchParams.get("id") === "demo-workbooks" && url.searchParams.get("clause") === "term");
+  await visible(page.locator("#clause-term mark"));
+  assert.equal(await page.locator("#clause-term mark").innerText(), contrary);
+  await visible(workbook.locator('button[aria-current="true"]'));
+  assert.equal(await negative.getAttribute("aria-pressed"), "true", "Dock the group containing the open source");
+  await page.goBack();
+  await visible(workbook.locator('button[aria-current="true"]'));
+  await page.setViewportSize({ width: 390, height: 844 });
+  await click(page, /^Auto-renewal\s*13$/);
+  assert.equal(await rows.count(), 13);
+  await noOverflow(page);
+  await voice.getByRole("button").click();
+  await visible(page.locator("#clause-term + .pendingEdit ins"));
+  assert.equal(await page.locator(".aqPanel").count(), 0);
+  await noOverflow(page);
+  await page.setViewportSize({ width: 1440, height: 900 });
+  await page.goto(`${origin}/?view=portfolio&tab=copilot`);
+  for (const [label, submit] of [["Copilot question", "Run Copilot"], ["Ask a portfolio question", "Ask Portfolio"]]) {
+    const form = page.locator("form").filter({ has: page.getByLabel(label) });
+    await form.getByLabel(label).fill("Which contracts do not renew automatically?");
+    await click(form, submit);
+    await visible(button(form, /^No auto-renewal\s*9$/));
+    assert.equal(await form.locator(".clmFeedRow").count(), 9);
+    await click(form, /^Auto-renewal\s*13$/);
+    assert.equal(await form.locator(".clmFeedRow").count(), 13);
+    assert.equal(await form.locator(".pendingEdit").count(), 6);
+  }
   await page.close();
-  console.log("Cross-matter pending notices, accepted quote, separate tracked comparison and composer clearance ✓");
+  console.log("Both renewal groups, selected sources on Back, pending notices, comparison and composer clearance ✓");
 }
 
 async function checkReviewExceptions(page, mixedId) {

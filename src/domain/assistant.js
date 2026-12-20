@@ -1,9 +1,9 @@
 import { adviceQuestion, answerQuestion, locateCitation, selectedSpan } from "./brief.js";
 import { briefSchema, complete, redact } from "./model.js";
-import { answerPortfolioQuestion } from "./portfolio.js";
+import { answerPortfolioQuestion, MAX_QUOTE } from "./portfolio.js";
 
 export const ASSISTANT_VERSION = "ask-quill-v2";
-export const MAX_QUOTE = 4000;
+export { MAX_QUOTE };
 const MAX_SPANS = 5;
 const summary = /\b(?:summar\w*|overview|brief|key (?:points|terms|provisions))\b/i;
 const followUp = /\b(?:that|those|it|they|them|these|exceptions?|carve[- ]?outs?|how long|elaborate|more|else)\b/i;
@@ -30,14 +30,17 @@ function contractSpan(doc, span) {
 }
 
 function portfolioSpans(docs, question) {
-  const { citations, answer, question: _, ...coverage } = answerPortfolioQuestion([...docs.values()], question);
+  const { citations, oppositeCitations, answer, question: _, ...coverage } =
+    answerPortfolioQuestion([...docs.values()], question);
   // Imported contracts often reuse paragraph IDs: verify within each document.
-  const evidence = citations.flatMap((hit) => {
+  const verify = (hit) => {
     const doc = docs.get(hit.docId);
     const span = locateCitation(doc, hit);
     if (hit.excerpt && span) span.excerpt = true;
     return span ? [contractSpan(doc, span)] : [];
-  });
+  };
+  const evidence = citations.flatMap(verify);
+  if (oppositeCitations) coverage.oppositeCitations = oppositeCitations.flatMap(verify);
   return { evidence, message: answer, coverage, structured: coverage.mode !== "text" };
 }
 

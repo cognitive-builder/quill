@@ -24,7 +24,7 @@ import {
 } from "lucide-react";
 import { Icon, PendingEdit, openChange, response, useDesk } from "./ui.jsx";
 import { matterReference } from "./insights-data.js";
-import ReviewExceptions from "./review-exceptions.jsx";
+import EvidenceGroups from "./review-exceptions.jsx";
 import "./assistant.css";
 
 const scopes = {
@@ -199,7 +199,7 @@ function AnswerMode({ ai, busy, configure, open, toggle }) {
   );
 }
 
-function Evidence({ item, number, distinguish }) {
+function Evidence({ item, number, distinguish, turn, active }) {
   const { doc, openDoc } = useDesk();
   const notice = useId();
   const title = item.title || item.docId;
@@ -234,8 +234,9 @@ function Evidence({ item, number, distinguish }) {
     <div className="aqEvidence">
       <button
         className="aqSource"
+        aria-current={active || undefined}
         aria-describedby={status ? notice : undefined}
-        onClick={() => openDoc(item.docId, item, { keepConversation: true })}
+        onClick={() => openDoc(item.docId, item, { keepConversation: true, turn })}
         title="Show exact quote in Review Desk"
       >
         <span>
@@ -256,12 +257,13 @@ function Evidence({ item, number, distinguish }) {
 }
 
 function Turn({ turn, latest, go }) {
-  const { doc, role, show } = useDesk();
+  const { doc, role, show, assistantAnchor } = useDesk();
   const { scope, docId, question, message, evidence = [], source } = turn;
+  const anchor = assistantAnchor?.turn === turn.createdAt ? assistantAnchor : null;
   const title = evidence.find((e) => e.docId === docId)?.title || (docId === doc.id ? doc.title : docId);
   const [first] = evidence;
   const titleIds = new Map();
-  for (const item of evidence) {
+  for (const item of [...evidence, ...(turn.coverage?.oppositeCitations || [])]) {
     if (!titleIds.has(item.title)) titleIds.set(item.title, new Set());
     titleIds.get(item.title).add(item.docId);
   }
@@ -280,10 +282,18 @@ function Turn({ turn, latest, go }) {
         <Sparkles size={16} /> <b>Quill</b> <small>{sources[source] || source}</small>
       </div>
       <p>{message}</p>
-      <ReviewExceptions coverage={turn.coverage} keepConversation />
-      {evidence.map((item, i) => (
-        <Evidence key={i} item={item} number={i + 1} distinguish={titleIds.get(item.title).size > 1} />
-      ))}
+      <EvidenceGroups coverage={turn.coverage} matches={evidence} keepConversation anchor={anchor}>
+        {(rows) => rows.map((item, i) => (
+          <Evidence
+            key={`${item.docId}:${item.clauseId}:${item.start}`}
+            item={item}
+            turn={turn.createdAt}
+            active={!!anchor && anchor.docId === item.docId && anchor.clauseId === item.clauseId && anchor.start === item.start}
+            number={i + 1}
+            distinguish={titleIds.get(item.title).size > 1}
+          />
+        ))}
+      </EvidenceGroups>
       {latest && (
         <div className="aqActions">
           {canDraft && (
@@ -501,7 +511,10 @@ function Conversation({ panel }) {
   }, [menu]);
   useEffect(() => {
     const el = stream.current;
-    el.scrollTop = (el.querySelector(".aqTurn:last-child")?.offsetTop || 0) - 16;
+    const active = el.querySelector('.aqSource[aria-current="true"]')?.closest(".aqEvidence");
+    el.scrollTop = active
+      ? active.offsetTop - Math.max(16, (el.clientHeight - active.offsetHeight) / 2)
+      : (el.querySelector(".aqTurn:last-child")?.offsetTop || 0) - 16;
   }, [thread]);
 
   function go(view, params) {
@@ -637,7 +650,7 @@ function Conversation({ panel }) {
         ) : turns.length ? (
           <div className="aqInner" role="log" aria-label="Conversation">
             {turns.map((turn, i) => (
-              <Turn key={`${thread.id}-${i}`} turn={turn} latest={i === turns.length - 1} go={go} />
+              <Turn key={`${thread.id}-${turn.createdAt ?? i}`} turn={turn} latest={i === turns.length - 1} go={go} />
             ))}
           </div>
         ) : (

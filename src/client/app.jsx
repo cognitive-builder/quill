@@ -97,6 +97,7 @@ function App({ role = "owner", protectedMode = false, name: login, username, man
   const [navOpen, setNavOpen] = useState(false);
   const [assistantOpen, setAssistantOpen] = useState(false);
   const [assistantThread, setAssistantThread] = useState("");
+  const [assistantAnchor, setAssistantAnchor] = useState(null);
   const reviewing = !word && route.view === "review";
   const requestedId = word ? id : route.id || id;
   function setDrawer(open) {
@@ -352,12 +353,15 @@ function App({ role = "owner", protectedMode = false, name: login, username, man
     }
     show({ type: "edit", clauseId, change: c });
   }
-  async function openDoc(docId, citation, { keepConversation = false } = {}) {
+  async function openDoc(docId, citation, { keepConversation = false, turn } = {}) {
     if (bridge.current) return toast("Disconnect Word before switching documents.");
     if (!word) {
       // On desktop the conversation stays next to the highlighted source.
       // On a phone, dismiss the sheet to make the source readable.
       setAssistantOpen(keepConversation && innerWidth > 835);
+      if (keepConversation) {
+        setAssistantAnchor(citation ? { turn, docId, clauseId: citation.clauseId, start: citation.start } : null);
+      }
       citationRef.current = citation?.quote ? { ...citation, docId } : null;
       navigate("review", { id: docId, clause: citation?.clauseId });
       return;
@@ -386,7 +390,11 @@ function App({ role = "owner", protectedMode = false, name: login, username, man
     assistantOpen,
     setAssistantOpen,
     assistantThread,
-    setAssistantThread,
+    assistantAnchor,
+    setAssistantThread: (threadId) => {
+      setAssistantAnchor(null);
+      setAssistantThread(threadId);
+    },
     ask: () => {
       setDrawer(false);
       setAssistantOpen(!assistantOpen);
