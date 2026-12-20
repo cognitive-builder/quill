@@ -9,6 +9,7 @@ import {
   FileText,
   Building2,
 } from "lucide-react";
+import { writeDocx } from "../domain/docx.js";
 import { shortTime, useDesk } from "./ui.jsx";
 import "./workflow-pages.css";
 
@@ -30,11 +31,31 @@ const starters = {
   },
 };
 
+function completed(session) {
+  // Older pushes could evaluate to kicked_out without ever creating a review.
+  return Boolean(
+    session?.linkedReviewId ||
+    session?.completedAt ||
+    session?.generatedArtifacts?.length ||
+    ["generated", "completed", "escalated"].includes(session?.status),
+  );
+}
+
+function continuationError(route, session) {
+  if (route.workflow === undefined && route.session === undefined) return "";
+  if (!route.workflow || !route.session) return "This intake link is missing a workflow or session ID.";
+  if (!session) return "Saved intake not found or no longer available.";
+  if (session.workflowId !== route.workflow) return "The saved intake belongs to a different workflow.";
+  return "";
+}
+
 function sessionStatus(session) {
   if (session.status === "kicked_out")
     return session.linkedReviewId ? "Routed to legal review" : "Legal review required";
-  if (session.status === "in_progress") return "In progress";
+  if (session.linkedReviewId) return "Review linked";
   if (session.generatedArtifacts?.length) return "Documents ready";
+  if (completed(session)) return "Intake completed";
+  if (session.status === "in_progress") return "In progress";
   if (session.deflection?.action === "offer_our_paper") return "Standard form suggested";
   return "Intake saved";
 }
@@ -46,19 +67,21 @@ async function api(path, body) {
     body: body ? JSON.stringify(body) : undefined,
   });
   const data = await res.json();
-  if (!res.ok) throw new Error(data.error || "Request failed");
+  if (!res.ok) throw Object.assign(new Error(data.error || "Request failed"), { status: res.status });
   return data;
 }
 
-function downloadBase64Docx(base64, fileName) {
-  const bin = atob(base64);
-  const bytes = new Uint8Array(bin.length);
-  for (let i = 0; i < bin.length; i++) bytes[i] = bin.charCodeAt(i);
+async function downloadDocx(artifact) {
+  // Saved sessions retain the assembled document, not its binary. Export the
+  // original clauses without submitting answers or re-running a newer template.
+  const bytes = artifact.docxBase64
+    ? Uint8Array.from(atob(artifact.docxBase64), (c) => c.charCodeAt(0))
+    : new Uint8Array(await writeDocx(artifact.doc, "original"));
   const a = document.createElement("a");
   a.href = URL.createObjectURL(
     new Blob([bytes], { type: "application/vnd.openxmlformats-officedocument.wordprocessingml.document" }),
   );
-  a.download = fileName;
+  a.download = artifact.fileName || `${artifact.name || "Intake"}.docx`;
   a.click();
   setTimeout(() => URL.revokeObjectURL(a.href), 15000);
 }
@@ -78,7 +101,10 @@ function useList(path) {
       current = false;
     };
   }, [path, version]);
-  const refresh = () => setVersion((v) => v + 1);
+  const refresh = () => {
+    setItems(null);
+    setVersion((v) => v + 1);
+  };
   const waiting = error ? (
     <div className="clmCardHead wpError" role="alert">
       {error}
@@ -91,23 +117,22 @@ function useList(path) {
       Loading…
     </p>
   ) : null;
-  return [items, waiting, refresh];
+  return [items, waiting, refresh, setItems];
 }
 
-const defaults = {
-  workflowId: "wf-mutual-nda",
+const example = {
   businessUnitId: "bu-assessment-platforms",
   counterpartyName: "Halvorsen Analytics, Inc.",
   purpose: "Evaluation of AI-assisted assessment analytics platform",
   effectiveDate: "2026-07-01",
   governingLaw: "New York",
-  confidentialityYears: "3",
+  confidentialityYears: 3,
   includeAiBan: true,
   paperOrigin: "our_paper",
-  contractValueUsd: "35000",
+  contractValueUsd: 35000,
   includesRegulatedData: false,
-  description: "Annual Platform Subscription",
-  paymentDays: "30",
+  lineItems: [{ description: "Annual Platform Subscription", amount: 35000 }],
+  paymentDays: 30,
   signatories: [
     { fullName: "Alex Morgan", title: "VP Legal", email: "alex@meridianglobal.example" },
     { fullName: "Dana Lindqvist", title: "General Counsel", email: "dana@halvorsen.example" },
@@ -117,19 +142,13 @@ const defaults = {
 export default function IntakePage() {
   const { role, toast, route, navigate } = useDesk();
   const [workflows, workflowState] = useList("/api/workflows");
-  const [sessions, sessionState, refreshSessions] = useList("/api/workflows/sessions");
+  const [sessions, sessionState, refreshSessions, setSessions] = useList("/api/workflows/sessions");
   const [units, unitState] = useList("/api/business-units");
-  const [fields, setFields] = useState(defaults);
-  const [result, setResult] = useState(null);
-  const [error, setError] = useState("");
+  const [error, setError] = useState(null);
   const [busy, setBusy] = useState(false);
   const canEdit = role === "owner" || role === "reviewer";
-  const current = workflows?.find((wf) => wf.id === fields.workflowId) || workflows?.[0];
-  const unit = units?.find((b) => b.id === fields.businessUnitId) || units?.[0];
-  const isNda = current?.id === "wf-mutual-nda";
-  const isOrder = current?.id === "wf-vendor-order";
-  const counterpartyTerms = isOrder && fields.paperOrigin === "counterparty";
-  const people = isOrder ? fields.signatories.slice(0, 1) : fields.signatories;
+  const session = sessions?.find((s) => s.id === route.session);
+  const linkError = continuationError(route, session);
   const tab =
     route.tab === "data"
       ? "sessions"
@@ -140,89 +159,38 @@ export default function IntakePage() {
           : route.view === "workflows"
             ? "sessions"
             : "run";
-  const go = (key) => navigate(route.view, { tab: key });
-
-  function change(values) {
-    setFields((old) => ({ ...old, ...values }));
-    setError("");
-    setResult(null);
+  const stale = error?.status === 409 || error?.status === 404;
+  useEffect(() => setError(null), [route]);
+  function go(tab) {
+    if (tab === "sessions") refreshSessions();
+    navigate(route.view, { tab });
   }
-  function field(key) {
-    return { value: fields[key], onChange: (e) => change({ [key]: e.target.value }) };
+  function open(saved, replace = false) {
+    navigate("intake", { workflow: saved.workflowId, session: saved.id }, { replace });
   }
 
-  async function runWorkflow(e) {
-    e.preventDefault();
-    if (busy || !canEdit || !current) return;
-    const openAsReview = e.nativeEvent.submitter?.value === "review";
-    const {
-      counterpartyName,
-      purpose,
-      effectiveDate,
-      governingLaw,
-      confidentialityYears,
-      includeAiBan,
-      contractValueUsd,
-      paperOrigin,
-      includesRegulatedData,
-      signatories,
-      description,
-      paymentDays,
-    } = fields;
+  async function save(action, body) {
+    if (busy || stale || !canEdit) return;
+    const origin = location.search;
     setBusy(true);
-    setResult(null);
-    setError("");
+    setError(null);
     try {
-      const variables = {
-        counterpartyName: counterpartyName.trim(),
-        effectiveDate,
-        businessUnitId: unit?.id,
-      };
-      if (isNda) {
-        Object.assign(variables, {
-          purpose: purpose.trim(),
-          governingLaw,
-          confidentialityYears: Number(confidentialityYears),
-          includeAiBan,
-          signatories,
-        });
-      } else if (isOrder) {
-        Object.assign(variables, {
-          paperOrigin,
-          paymentDays: Number(paymentDays),
-          lineItems: [{ description, amount: Number(contractValueUsd) }],
-          signatories: counterpartyTerms ? [] : [signatories[0]],
-        });
-      } else {
-        Object.assign(variables, { contractValueUsd: Number(contractValueUsd), includesRegulatedData });
+      const { session: saved, artifacts } = await api(`/api/workflows/sessions${action}`, body);
+      const item = artifacts?.length ? { ...saved, generatedArtifacts: artifacts } : saved;
+      setSessions((list) => [item, ...(list || []).filter((s) => s.id !== saved.id)]);
+      if (location.search === origin) {
+        toast(action === "/push" ? "New draft created" : body.draft ? "Draft saved" : sessionStatus(saved));
+        open(saved, action !== "/push");
       }
-      const res = await api("/api/workflows/sessions", {
-        workflowId: current.id,
-        businessUnitId: unit?.id,
-        variables,
-        openAsReview,
-      });
-      setResult(res);
-      toast(sessionStatus(res.session));
-      refreshSessions();
     } catch (e) {
-      setError(e.message);
-      toast(e.message);
+      if (location.search === origin) setError(e);
     } finally {
       setBusy(false);
     }
   }
 
-  function reuse(session) {
-    const vars = session.variables || {};
-    const values = { ...defaults };
-    for (const key of Object.keys(defaults)) {
-      if (vars[key] != null && key !== "signatories") values[key] = vars[key];
-    }
-    if (vars.lineItems?.length === 1) values.description = vars.lineItems[0].description;
-    if (Array.isArray(vars.signatories) && vars.signatories.length) values.signatories = vars.signatories;
-    change({ ...values, workflowId: session.workflowId, businessUnitId: session.businessUnitId });
-    go("run");
+  function copy(source, targetWorkflowId = source.workflowId) {
+    save("/push", { sessionId: source.id, expectedRevision: source.revision, targetWorkflowId });
   }
 
   return (
@@ -236,6 +204,7 @@ export default function IntakePage() {
           <button
             type="button"
             key={key}
+            disabled={busy}
             aria-current={tab === key ? "page" : undefined}
             onClick={() => go(key)}
           >
@@ -244,214 +213,54 @@ export default function IntakePage() {
           </button>
         ))}
       </nav>
+      {error && (
+        <div className="clmCardHead wpError" role="alert">
+          {error.message}
+          {stale && (
+            <button
+              type="button"
+              onClick={() => {
+                setError(null);
+                refreshSessions();
+              }}
+            >
+              Reload saved intake
+            </button>
+          )}
+        </div>
+      )}
       {tab === "run" &&
         (workflowState ||
           unitState ||
-          (!current ? (
-            <p className="clmCard">No starter workflows are available.</p>
+          sessionState ||
+          (linkError ? (
+            <div className="clmCardHead wpError" role="alert">
+              {linkError}
+              <button type="button" onClick={() => go("sessions")}>
+                Browse sessions
+              </button>
+            </div>
           ) : (
-            <>
-              <div className="wpStarters" role="group" aria-label="Choose a workflow">
-                {workflows.map((wf) => {
-                  const starter = starters[wf.id];
-                  const Icon = starter?.icon || FileText;
-                  return (
-                    <button
-                      key={wf.id}
-                      type="button"
-                      className="clmCard"
-                      disabled={busy}
-                      aria-pressed={wf.id === current.id}
-                      onClick={() => {
-                        if (wf.id !== current.id) change({ workflowId: wf.id });
-                      }}
-                    >
-                      <span className="clmCardHead">
-                        <strong>
-                          <Icon />
-                          {starter?.name || wf.name}
-                        </strong>
-                        {wf.id === current.id && <CheckCircle2 />}
-                      </span>
-                      <span className="clmSub">{starter?.summary || "Prepare a new intake."}</span>
-                    </button>
-                  );
-                })}
-              </div>
-              <form className="wpIntake" onSubmit={runWorkflow}>
-                <fieldset className="clmCard" disabled={busy || !canEdit}>
-                  <h2>Contract details</h2>
-                  <div className="govGrid">
-                    <label>
-                      Counterparty legal name
-                      <input required pattern=".*\S.*" {...field("counterpartyName")} />
-                    </label>
-                    <label>
-                      Business unit
-                      <select
-                        value={unit?.id || ""}
-                        onChange={(e) => change({ businessUnitId: e.target.value })}
-                      >
-                        {!units.length && <option value="">Global policy</option>}
-                        {units.map((b) => (
-                          <option key={b.id} value={b.id}>
-                            {b.name}
-                          </option>
-                        ))}
-                      </select>
-                    </label>
-                    <label>
-                      Effective date
-                      <input required type="date" {...field("effectiveDate")} />
-                    </label>
-                    {isNda ? (
-                      <>
-                        <label>
-                          Governing law
-                          <select {...field("governingLaw")}>
-                            <option>New York</option>
-                            <option>Delaware</option>
-                            <option>California</option>
-                          </select>
-                        </label>
-                        <label className="wpFull">
-                          Business purpose
-                          <input required pattern=".*\S.*" {...field("purpose")} />
-                        </label>
-                        <label>
-                          Confidentiality term (years)
-                          <input required type="number" min="1" {...field("confidentialityYears")} />
-                        </label>
-                        <label className="clmCheck">
-                          <input
-                            type="checkbox"
-                            checked={fields.includeAiBan}
-                            onChange={(e) => change({ includeAiBan: e.target.checked })}
-                          />
-                          Prohibit AI model training
-                        </label>
-                      </>
-                    ) : (
-                      <>
-                        <label>
-                          Contract value (USD)
-                          <input required type="number" min="0" step="0.01" {...field("contractValueUsd")} />
-                        </label>
-                        {isOrder ? (
-                          <>
-                            <label>
-                              Order form
-                              <select {...field("paperOrigin")}>
-                                <option value="our_paper">Our standard form</option>
-                                <option value="counterparty">Vendor’s form</option>
-                              </select>
-                            </label>
-                            <label>
-                              Payment terms (days)
-                              <input required type="number" min="0" {...field("paymentDays")} />
-                            </label>
-                            <label className="wpFull">
-                              Order description
-                              <input required {...field("description")} />
-                            </label>
-                          </>
-                        ) : (
-                          <label className="clmCheck wpFull">
-                            <input
-                              type="checkbox"
-                              checked={fields.includesRegulatedData}
-                              onChange={(e) => change({ includesRegulatedData: e.target.checked })}
-                            />
-                            Includes personal or regulated assessment data
-                          </label>
-                        )}
-                      </>
-                    )}
-                  </div>
-                  {(isNda || (isOrder && !counterpartyTerms)) && (
-                    <details
-                      className="wpDetails"
-                      onInvalid={(e) => {
-                        e.currentTarget.open = true;
-                      }}
-                    >
-                      <summary>Signatories · {people.map((s) => s.fullName).join(", ")}</summary>
-                      {people.map((person, i) => (
-                        <div className="govGrid" key={i}>
-                          {[
-                            ["fullName", "Full name"],
-                            ["title", "Title"],
-                            ...(isNda ? [["email", "Email"]] : []),
-                          ].map(([key, label]) => (
-                            <label key={key}>
-                              {label}
-                              <input
-                                required
-                                type={key === "email" ? "email" : "text"}
-                                value={person[key] || ""}
-                                onChange={(e) =>
-                                  change({
-                                    signatories: fields.signatories.map((s, j) =>
-                                      i === j ? { ...s, [key]: e.target.value } : s,
-                                    ),
-                                  })
-                                }
-                              />
-                            </label>
-                          ))}
-                        </div>
-                      ))}
-                    </details>
-                  )}
-                </fieldset>
-                <div className="clmCard wpSubmit">
-                  <h3>{starters[current.id]?.name || current.name}</h3>
-                  <p className="clmSub">
-                    {isNda
-                      ? "Generate a Word agreement with the selected confidentiality terms and signatories."
-                      : isOrder
-                        ? "Orders of $250,000 or more go to legal review. Only our standard form generates documents."
-                        : current.id === "wf-enterprise-saas"
-                          ? "Contracts of $250,000 or more, or those involving regulated data, go to legal review."
-                          : "Submit the details to check whether legal review is needed."}
-                  </p>
-                  {canEdit ? (
-                    <>
-                      <button className="primary" type="submit" disabled={busy}>
-                        <FilePlus2 /> {busy ? "Submitting…" : isNda ? "Generate NDA" : "Submit intake"}
-                      </button>
-                      {!counterpartyTerms && (
-                        <button className="outline" type="submit" value="review" disabled={busy}>
-                          Submit and create review <ArrowRight />
-                        </button>
-                      )}
-                    </>
-                  ) : (
-                    <p className="clmSub">View only · Reviewers and owners can submit intakes.</p>
-                  )}
-                  {error && (
-                    <p className="wpError" role="alert">
-                      {error}
-                    </p>
-                  )}
-                  {result && (
-                    <IntakeResult {...result} onUseStandard={() => change({ paperOrigin: "our_paper" })} />
-                  )}
-                </div>
-              </form>
-            </>
+            <IntakeForm
+              key={session ? `${session.id}:${session.revision}` : "new"}
+              workflows={workflows}
+              units={units}
+              session={session}
+              canEdit={canEdit}
+              busy={busy || stale}
+              save={save}
+              copy={copy}
+            />
           )))}
       {tab === "sessions" &&
         (sessionState || (
           <Sessions
             sessions={sessions}
-            canEdit={canEdit && !busy}
-            refresh={refreshSessions}
-            reuse={reuse}
-            start={() => {
-              change(defaults);
-              go("run");
-            }}
+            canEdit={canEdit}
+            busy={busy || stale}
+            open={open}
+            copy={copy}
+            start={() => navigate("intake")}
           />
         ))}
       <div hidden={tab !== "lint"}>
@@ -462,14 +271,422 @@ export default function IntakePage() {
   );
 }
 
-function IntakeResult({ session, artifacts = [], onUseStandard }) {
-  const { openDoc } = useDesk();
+function IntakeSnapshot({ session, workflow, fields, units, canEdit, busy, copy }) {
+  const unit = units.find((item) => item.id === fields.businessUnitId);
+  const showValue = (value) => {
+    if (value == null || value === "") return "Not provided";
+    if (typeof value === "boolean") return value ? "Yes" : "No";
+    if (value === "our_paper") return "Our standard form";
+    if (value === "counterparty") return "Vendor’s form";
+    return String(value);
+  };
+  const answers = (workflow.questions || []).filter(
+    (q) => q.variable !== "businessUnitId" && Object.hasOwn(fields, q.variable),
+  );
+  return (
+    <div className="wpIntake">
+      <section className="clmCard">
+        <div className="clmCardHead">
+          <h2>Completed intake</h2>
+          <span className="clmPill neutral">Read only · Revision {session.revision}</span>
+        </div>
+        <dl className="govGrid wpAnswers">
+          <div>
+            <dt>Business unit</dt>
+            <dd>{unit?.name || fields.businessUnitId || "Global policy"}</dd>
+          </div>
+          {answers.map((q) => {
+            const value = fields[q.variable];
+            return (
+              <div key={q.variable} className={Array.isArray(value) ? "wpFull" : ""}>
+                <dt>{q.label}</dt>
+                <dd>
+                  {Array.isArray(value)
+                    ? value.map((row, i) => (
+                        <div key={i}>
+                          {q.attributes?.map((field) => showValue(row[field.variable])).join(" · ") ||
+                            showValue(row)}
+                        </div>
+                      ))
+                    : showValue(value)}
+                </dd>
+              </div>
+            );
+          })}
+        </dl>
+        <small>
+          {session.createdBy} · {shortTime(session.updatedAt)} · {session.id}
+        </small>
+      </section>
+      <section className="clmCard wpSubmit">
+        <h3>{starters[workflow.id]?.name || workflow.name}</h3>
+        <IntakeResult session={session} />
+        {canEdit && (
+          <button type="button" className="outline" disabled={busy} onClick={() => copy(session)}>
+            Reuse details in new intake
+          </button>
+        )}
+      </section>
+    </div>
+  );
+}
+
+function IntakeForm(props) {
+  const { workflows, units, session, canEdit, busy, save, copy } = props;
+  const [workflowId, setWorkflowId] = useState(session?.workflowId || workflows[0]?.id);
+  const [changes, setChanges] = useState({});
+  const current = workflows.find((wf) => wf.id === workflowId);
+  const fields = {
+    ...session?.variables,
+    businessUnitId: session
+      ? (session.businessUnitId ?? session.variables?.businessUnitId ?? session.variables?.buId ?? "")
+      : (current?.businessUnitId ?? ""),
+    ...changes,
+  };
+  const isNda = workflowId === "wf-mutual-nda";
+  const isOrder = workflowId === "wf-vendor-order";
+  const counterpartyTerms = isOrder && fields.paperOrigin === "counterparty";
+  const invalidList = [fields.lineItems, fields.signatories].some(
+    (list) =>
+      list != null &&
+      (!Array.isArray(list) || list.some((item) => !item || typeof item !== "object" || Array.isArray(item))),
+  );
+  const unsupported = !current || !Object.hasOwn(starters, workflowId) || invalidList;
+  const people = fields.signatories?.length ? fields.signatories : isNda ? [{}] : [];
+  const lines = fields.lineItems?.length ? fields.lineItems : [{}];
+  const unknownUnit = Boolean(fields.businessUnitId) && !units.some((b) => b.id === fields.businessUnitId);
+  const unknownChoice = current?.questions.find(
+    (q) => q.type === "single_select" && fields[q.variable] && !q.choices?.includes(fields[q.variable]),
+  );
+  const blocked = busy || unknownUnit || Boolean(unknownChoice);
+  if (completed(session) && !unsupported) {
+    return <IntakeSnapshot {...{ session, workflow: current, fields, units, canEdit, busy, copy }} />;
+  }
+  const pristine = Object.keys(changes).length === 0;
+  const missing = session?.missingVariables?.map(
+    (key) => current?.questions.find((q) => q.variable === key)?.label || key,
+  );
+  const change = (patch) => setChanges((old) => ({ ...old, ...patch }));
+  function field(key, rows, index, attr) {
+    return {
+      value: (rows ? rows[index][attr] : fields[key]) ?? "",
+      onChange: ({ target }) => {
+        const value = target.type === "number" && target.value !== "" ? target.valueAsNumber : target.value;
+        change({
+          [key]: rows ? rows.map((row, i) => (i === index ? { ...row, [attr]: value } : row)) : value,
+        });
+      },
+    };
+  }
+
+  function runWorkflow(event) {
+    event.preventDefault();
+    if (blocked || !canEdit || unsupported) return;
+    const action = event.nativeEvent.submitter?.value;
+    // Send a patch: never round-trip derived values or replace unanswered lists
+    // with the empty rows rendered by the form.
+    const variables = {};
+    for (const { variable } of current.questions) {
+      if (Object.hasOwn(changes, variable)) variables[variable] = changes[variable];
+    }
+    save(session ? "/update" : "", {
+      ...(session && { sessionId: session.id, expectedRevision: session.revision }),
+      workflowId,
+      businessUnitId: fields.businessUnitId || null,
+      variables,
+      draft: action === "draft",
+      openAsReview: action === "review",
+    });
+  }
+
+  return (
+    <>
+      {!session && (
+        <div className="wpStarters" role="group" aria-label="Choose a workflow">
+          {workflows.map((wf) => {
+            const starter = starters[wf.id];
+            const Icon = starter?.icon || FileText;
+            return (
+              <button
+                key={wf.id}
+                type="button"
+                className="clmCard"
+                disabled={busy}
+                aria-pressed={wf.id === workflowId}
+                onClick={() => setWorkflowId(wf.id)}
+              >
+                <span className="clmCardHead">
+                  <strong>
+                    <Icon />
+                    {starter?.name || wf.name}
+                  </strong>
+                  {wf.id === workflowId && <CheckCircle2 />}
+                </span>
+                <span className="clmSub">{starter?.summary || "Custom workflow"}</span>
+              </button>
+            );
+          })}
+        </div>
+      )}
+      {unsupported ? (
+        <div className="clmCard">
+          <h2>{session?.workflowName || current?.name || "Workflow unavailable"}</h2>
+          <p className="wpNotice" role="alert">
+            This form cannot edit {invalidList ? "the saved list format" : "this workflow"}. No answers have
+            been changed.
+          </p>
+          {session && <IntakeResult session={session} />}
+        </div>
+      ) : (
+        <form className="wpIntake" onSubmit={runWorkflow}>
+          <fieldset className="clmCard" disabled={busy || !canEdit}>
+            <div className="clmCardHead">
+              <h2>{session ? "Saved intake" : "Contract details"}</h2>
+              {session && (
+                <span className="clmSub">
+                  Revision {session.revision} · {shortTime(session.updatedAt)}
+                </span>
+              )}
+              {!session && pristine && canEdit && (
+                <button type="button" className="outline" onClick={() => setChanges(example)}>
+                  Use sample details
+                </button>
+              )}
+            </div>
+            <div className="govGrid">
+              <label>
+                Counterparty legal name
+                <input required pattern=".*\S.*" {...field("counterpartyName")} />
+              </label>
+              <label>
+                Business unit
+                <select {...field("businessUnitId")}>
+                  <option value="">Global policy</option>
+                  {unknownUnit && (
+                    <option disabled value={fields.businessUnitId}>
+                      {fields.businessUnitId} (unavailable)
+                    </option>
+                  )}
+                  {units.map((b) => (
+                    <option key={b.id} value={b.id}>
+                      {b.name}
+                    </option>
+                  ))}
+                </select>
+              </label>
+              <label>
+                Effective date
+                <input required type="date" {...field("effectiveDate")} />
+              </label>
+              {isNda ? (
+                <>
+                  <label>
+                    Governing law
+                    <select required {...field("governingLaw")}>
+                      <option value="">Choose governing law</option>
+                      {unknownChoice && <option disabled>{fields.governingLaw}</option>}
+                      <option>New York</option>
+                      <option>Delaware</option>
+                      <option>California</option>
+                    </select>
+                  </label>
+                  <label className="wpFull">
+                    Business purpose
+                    <input required pattern=".*\S.*" {...field("purpose")} />
+                  </label>
+                  <label>
+                    Confidentiality term (years)
+                    <input required type="number" min="1" {...field("confidentialityYears")} />
+                  </label>
+                  <label className="clmCheck">
+                    <input
+                      type="checkbox"
+                      checked={fields.includeAiBan === true}
+                      onChange={(e) => change({ includeAiBan: e.target.checked })}
+                    />
+                    Prohibit AI model training
+                  </label>
+                </>
+              ) : isOrder ? (
+                <>
+                  <label>
+                    Order form
+                    <select required {...field("paperOrigin")}>
+                      <option value="">Choose a form</option>
+                      {unknownChoice && <option disabled>{fields.paperOrigin}</option>}
+                      <option value="our_paper">Our standard form</option>
+                      <option value="counterparty">Vendor’s form</option>
+                    </select>
+                  </label>
+                  <label>
+                    Payment terms (days)
+                    <input required type="number" min="0" {...field("paymentDays")} />
+                  </label>
+                  {lines.map((_, i) => (
+                    <div className="govGrid wpFull" key={i}>
+                      <label>
+                        {lines.length === 1 ? "Order description" : `Line ${i + 1} description`}
+                        <input required pattern=".*\S.*" {...field("lineItems", lines, i, "description")} />
+                      </label>
+                      <label>
+                        {lines.length === 1 ? "Contract value (USD)" : `Line ${i + 1} amount (USD)`}
+                        <input
+                          required
+                          type="number"
+                          min="0"
+                          step="0.01"
+                          {...field("lineItems", lines, i, "amount")}
+                        />
+                      </label>
+                    </div>
+                  ))}
+                </>
+              ) : (
+                <>
+                  <label>
+                    Contract value (USD)
+                    <input required type="number" min="0" step="0.01" {...field("contractValueUsd")} />
+                  </label>
+                  <label className="wpFull">
+                    Includes personal or regulated assessment data
+                    <select
+                      required
+                      value={String(fields.includesRegulatedData ?? "")}
+                      onChange={(e) => change({ includesRegulatedData: e.target.value === "true" })}
+                    >
+                      <option disabled value="">
+                        Choose an answer
+                      </option>
+                      <option value="true">Yes</option>
+                      <option value="false">No</option>
+                    </select>
+                  </label>
+                </>
+              )}
+            </div>
+            {(isNda || (isOrder && fields.paperOrigin === "our_paper")) && (
+              <details
+                className="wpDetails"
+                open={session?.missingVariables?.includes("signatories") || (isNda && !session)}
+                onInvalid={(e) => {
+                  e.currentTarget.open = true;
+                }}
+              >
+                <summary>
+                  Signatories ·{" "}
+                  {people
+                    .map((s) => s.fullName)
+                    .filter(Boolean)
+                    .join(", ") || (isNda ? "Required" : "Optional")}
+                </summary>
+                {people.map((_, i) => (
+                  <div className="govGrid" key={i}>
+                    {[
+                      ["fullName", "Full name"],
+                      ["title", "Title"],
+                      ...(isNda ? [["email", "Email"]] : []),
+                    ].map(([key, label]) => (
+                      <label key={key}>
+                        {label}
+                        <input
+                          required
+                          type={key === "email" ? "email" : "text"}
+                          {...field("signatories", people, i, key)}
+                        />
+                      </label>
+                    ))}
+                    {canEdit && (!isNda || i > 0) && (
+                      <button
+                        type="button"
+                        onClick={() => change({ signatories: people.filter((_, j) => j !== i) })}
+                      >
+                        Remove signatory
+                      </button>
+                    )}
+                  </div>
+                ))}
+                {canEdit && (
+                  <button
+                    type="button"
+                    className="outline"
+                    onClick={() => change({ signatories: [...people, {}] })}
+                  >
+                    Add signatory
+                  </button>
+                )}
+              </details>
+            )}
+            {counterpartyTerms && people.length > 0 && (
+              <p className="clmSub">
+                Signatories retained for the standard form:{" "}
+                {people.map((s) => s.fullName || "Unnamed").join(", ")}.
+              </p>
+            )}
+          </fieldset>
+          <div className="clmCard wpSubmit">
+            <h3>{starters[current.id]?.name || current.name}</h3>
+            <p className="clmSub">
+              {isNda
+                ? "Generate a Word agreement with the selected confidentiality terms and signatories."
+                : isOrder
+                  ? "Orders of $250,000 or more go to legal review. Only our standard form generates documents."
+                  : "Contracts of $250,000 or more, or those involving regulated data, go to legal review."}
+            </p>
+            {unknownUnit && (
+              <p className="wpError" role="alert">
+                The saved business unit is unavailable. Choose another unit to continue.
+              </p>
+            )}
+            {unknownChoice && (
+              <p className="wpError" role="alert">
+                The saved value for {unknownChoice.label} is unavailable. Choose another option to continue.
+              </p>
+            )}
+            {pristine && missing?.length > 0 && (
+              <p className="wpNotice">Still needed: {missing.join(", ")}.</p>
+            )}
+            {pristine && session?.status === "kicked_out" && (
+              <p className="wpNotice">Legal review required. No review has been created yet.</p>
+            )}
+            {pristine && session?.status === "ready" && session.deflection?.action === "offer_our_paper" && (
+              <IntakeResult
+                session={session}
+                onUseStandard={canEdit && !busy ? () => change({ paperOrigin: "our_paper" }) : null}
+              />
+            )}
+            {canEdit ? (
+              <>
+                <button className="primary" type="submit" disabled={blocked}>
+                  <FilePlus2 /> {isNda ? "Generate NDA" : "Submit intake"}
+                </button>
+                {!counterpartyTerms && (
+                  <button className="outline" type="submit" value="review" disabled={blocked}>
+                    Submit and create review <ArrowRight />
+                  </button>
+                )}
+                <button type="submit" value="draft" formNoValidate disabled={blocked}>
+                  Save draft
+                </button>
+              </>
+            ) : (
+              <p className="clmSub">View only · Reviewers and owners can submit intakes.</p>
+            )}
+          </div>
+        </form>
+      )}
+    </>
+  );
+}
+
+function IntakeResult({ session, onUseStandard = null }) {
+  const { openDoc, toast } = useDesk();
+  const artifacts = session.generatedArtifacts || [];
   return (
     <div className="wpResult" role="status">
       <strong>
         <CheckCircle2 size={16} /> {sessionStatus(session)}
       </strong>
-      {session.deflection?.action === "offer_our_paper" && (
+      {onUseStandard && (
         <>
           <p>The order is below this unit’s threshold. Switch to the standard form to generate documents.</p>
           <button type="button" className="outline" onClick={onUseStandard}>
@@ -483,49 +700,31 @@ function IntakeResult({ session, artifacts = [], onUseStandard }) {
         </button>
       ) : (
         !artifacts.length &&
-        session.deflection?.action !== "offer_our_paper" && (
-          <p className="clmSub">No documents were generated for this intake.</p>
-        )
+        completed(session) && <p className="clmSub">No documents were generated for this intake.</p>
       )}
       {artifacts
         .filter((art) => !art.hideFromRequester)
         .map((art, i) => (
           <div className="clmFeedRow" key={i}>
             <span>{art.name || art.fileName}</span>
-            <button
-              type="button"
-              className="outline"
-              onClick={() => downloadBase64Docx(art.docxBase64, art.fileName)}
-            >
-              <Download /> Download DOCX
-            </button>
+            {(art.doc || art.docxBase64) && (
+              <button
+                type="button"
+                className="outline"
+                onClick={() => downloadDocx(art).catch((e) => toast(e.message))}
+              >
+                <Download /> Download DOCX
+              </button>
+            )}
           </div>
         ))}
     </div>
   );
 }
 
-function Sessions({ sessions, canEdit, refresh, reuse, start }) {
-  const { openDoc, toast } = useDesk();
-  const [busy, setBusy] = useState(false);
+function Sessions({ sessions, canEdit, busy, open, copy, start }) {
+  const { openDoc } = useDesk();
   const [query, setQuery] = useState("");
-  const [error, setError] = useState("");
-  async function copy(sessionId, targetWorkflowId) {
-    if (busy || !canEdit) return;
-    setBusy(true);
-    setError("");
-    try {
-      await api("/api/workflows/sessions/push", { sessionId, targetWorkflowId });
-      toast(`Created a ${starters[targetWorkflowId].name} session`);
-      setQuery("");
-      refresh();
-    } catch (e) {
-      setError(e.message);
-      toast(e.message);
-    } finally {
-      setBusy(false);
-    }
-  }
   const title = (s) => starters[s.workflowId]?.name || s.workflowName;
   const visible = sessions.filter((s) =>
     [s.variables?.counterpartyName, title(s), s.createdBy]
@@ -546,16 +745,11 @@ function Sessions({ sessions, canEdit, refresh, reuse, start }) {
           />
         </label>
         {canEdit && (
-          <button type="button" className="primary" onClick={start}>
+          <button type="button" className="primary" disabled={busy} onClick={start}>
             <FilePlus2 /> New intake
           </button>
         )}
       </div>
-      {error && (
-        <p className="wpError" role="alert">
-          {error}
-        </p>
-      )}
       {!visible.length && (
         <div className="clmCard wpEmpty">
           {sessions.length ? "No sessions match your search." : "No intake sessions yet."}
@@ -580,18 +774,21 @@ function Sessions({ sessions, canEdit, refresh, reuse, start }) {
               {s.generatedArtifacts?.length || 0}
             </p>
             <div className="wpActions">
-              {canEdit && s.linkedReviewId && (
+              <button type="button" className="outline" disabled={busy} onClick={() => open(s)}>
+                {canEdit && !completed(s) ? "Resume intake" : "View intake"}
+              </button>
+              {s.linkedReviewId && (
                 <button type="button" className="outline" onClick={() => openDoc(s.linkedReviewId)}>
                   Open linked review <ArrowRight />
                 </button>
               )}
-              {canEdit && (
+              {canEdit && Object.hasOwn(starters, s.workflowId) && (
                 <>
-                  <button type="button" className="outline" onClick={() => reuse(s)}>
+                  <button type="button" className="outline" disabled={busy} onClick={() => copy(s)}>
                     Reuse details in new intake
                   </button>
                   {target !== s.workflowId && (
-                    <button type="button" disabled={busy} onClick={() => copy(s.id, target)}>
+                    <button type="button" disabled={busy} onClick={() => copy(s, target)}>
                       Copy to {starters[target].name} <ArrowRight />
                     </button>
                   )}

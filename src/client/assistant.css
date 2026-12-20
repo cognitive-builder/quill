@@ -273,6 +273,16 @@
 .reviewExceptions .aqSource {
   margin: 0 0 8px;
   background: #fffaf2;
+  line-height: 1.4;
+  padding: 9px 12px;
+}
+.reviewExceptions .aqSource > span:first-child {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+}
+.reviewExceptions .aqSource :is(span, small) {
+  white-space: normal;
+  overflow-wrap: anywhere;
 }
 .aqSource {
   display: block;

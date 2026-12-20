@@ -670,31 +670,80 @@ export function createHandler(options) {
       if (req.method === "GET" && route === "/api/workflows/sessions") {
         return json(getWorkflowSessions());
       }
-      if (post && route === "/api/workflows/sessions") {
+      const updatingIntake = route === "/api/workflows/sessions/update";
+      const pushingIntake = route === "/api/workflows/sessions/push";
+      if (post && (route === "/api/workflows/sessions" || updatingIntake || pushingIntake)) {
         const user = store.require(req);
         store.authorize(user, "import");
-        const body = await requestBody(req, 200_000);
-        const wfList = getWorkflows();
-        const wf = wfList.find((w) => w.id === body.workflowId);
+        const body = await requestBody(req, pushingIntake ? 65_536 : 200_000);
+        const stale = "This intake has changed. Reload the saved intake before continuing.";
+        let source;
+        if (updatingIntake || pushingIntake) {
+          check(typeof body.sessionId === "string" && body.sessionId.trim(), "A saved intake ID is required.");
+          source = getWorkflowSessions().find((s) => s.id === body.sessionId);
+          check(source, "Saved intake not found or no longer available.", 404);
+          check(
+            body.workflowId === undefined || body.workflowId === source.workflowId,
+            "The saved intake belongs to a different workflow.", 409,
+          );
+          if (pushingIntake && body.expectedRevision !== undefined) check(body.expectedRevision === source.revision, stale, 409);
+        } else {
+          check(
+            body.sessionId === undefined && body.expectedRevision === undefined,
+            "Use the update endpoint to continue a saved intake.",
+          );
+        }
+        const target = pushingIntake ? body.targetWorkflowId : source?.workflowId ?? body.workflowId;
+        const wf = getWorkflows().find((w) => w.id === target);
         check(wf, "Workflow not found.", 404);
-        const bus = getBusinessUnits();
-        const vendors = getVendors();
-        const inputVars = body.variables || body.answers || {};
-        const bu = bus.find((b) => b.id === (body.businessUnitId || inputVars.businessUnitId || inputVars.buId || wf.businessUnitId)) || null;
-        let session = createWorkflowSession(wf, inputVars, {
+        const input = pushingIntake ? {} : body.variables ?? body.answers ?? {};
+        check(typeof input === "object" && !Array.isArray(input), "Provide intake answers as an object.");
+        const savedUnit = source?.businessUnitId ?? source?.variables?.businessUnitId ?? source?.variables?.buId;
+        const unitId = body.businessUnitId !== undefined
+          ? body.businessUnitId
+          : input.businessUnitId ?? input.buId ?? savedUnit ?? wf.businessUnitId;
+        const bu = getBusinessUnits().find((b) => b.id === unitId) || null;
+        check(unitId == null || unitId === "" || bu, "Business unit not found. Choose an available business unit.");
+        const options = {
           createdBy: user.name || body.author || "Alex Morgan",
           businessUnit: bu,
-        });
-        await workflowRuntime.startWorkflow("guided_intake_session", {
-          workflowId: `intake-${session.id}`,
-          input: { sessionId: session.id, workflowId: wf.id },
-        });
+          draft: body.draft === true,
+          expectedRevision: body.expectedRevision,
+        };
+        const session = pushingIntake
+          ? pushSessionToWorkflow(source, wf, options)
+          : updatingIntake
+            ? updateWorkflowSession(wf, source, input, options)
+            : createWorkflowSession(wf, input, options);
+        const generate = session.status === "ready" && session.deflection.action !== "offer_our_paper" &&
+          body.generate !== false && (!updatingIntake || body.regenerate !== false);
+        if (updatingIntake) {
+          // Keep the original Data Manager regeneration API for unlinked packets.
+          const packet = source.generatedArtifacts?.length;
+          check(body.expectedRevision !== undefined || (packet && generate && !body.openAsReview),
+            "Provide the saved intake's expectedRevision.", 409);
+          if (source.completedAt || packet || ["completed", "generated", "escalated"].includes(source.status)) {
+            check(packet && (generate || session.status === "kicked_out"),
+              "This intake is complete. Reuse its details to start a new draft.", 409);
+          }
+        }
+        let artifacts = [];
+        let createdDoc;
+        const rawValue = session.variables.contractValueUsd;
+        const value = rawValue == null || String(rawValue).trim() === "" ? null : Number(rawValue);
+        const dealVariables = {
+          ...(Number.isFinite(value) && value >= 0 && { contractValueUsd: value }),
+          ...(session.variables.effectiveDate && { effectiveDate: session.variables.effectiveDate }),
+          ...(typeof session.variables.includesRegulatedData === "boolean" && {
+            includesRegulatedData: session.variables.includesRegulatedData,
+          }),
+          ...(session.variables.paperOrigin && { paperOrigin: session.variables.paperOrigin }),
+        };
         if (session.status === "kicked_out") {
-          const vMatch = vendors.find((v) =>
-            v.legalName.toLowerCase().includes(String(session.variables.counterpartyName || "").toLowerCase()),
-          );
+          const name = String(session.variables.counterpartyName || "").trim().toLowerCase();
+          const vMatch = name && getVendors().find((v) => v.legalName.toLowerCase().includes(name));
           const title = `${session.variables.counterpartyName || "Vendor"} · ${wf.name}`;
-          const createdDoc = create(
+          createdDoc = create(
             randomUUID(),
             {
               title,
@@ -703,7 +752,7 @@ export function createHandler(options) {
                 {
                   id: "p2",
                   kind: "p",
-                  text: `Intake kickout routed to Legal Review Desk. Counterparty: ${session.variables.counterpartyName || "TBD"}. Estimated Contract Value: USD ${(session.variables.contractValueUsd || 0).toLocaleString()}. Effective Date: ${session.variables.effectiveDate || "TBD"}.`,
+                  text: `Intake kickout routed to Legal Review Desk. Counterparty: ${session.variables.counterpartyName || "TBD"}. Estimated Contract Value: ${dealVariables.contractValueUsd == null ? "Not provided" : `USD ${value.toLocaleString("en-US")}`}. Effective Date: ${session.variables.effectiveDate || "TBD"}.`,
                 },
               ],
             },
@@ -711,92 +760,51 @@ export function createHandler(options) {
           );
           createdDoc.businessUnitId = bu?.id || null;
           createdDoc.vendorId = vMatch?.id || null;
-          createdDoc.dealVariables = {
-            contractValueUsd: Number(session.variables.contractValueUsd) || 0,
-            effectiveDate: session.variables.effectiveDate || null,
-            includesRegulatedData: Boolean(session.variables.includesRegulatedData),
-            paperOrigin: session.variables.paperOrigin || "counterparty",
-          };
+          createdDoc.dealVariables = dealVariables;
           createdDoc.lifecycle = transitionLifecycle(createdDoc, {
             to: "internal_review",
             actor: user.name || "Intake Router",
             reason: session.deflection.message,
           });
-          save(createdDoc);
-          session = { ...session, linkedReviewId: createdDoc.id };
-        } else if (session.status === "ready" && body.generate !== false) {
-          const artifacts = await generatePacket(wf, session);
-          session = {
-            ...session,
-            generatedArtifacts: artifacts.map(({ docxBase64: _b, ...meta }) => meta),
-          };
+        } else if (generate) {
+          artifacts = await generatePacket(wf, session);
+          session.generatedArtifacts = artifacts.map(({ docxBase64: _b, ...meta }) => meta);
           if (body.openAsReview && artifacts[0]?.doc) {
-            const createdDoc = create(randomUUID(), artifacts[0].doc, user.name || "Alex Morgan");
+            // Label the workspace copy, not the legal text or the exported file.
+            const id = randomUUID();
+            const title = [session.variables.counterpartyName, artifacts[0].name || wf.name, id.slice(0, 8)]
+              .filter(Boolean).join(" · ");
+            createdDoc = create(id, { ...artifacts[0].doc, title }, user.name || "Alex Morgan");
             createdDoc.businessUnitId = bu?.id || null;
-            createdDoc.dealVariables = {
-              contractValueUsd: Number(session.variables.contractValueUsd) || 0,
-              effectiveDate: session.variables.effectiveDate || null,
-              paperOrigin: "our_paper",
-            };
-            save(createdDoc);
-            session = { ...session, linkedReviewId: createdDoc.id };
+            createdDoc.dealVariables = { ...dealVariables, paperOrigin: "our_paper" };
           }
-          const sessions = [session, ...getWorkflowSessions()];
-          store.writeCollection("workflow-sessions", sessions);
-          await workflowRuntime.signalWorkflow(`intake-${session.id}`, "submitAnswers", {
-            status: "completed",
-            variables: session.variables,
-          });
-          return json({ session, artifacts });
         }
-        const sessions = [session, ...getWorkflowSessions()];
-        store.writeCollection("workflow-sessions", sessions);
-        await workflowRuntime.signalWorkflow(`intake-${session.id}`, "submitAnswers", {
-          status: session.status,
+        if (createdDoc) session.linkedReviewId = createdDoc.id;
+        session.completedAt = generate || session.status === "kicked_out" ? session.updatedAt : null;
+        const runtimeId = `intake-${session.id}`;
+        if (!workflowRuntime.getWorkflow(runtimeId)) {
+          await workflowRuntime.startWorkflow("guided_intake_session", {
+            workflowId: runtimeId,
+            input: { sessionId: session.id, workflowId: wf.id },
+          });
+        }
+
+        // Assembly yields to other requests on disk workspaces. Check again
+        // immediately before writing either the matter or the session.
+        const sessions = getWorkflowSessions();
+        if (source) check(sessions.find((s) => s.id === source.id)?.revision === source.revision, stale, 409);
+        if (createdDoc) save(createdDoc);
+        const next = updatingIntake
+          ? sessions.map((s) => (s.id === session.id ? session : s))
+          : [session, ...sessions];
+        store.writeCollection("workflow-sessions", next);
+        await workflowRuntime.signalWorkflow(runtimeId, "submitAnswers", {
+          status: generate ? "completed" : session.status,
+          revision: session.revision,
+          linkedReviewId: session.linkedReviewId,
           variables: session.variables,
         });
-        return json({ session, artifacts: [] });
-      }
-      if (post && route === "/api/workflows/sessions/update") {
-        const user = store.require(req);
-        store.authorize(user, "import");
-        const body = await requestBody(req, 200_000);
-        const sessions = getWorkflowSessions();
-        const idx = sessions.findIndex((s) => s.id === body.sessionId);
-        check(idx >= 0, "Workflow session not found.", 404);
-        const existing = sessions[idx];
-        const wf = getWorkflows().find((w) => w.id === existing.workflowId);
-        check(wf, "Workflow not found.", 404);
-        const bu = getBusinessUnits().find((b) => b.id === (body.businessUnitId || existing.businessUnitId)) || null;
-        let updated = updateWorkflowSession(wf, existing, body.variables || {}, { businessUnit: bu });
-        let artifacts = [];
-        if (updated.status === "ready" && body.regenerate !== false) {
-          artifacts = await generatePacket(wf, updated);
-          updated = {
-            ...updated,
-            generatedArtifacts: artifacts.map(({ docxBase64: _b, ...meta }) => meta),
-          };
-        }
-        const nextList = sessions.map((s, i) => (i === idx ? updated : s));
-        store.writeCollection("workflow-sessions", nextList);
-        return json({ session: updated, artifacts });
-      }
-      if (post && route === "/api/workflows/sessions/push") {
-        const user = store.require(req);
-        store.authorize(user, "import");
-        const body = await requestBody(req, 65_536);
-        const sessions = getWorkflowSessions();
-        const source = sessions.find((s) => s.id === body.sessionId);
-        check(source, "Source workflow session not found.", 404);
-        const targetWf = getWorkflows().find((w) => w.id === body.targetWorkflowId);
-        check(targetWf, "Target workflow not found.", 404);
-        const bu = getBusinessUnits().find((b) => b.id === (body.businessUnitId || source.businessUnitId)) || null;
-        const pushed = pushSessionToWorkflow(source, targetWf, {
-          createdBy: user.name || "Alex Morgan",
-          businessUnit: bu,
-        });
-        store.writeCollection("workflow-sessions", [pushed, ...sessions]);
-        return json({ session: pushed });
+        return json(pushingIntake ? { session } : { session, artifacts });
       }
       const id = url.searchParams.get("id") || "sample";
       if (req.method === "GET" && documentReads.has(route)) {

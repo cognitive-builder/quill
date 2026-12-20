@@ -295,6 +295,9 @@
   padding: 5px 0 5px 6px;
   font-size: 12px;
 }
+.wsCard > button.blueText {
+  min-height: 44px;
+}
 .wsRow {
   width: 100%;
   min-height: 68px;
@@ -322,6 +325,8 @@
 }
 .wsText {
   flex: 1;
+  min-width: 0;
+  overflow-wrap: anywhere;
 }
 .wsText b,
 .wsText small,

@@ -280,7 +280,9 @@ export function computeSessionVariables(workflow, rawVars = {}, { businessUnit =
 
   // Resolve entity cross-references (e.g. primarySignatoryId -> primarySignatory object)
   for (const q of workflow.questions || []) {
-    if (q.type === "entity_ref" && q.sourceVariable && vars[q.variable]) {
+    if (q.type === "entity_ref" && q.sourceVariable) {
+      delete vars[`${q.variable}Resolved`];
+      if (!vars[q.variable]) continue;
       const list = Array.isArray(vars[q.sourceVariable]) ? vars[q.sourceVariable] : [];
       const found = list.find((item) => item?.id === vars[q.variable] || item?.fullName === vars[q.variable]);
       if (found) vars[`${q.variable}Resolved`] = found;
@@ -333,22 +335,21 @@ export function evaluateDeflection(workflow, vars, { businessUnit = null } = {})
 export function evaluateWorkflowSession(workflow, rawVars = {}, { businessUnit = null } = {}) {
   const vars = computeSessionVariables(workflow, rawVars, { businessUnit });
   const visibleQuestions = (workflow.questions || []).filter((q) => evaluateCondition(q.showIf, vars));
+  const blank = (value) => value == null || (typeof value === "string" && !value.trim());
   const missingVariables = visibleQuestions
-    .filter((q) => q.required)
     .filter((q) => {
       const val = vars[q.variable];
-      if (q.type === "repeating_item") return !Array.isArray(val) || val.length === 0;
-      return val === undefined || val === null || val === "";
+      if (q.type !== "repeating_item") return q.required && blank(val);
+      if (!Array.isArray(val) || !val.length) return q.required;
+      return Array.isArray(q.attributes) &&
+        val.some((item) => q.attributes.some((attr) => attr.required && blank(item?.[attr.variable])));
     })
     .map((q) => q.variable);
 
   const deflection = evaluateDeflection(workflow, vars, { businessUnit });
-  const status =
-    deflection.action === "kickout_to_review_desk"
-      ? "kicked_out"
-      : missingVariables.length === 0
-        ? "ready"
-        : "in_progress";
+  const status = missingVariables.length
+    ? "in_progress"
+    : deflection.action === "kickout_to_review_desk" ? "kicked_out" : "ready";
 
   return {
     variables: vars,
@@ -359,21 +360,33 @@ export function evaluateWorkflowSession(workflow, rawVars = {}, { businessUnit =
   };
 }
 
-export function createWorkflowSession(workflow, partialVars = {}, { id, createdBy = "Alex Morgan", businessUnit = null } = {}) {
-  const sessionId = id || `wfs-${randomUUID().slice(0, 10)}`;
-  const evaluated = evaluateWorkflowSession(workflow, partialVars, { businessUnit });
+function sessionAnswers(workflow, id, answers, { businessUnit, draft }) {
+  const input = { ...answers };
+  const businessUnitId = businessUnit === undefined
+    ? input.businessUnitId ?? input.buId ?? workflow.businessUnitId ?? null
+    : businessUnit?.id ?? null;
+  if (businessUnitId || "businessUnitId" in input) input.businessUnitId = businessUnitId;
+  if ("buId" in input) input.buId = businessUnitId;
+  const { status, variables, missingVariables, deflection } = evaluateWorkflowSession(workflow, input, { businessUnit });
+  return {
+    businessUnitId,
+    status: draft ? "in_progress" : status,
+    variables,
+    missingVariables,
+    deflection,
+    continuationUrl: `/?view=intake&workflow=${encodeURIComponent(workflow.id)}&session=${encodeURIComponent(id)}`,
+    generatedArtifacts: [],
+  };
+}
+
+export function createWorkflowSession(workflow, partialVars = {}, { id, createdBy = "Alex Morgan", businessUnit, draft } = {}) {
+  const sessionId = id || `wfs-${randomUUID()}`;
   const now = new Date().toISOString();
   return {
     id: sessionId,
     workflowId: workflow.id,
     workflowName: workflow.name,
-    businessUnitId: businessUnit?.id || workflow.businessUnitId || null,
-    status: evaluated.status,
-    variables: evaluated.variables,
-    missingVariables: evaluated.missingVariables,
-    deflection: evaluated.deflection,
-    continuationUrl: `/?workflow=${encodeURIComponent(workflow.id)}&session=${encodeURIComponent(sessionId)}`,
-    generatedArtifacts: [],
+    ...sessionAnswers(workflow, sessionId, partialVars, { businessUnit, draft }),
     linkedReviewId: null,
     revision: 1,
     createdBy,
@@ -382,29 +395,50 @@ export function createWorkflowSession(workflow, partialVars = {}, { id, createdB
   };
 }
 
-export function updateWorkflowSession(workflow, session, patchVars = {}, { businessUnit = null } = {}) {
-  const merged = { ...(session.variables || {}), ...(patchVars || {}) };
-  const evaluated = evaluateWorkflowSession(workflow, merged, { businessUnit });
+// HTTP requests supply the current registry entry. Standalone edits/copies
+// without a registry can still use the policy from the last evaluation.
+function savedUnit(session) {
+  const { buDeflectionThresholdUsd, buEscalationValueUsd } = session?.variables || {};
+  if (!session?.businessUnitId || buDeflectionThresholdUsd == null || buEscalationValueUsd == null) return;
+  return {
+    id: session.businessUnitId,
+    policyOverrides: {
+      paperDeflectionThresholdUsd: buDeflectionThresholdUsd,
+      earlyEscalationValueUsd: buEscalationValueUsd,
+    },
+  };
+}
+
+export function updateWorkflowSession(workflow, session, patchVars = {}, { businessUnit, draft, expectedRevision } = {}) {
+  if (workflow.id !== session.workflowId) fail("The saved intake belongs to a different workflow.", 409);
+  if (expectedRevision !== undefined && expectedRevision !== session.revision)
+    fail("This intake has changed. Reload the saved intake before continuing.", 409);
+  if (session.linkedReviewId) fail("This intake already has a linked review. Open it or reuse the details.", 409);
+  const merged = { ...session.variables, ...patchVars };
+  if (!merged.businessUnitId && session.businessUnitId) merged.businessUnitId = session.businessUnitId;
+  if (businessUnit === undefined && merged.businessUnitId === session.businessUnitId) businessUnit = savedUnit(session);
   return {
     ...session,
-    status: evaluated.status,
-    variables: evaluated.variables,
-    missingVariables: evaluated.missingVariables,
-    deflection: evaluated.deflection,
+    ...sessionAnswers(workflow, session.id, merged, { businessUnit, draft }),
     revision: (session.revision || 1) + 1,
     updatedAt: new Date().toISOString(),
   };
 }
 
-export function pushSessionToWorkflow(sourceSession, targetWorkflow, { createdBy = "Alex Morgan", businessUnit = null } = {}) {
+export function pushSessionToWorkflow(sourceSession, targetWorkflow, { createdBy = "Alex Morgan", businessUnit } = {}) {
   const targetVarNames = new Set((targetWorkflow.questions || []).map((q) => q.variable));
   const carried = {};
   for (const [key, val] of Object.entries(sourceSession?.variables || {})) {
+    // An unfinished order's computed subtotal (including zero) is not an answer.
+    if (key === "contractValueUsd" && sourceSession.missingVariables?.includes("lineItems")) continue;
     if (targetVarNames.has(key) || ["counterpartyName", "effectiveDate", "governingLaw", "signatories", "businessUnitId"].includes(key)) {
       carried[key] = structuredClone(val);
     }
   }
-  const next = createWorkflowSession(targetWorkflow, carried, { createdBy, businessUnit });
+  if (sourceSession?.businessUnitId) carried.businessUnitId = sourceSession.businessUnitId;
+  if (businessUnit === undefined) businessUnit = savedUnit(sourceSession);
+  // A copy is a pre-fill, not permission to submit even when every answer matched.
+  const next = createWorkflowSession(targetWorkflow, carried, { createdBy, businessUnit, draft: true });
   return {
     ...next,
     pushedFromSessionId: sourceSession?.id || null,

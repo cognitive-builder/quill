@@ -33,6 +33,153 @@ const noOverflow = async (page) =>
     "Horizontal overflow",
   );
 
+async function post(path, body) {
+  const res = await fetch(`${origin}/api/${path}`, {
+    method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body),
+  });
+  const data = await res.json();
+  assert.ok(res.ok, `${path}: ${data.error || res.status}`);
+  return data;
+}
+
+async function checkMixedReturn(page) {
+  const clauses = [
+    { id: "p1", kind: "p", text: "Consent is required within 15 days." },
+    { id: "p2", kind: "p", text: "Fees are $50 due in 15 days." },
+  ];
+  const action = (doc, fields) => post(`action?id=${doc?.id || "sample"}`, {
+    author: "Review lead", action: { expectedRevision: doc?.revision, ...fields },
+  });
+  const imported = await action(null, { type: "import", doc: { title: "Mixed edits", clauses } });
+  const sent = await action(imported, { type: "round", name: "Counsel terms", mode: "redline" });
+  const before = "Fees are $75 due in 15 days.";
+  const returned = await action(sent, {
+    type: "return", roundId: sent.rounds.at(-1).id, name: "Business terms · reply with partial Word tracking.docx",
+    doc: {
+      clauses: [{ ...clauses[0], text: "Consent is required within 30 days." }, { ...clauses[1], text: before }],
+      changes: [{ clauseId: "p2", author: "Vendor", status: "tracked", before, after: "Fees are $75 due in 10 days." }],
+    },
+  });
+  const issues = returned.rounds.at(-1).returns.at(-1).issues;
+  const mixed = issues.find((item) => item.tracking === "Mixed");
+  assert.ok(mixed);
+  const portfolio = await (await fetch(`${origin}/api/portfolio`)).json();
+  const target = portfolio.horizon.urgent.flatMap((entry) => entry.affected)
+    .find((item) => item.docId === returned.id && item.task === "hidden_redline");
+  assert.equal(target.sourceId, mixed.id);
+  await page.goto(`${origin}/?id=${target.docId}&panel=rounds&issue=${target.sourceId}`);
+  await visible(dialog(page).getByRole("button", { pressed: true }).filter({ hasText: "Mixed" }));
+  await page.setViewportSize({ width: 390, height: 844 });
+  await page.reload();
+  const modal = dialog(page);
+  await visible(modal.getByText(/2 unresolved hidden · 0 unresolved tracked/));
+  const picker = modal.getByLabel("Returned issue", { exact: true });
+  assert.equal(await picker.inputValue(), mixed.id);
+  const other = issues.find((item) => item.tracking === "Untracked");
+  await picker.selectOption(other.id);
+  assert.equal(new URL(page.url()).searchParams.get("issue"), other.id);
+  await picker.selectOption(mixed.id);
+  await page.reload();
+  await visible(modal.getByText(/Word base: Fees are \$75/));
+  assert.ok(await modal.evaluate((el) => el.scrollWidth <= el.clientWidth), "Mixed review overflow");
+  for (const name of ["Accept", "Counter", "Escalate"]) {
+    assert.ok(await button(modal, name).evaluate((el) => {
+      const box = el.getBoundingClientRect();
+      return box.height >= 44 && el.contains(document.elementFromPoint(box.x + box.width / 2, box.y + box.height / 2));
+    }), `${name} must be reachable on a phone before scrolling`);
+  }
+  await click(modal, "Counter");
+  await modal.getByLabel("Decision rationale").fill("Retain both sent terms.");
+  await click(modal, "Track counter");
+  await visible(modal.getByText(/1 unresolved hidden · 0 unresolved tracked/));
+  await visible(modal.getByText(/1 countered/));
+  await page.reload();
+  await visible(modal.getByText(/1 countered/));
+  await visible(modal.getByText(/This decision is recorded/));
+  assert.equal(await button(modal, "Accept").count(), 0);
+  await noOverflow(page);
+  console.log("Mixed Word and silent edits, phone controls, saved counter and remaining count ✓");
+  return returned.id;
+}
+
+async function checkReviewExceptions(page, mixedId) {
+  await page.goto(origin);
+  const ref = `Matter ${mixedId.slice(0, 8)}`;
+  for (const title of ["Recent contracts", "Returned drafts"]) {
+    const section = page.locator("section.wsCard").filter({ has: page.getByRole("heading", { name: title }) });
+    await visible(section.getByText(ref, { exact: false }));
+  }
+  await page.goto(`${origin}/?view=assistant`);
+  await click(page.locator(".aqScopes"), "Portfolio");
+  await page.getByLabel("Question for Quill").fill("Which contracts renew automatically?");
+  await click(page, "Send question");
+  const review = page.locator(".aqTurn").last().locator(".reviewExceptions");
+  await review.locator("summary").click();
+  const rows = review.getByRole("button");
+  assert.ok((await rows.count()) >= 2);
+  assert.ok(await rows.evaluateAll((buttons) => buttons.every((btn) =>
+    [...btn.querySelectorAll("span, small")].every((el) =>
+      !el.clientWidth || (el.scrollWidth <= el.clientWidth && el.scrollHeight <= el.clientHeight)))));
+  await noOverflow(page);
+  await rows.filter({ hasText: ref }).click();
+  await page.waitForURL((url) => url.searchParams.get("id") === mixedId);
+  console.log("Same-title labels, unclipped renewal exceptions and direct links to unresolved contracts ✓");
+}
+
+async function checkIntake(page) {
+  const workflowId = "wf-mutual-nda";
+  const businessUnitId = "bu-assessment-platforms";
+  const answers = { counterpartyName: "Field & Garden", governingLaw: "Delaware", confidentialityYears: 4 };
+  const sessions = async () => (await fetch(`${origin}/api/workflows/sessions`)).json();
+  const before = await sessions();
+  const { session } = await post("workflows/sessions", {
+    workflowId, businessUnitId, variables: answers, draft: true,
+  });
+  const legacy = `${origin}/?workflow=${workflowId}&session=${session.id}`;
+  await page.goto(legacy);
+  await heading(page, "Saved intake");
+  const form = page.locator(".wpIntake");
+  assert.equal(await form.getByLabel("Business unit").inputValue(), businessUnitId);
+  assert.equal(await form.getByLabel("Counterparty legal name").inputValue(), answers.counterpartyName);
+  assert.equal(await form.getByLabel("Governing law").inputValue(), "Delaware");
+  for (const name of ["Business purpose", "Effective date", "Full name"]) {
+    assert.equal(await form.getByLabel(name).inputValue(), "", `${name} cannot be invented`);
+  }
+  await form.getByLabel("Business purpose").fill("Joint planning");
+  await click(form, "Save draft");
+  await visible(form.getByText(/Revision 2/));
+  const savedUrl = new URL(page.url());
+  assert.equal(savedUrl.searchParams.get("session"), session.id);
+  assert.equal(savedUrl.searchParams.get("view"), "intake");
+  await page.reload();
+  await heading(page, "Saved intake");
+  assert.equal(await form.getByLabel("Business purpose").inputValue(), "Joint planning");
+  await form.getByLabel("Effective date").fill("2027-03-12");
+  await form.getByLabel("Full name").fill("Robin Hart");
+  await form.getByLabel("Title", { exact: true }).fill("General Counsel");
+  await form.getByLabel("Email").fill("rh@example.test");
+  await click(form, "Submit and create review");
+  await heading(page, "Completed intake");
+  await page.goto(legacy);
+  await visible(button(form, "Open linked review"));
+  assert.equal(await button(form, "Submit and create review").count(), 0);
+  assert.equal(await form.locator("input:enabled,select:enabled,textarea:enabled").count(), 0);
+  const after = await sessions();
+  assert.equal(after.length, before.length + 1);
+  const completed = after.find((item) => item.id === session.id);
+  assert.ok(completed.linkedReviewId);
+  const doc = await (await fetch(`${origin}/api/doc?id=${completed.linkedReviewId}`)).json();
+  assert.match(doc.title, /Field & Garden/);
+  assert.notEqual(doc.dealVariables.contractValueUsd, 0, "A missing NDA fee is not zero");
+  await click(form, "Open linked review");
+  await page.waitForURL((url) => url.searchParams.get("id") === completed.linkedReviewId);
+  await visible(page.locator(".desk .stage").getByText(/Joint planning/).first());
+  await page.goto(`${legacy}-missing`);
+  await visible(page.getByText(/Saved intake not found/));
+  assert.equal(await form.count(), 0);
+  console.log("Legacy and canonical links resume the same intake and lead to a single generated review ✓");
+}
+
 // Playwright considers offscreen headings visible. Count the titles actually
 // readable inside the scrollable list before any keyboard or pointer action.
 async function checkIssues(page, minimum) {
@@ -74,11 +221,16 @@ try {
     await visible(priorities.first());
     const affected = returned.flatMap((entry) => entry.affected);
     const leading = await priorities.first().innerText();
-    const source = affected.find((item) => leading.includes(item.title));
-    assert.ok(source, `Expected hidden change first, found ${leading}`);
+    const [source] = affected;
+    assert.ok(leading.includes(source.title), `Expected ${source.title} first, found ${leading}`);
+    const expand = button(a, /^Show all \d+ priorities$/);
+    if (await expand.count()) await expand.click();
+    const ids = await priorities.evaluateAll((buttons) => buttons.map((el) => el.dataset.matterId));
+    assert.deepEqual(ids.slice(0, affected.length).sort(), affected.map((row) => row.docId).sort());
     await priorities.first().click();
     await visible(dialog(a).getByRole("button", { pressed: true }).filter({ hasText: /Untracked|Mixed/ }));
     assert.equal(new URL(a.url()).searchParams.get("issue"), source.sourceId);
+    assert.equal(new URL(a.url()).searchParams.get("id"), source.docId);
     await a.goBack();
     await visible(a.locator(".wsBrief"));
   }
@@ -118,6 +270,15 @@ try {
     await visible(exact.locator("details[open]"));
     await a.reload();
     await visible(exact);
+    await a.setViewportSize({ width: 390, height: 844 });
+    assert.ok(await exact.evaluate((el) => {
+      const text = el.firstElementChild.getBoundingClientRect();
+      return text.width > el.clientWidth * 0.85 && el.querySelector("summary").getBoundingClientRect().height >= 44 &&
+        [...el.querySelectorAll(":scope > button")].every((btn) =>
+        btn.getBoundingClientRect().height >= 44 && btn.getBoundingClientRect().top >= text.bottom);
+    }), "Obligation actions must fit below the source on phones");
+    await noOverflow(a);
+    await a.setViewportSize({ width: 1440, height: 900 });
     await click(a, "Show all obligations");
     await visible(a.locator("[data-obligation-id]").nth(1));
     await a.goBack();
@@ -491,6 +652,9 @@ try {
   await noOverflow(b);
   await click(dialog(b), "Close");
   console.log("Mobile review panel ✓");
+  await checkIntake(a);
+  const mixedId = await checkMixedReturn(a);
+  await checkReviewExceptions(a, mixedId);
   assert.deepEqual(errors, []);
 } finally {
   await browser.close();

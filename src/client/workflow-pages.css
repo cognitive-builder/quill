@@ -222,6 +222,22 @@
 .workflowPage .wpIntake .wpFull {
   grid-column: 1 / -1;
 }
+.workflowPage .wpAnswers {
+  margin: 0;
+}
+.workflowPage .wpAnswers > div {
+  border-top: 1px solid var(--line);
+  padding-top: 12px;
+}
+.workflowPage .wpAnswers dt {
+  color: var(--muted);
+  font-size: 12px;
+}
+.workflowPage .wpAnswers dd {
+  margin: 4px 0 0;
+  font-weight: 560;
+  white-space: pre-wrap;
+}
 .workflowPage .wpResult {
   display: flex;
   flex-direction: column;

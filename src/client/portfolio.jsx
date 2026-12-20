@@ -13,7 +13,7 @@ import {
 } from "lucide-react";
 import { response, useDesk } from "./ui.jsx";
 import { taskRoute } from "./navigation.js";
-import { riskBand, valueSourceLabel } from "./insights-data.js";
+import { matterReference, riskBand, valueSourceLabel } from "./insights-data.js";
 import { riskLayout } from "./risk-layout.js";
 import ReviewExceptions from "./review-exceptions.jsx";
 import "./portfolio.css";
@@ -66,7 +66,7 @@ function UrgentIssue({ issue }) {
       <div className="pfSummary">
         <strong>{contract.title}</strong>
         <div className="clmSub">{contract.summary}</div>
-        {issue.count > 1 && <div className="clmSub">{contractDetail(contract)}</div>}
+        <div className="clmSub" title={contract.docId}>{matterReference(contract)}</div>
         {contract.reason && (
           <details>
             <summary>Why this approval?</summary>

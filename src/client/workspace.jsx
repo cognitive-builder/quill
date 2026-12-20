@@ -282,8 +282,6 @@ function Home() {
   const items = workItems(docs);
   const pending = items.filter((i) => i.type === "approval");
   const returned = recent.filter((d) => d.hasReturn);
-  const titles = new Map();
-  for (const d of docs) titles.set(d.title, (titles.get(d.title) || 0) + 1);
   const priorities = homePriorities(items, name).map((item) => {
     const approval = item.type === "approval";
     const obligation = item.type === "obligation";
@@ -291,7 +289,7 @@ function Home() {
     const { title, docId } = item.doc;
     const ref = matterReference(item.doc);
     return {
-      id: docId, title, detail: titles.get(title) > 1 ? `${ref} · ${item.title}` : item.title, target: item.target,
+      id: docId, title, detail: `${ref} · ${item.title}`, target: item.target,
       tag: hidden ? "Returned" : item.overdue ? "Overdue" : approval ? "Approval" : obligation ? "Deadline" : "Review",
       icon: hidden ? CircleAlert : approval ? CheckCheck : obligation ? CalendarClock : FileText,
       tone: hidden || item.overdue ? "red" : approval || obligation ? "amber" : "blue",
@@ -361,6 +359,7 @@ function Home() {
             <button
               key={id}
               className="wsRow"
+              data-matter-id={id}
               onClick={() => navigate(...target)}
             >
               <span className={`wsGlyph ${tone}`}>
@@ -409,7 +408,7 @@ function Home() {
               <span className="wsText">
                 <b>{d.title}</b>
                 <small>
-                  {d.owner || "Unassigned"} · v{d.revision} · {date(d.updatedAt || d.createdAt)}
+                  {matterReference({ ...d, docId: d.id })} · {d.owner || "Unassigned"} · v{d.revision} · {date(d.updatedAt || d.createdAt)}
                 </small>
               </span>
               <span className="wsTag">{words(points.get(d.id)?.lifecycleState)}</span>
@@ -427,7 +426,7 @@ function Home() {
               </span>
               <span className="wsText">
                 <b>{d.title}</b>
-                <small>{d.round}</small>
+                <small>{matterReference({ ...d, docId: d.id })} · {d.round}</small>
               </span>
               <ChevronRight />
             </button>

@@ -20,8 +20,11 @@ export default function ReviewExceptions({ coverage, keepConversation = false })
           title={item.docId}
           onClick={() => openDoc(item.docId, null, { keepConversation })}
         >
-          <span>{item.title} <ArrowUpRight /></span>
-          <small>{matterReference(item)} · {item.reason}</small>
+          <span><span>{item.title}</span><ArrowUpRight size={15} /></span>
+          <small>
+            {!item.title.endsWith(item.docId.slice(0, 8)) && `${matterReference(item)} · `}
+            {item.reason}
+          </small>
         </button>
       ))}
     </details>
