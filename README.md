@@ -65,6 +65,14 @@ QUILL_DATA="$(mktemp -d)" QUILL_DEMO=1 PORT=4180 node server.js
 
 `QUILL_DEMO=0` keeps the single review sample. Custom folders only receive the portfolio fixture if explicitly enabled. Protected workspaces never receive the portfolio fixture.
 
+### Ask Quill
+
+Open **Ask Quill** from the sidebar for the full conversation, or from the top bar / Review Desk for the assistant panel. Scope a question to a document, a clause or selection, the portfolio, or a linked project attachment. Open a citation to inspect its wording. Actions require an explicit click; asking a question does not edit a contract. History stores up to 20 conversations of 20 turns per protected account, including questions, answers and quoted sources. The unprotected demo has one shared history. Delete a conversation from history to remove it.
+
+To use OpenAI, inject `OPENAI_API_KEY` into the **server process**, then restart Quill. The key uses `https://api.openai.com/v1/chat/completions` and is never sent to a custom gateway. To use another provider set **both** `QUILL_AI_ENDPOINT` and `QUILL_AI_KEY`. `QUILL_AI_MODEL` defaults to `gpt-5.4`. Node does not load `.env` automatically; for local development `node --env-file=.env server.js` reads a private ignored file. Never put credentials in the client or in Git.
+
+Review the model and opt in as an owner from Ask Quill before using AI. “Configured” describes server configuration, not a successful provider call. Opt-in also applies to other AI-assisted features, including first pass. Only use material you are authorized to share with that provider. Without credentials or consent, local retrieval remains available.
+
 **Protected workspace** (optional):
 
 ```sh
@@ -125,7 +133,7 @@ Stated clearly so expectations stay accurate:
 - **Negotiation turns** — Summarize redlines on the current tracked set or a returned round. Playbook redline review recommends Accept, Reject, or Revise and never applies those decisions automatically. Uncovered or `nativeOnly` redlines are listed with no action. Missing playbook terms can be inserted as proposals. Clause rewrite is a proposal. Counterparty comment drafts exclude Internal thread text.
 - **Matter projects** — A project stores standing instructions and TXT/DOCX attachments under this workspace folder. Word and the web desk open the same project for a review. First-pass findings can cite an attachment when the quote matches that file. With AI off, projects stay readable and review falls back to the deterministic rules.
 - **Workspace precedent** — Lookup searches accepted clauses in other matters in this data folder only. Results are labeled **Workspace precedent**. Quill does not ship a market corpus and does not label these results as market or industry standard.
-- **AI operator controls** — Owners can turn cited AI on or off, see provider status and prompt version, and read a metadata-only usage log (actor, action, review id, provider, prompt version). Questions and contract text are not stored. Turning AI off leaves the deterministic desk intact.
+- **AI operator controls** — Owners can turn cited AI on or off, see provider status and prompt version, and read a metadata-only usage log (actor, action, review id, provider, prompt version). The usage log is separate from saved Ask Quill conversations. Turning AI off leaves the deterministic desk intact.
 - **Eval harness** — Frozen fixtures and a local scorer report citation validity, occupancy, and abstention. The runner uses the fake provider only. Quill publishes no accuracy score from this kit. Counsel review is required before any public quality statement.
 - **Network** — The server binds to IPv4 loopback only. Demo mode stores plain JSON under `quill-demo-v2/` without authentication. Protected mode adds accounts, HttpOnly sessions, AES-256-GCM at rest, retention, and an activity log; see [docs/ACCESS.md](docs/ACCESS.md). All workspace members can read all matters and internal notes. This is a local deployment model, not a reviewed production security boundary. Use synthetic data only.
 - **DOCX fidelity** — Import covers main-body text, common headings/numbering, paragraph-level text revisions, and comments. Export rebuilds a new package; it is not layout-preserving. Tables and other complex content are routed to Word rather than flattened unsafely. Verify in Word before sharing. Limits include 20 MB compressed, 3,000 paragraphs, and 100,000 characters per paragraph (plus additional XML/review size caps). Prefer small, unencrypted files.

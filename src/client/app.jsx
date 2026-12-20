@@ -33,6 +33,7 @@ import {
 import { Context, useDesk, Avatar, Menu, Icon, Diff, headingFor, word, openChange, response } from "./ui.jsx";
 import { useNavigation } from "./navigation.js";
 import { Workspace, Sidebar } from "./workspace.jsx";
+import Assistant from "./assistant.jsx";
 import Review from "./panel.jsx";
 import Dialogs from "./dialogs.jsx";
 import { readDocx } from "../domain/docx.js";
@@ -94,6 +95,7 @@ function App({ role = "owner", protectedMode = false, name: login, manageAccess 
   const { route, navigate } = useNavigation(close, current);
   const [navOpen, setNavOpen] = useState(false);
   const [assistantOpen, setAssistantOpen] = useState(false);
+  const [assistantThread, setAssistantThread] = useState("");
   const reviewing = !word && route.view === "review";
   const requestedId = word ? id : route.id || id;
   function toast(message) {
@@ -223,6 +225,9 @@ function App({ role = "owner", protectedMode = false, name: login, manageAccess 
     return () => controller.abort();
   }, [requestedId]);
   useEffect(() => {
+    if (reviewing && route.panel === "rounds" && doc?.id === requestedId) show({ type: "rounds" });
+  }, [route, doc?.id]);
+  useEffect(() => {
     if (!reviewing || !route.clause || doc?.id !== requestedId) return;
     const clause = doc.clauses.find((c) => c.id === route.clause);
     if (!clause) return toast("This clause is no longer available.");
@@ -343,6 +348,7 @@ function App({ role = "owner", protectedMode = false, name: login, manageAccess 
   async function openDoc(docId, citation) {
     if (bridge.current) return toast("Disconnect Word before switching documents.");
     if (!word) {
+      setAssistantOpen(false);
       citationRef.current = citation?.quote ? { ...citation, docId } : null;
       navigate("review", { id: docId, clause: citation?.clauseId });
       return;
@@ -370,7 +376,9 @@ function App({ role = "owner", protectedMode = false, name: login, manageAccess 
     setNavOpen,
     assistantOpen,
     setAssistantOpen,
-    ask: () => navigate("assistant"),
+    assistantThread,
+    setAssistantThread,
+    ask: () => setAssistantOpen(!assistantOpen),
     act,
     name,
     setName,
@@ -484,6 +492,7 @@ function App({ role = "owner", protectedMode = false, name: login, manageAccess 
       ) : (
         <Workspace />
       )}
+      {!word && route.view !== "assistant" && assistantOpen && <Assistant panel />}
       {modal && <Dialogs key={modal.type} />}
       {notice && !modal && (
         <div className="toast" role="status">

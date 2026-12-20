@@ -7,6 +7,7 @@ import { createInterface } from "node:readline/promises";
 import { randomUUID } from "node:crypto";
 import { check, Workspace } from "./access.js";
 import { seedDemoWorkspace } from "./demo.js";
+import { assistant, forgetAssistantDocument } from "./assistant.js";
 import { create, view, update } from "./state.js";
 import { assistBrief } from "../domain/brief.js";
 import { checkConsistency } from "../domain/consistency.js";
@@ -274,6 +275,7 @@ export function createHandler(options) {
     check(store.has(id), "Document not found", 404);
     const file = store.docFile(id);
     store.unlinkReview(id);
+    forgetAssistantDocument(store, id);
     if (id === "sample") store.write(file, sample());
     else fs.unlinkSync(path.join(store.folder, file));
     store.log(owner, owner ? "Deleted review" : "Retention expired", id);
@@ -403,6 +405,16 @@ export function createHandler(options) {
         return json({ ok: true, reviewId: doc.id, stepId: step.id, decision, remainingOpen: remaining, approvals: nextApprovals });
       }
       const actor = store.require(req);
+      if (route === "/api/assistant" && (post || req.method === "GET")) {
+        const body = post ? await requestBody(req, 65_536) : null;
+        const authorize = () => {
+          const current = store.require(req);
+          check(current.username === actor.username, "Sign in again.", 401);
+          return current;
+        };
+        authorize();
+        return json(await assistant({ store, actor, body, provider, timeoutMs, secrets, rememberUsage, authorize }));
+      }
       // Layer 6: Native Streamable HTTP Model Context Protocol (MCP) endpoint
       // Accepts both /api/mcp (receives Path=/api protected-mode cookies) and /mcp
       if (post && (route === "/mcp" || route === "/api/mcp")) {

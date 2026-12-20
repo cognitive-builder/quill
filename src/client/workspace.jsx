@@ -34,6 +34,7 @@ import {
 import { Avatar, Icon, response, useDesk } from "./ui.jsx";
 import { locationFor, pageParams } from "./navigation.js";
 import { Contracts, Dashboard, MyWork } from "./insights.jsx";
+import Assistant from "./assistant.jsx";
 import Portfolio from "./portfolio.jsx";
 import Operations from "./operations.jsx";
 import Governance from "./governance.jsx";
@@ -45,7 +46,7 @@ const groups = [
     [
       ["home", "Home", House, Home],
       ["dashboard", "Dashboard", LayoutDashboard, Dashboard],
-      ["assistant", "Ask Quill", Sparkles, Portfolio],
+      ["assistant", "Ask Quill", Sparkles, Assistant],
       ["work", "My Work", ListChecks, MyWork],
     ],
   ],
@@ -364,7 +365,7 @@ function Home() {
         {[
           [horizon.urgent.length, "Urgent items", "portfolio", { tab: "risk" }],
           [pending.length, "Pending approvals", "approvals"],
-          [horizon.waitingCounterparty.length, "With counterparties", "work"],
+        [horizon.waitingCounterparty.length, "With counterparties", "work", { scope: "all", stage: "counterparty_review" }],
           [renewals.length, "Open renewals", "obligations"],
         ].map(([value, title, view, params]) => (
           <button key={title} onClick={() => navigate(view, params)}>
@@ -436,7 +437,7 @@ function Home() {
         </Section>
         <Section title="Returned drafts" view="contracts">
           {returned.slice(0, 5).map((d) => (
-            <button key={d.id} className="wsRow" onClick={() => openDoc(d.id)}>
+            <button key={d.id} className="wsRow" onClick={() => navigate("review", { id:d.id, panel:"rounds" })}>
               <span className="wsGlyph blue">
                 <GitCompareArrows />
               </span>
@@ -516,18 +517,29 @@ function Playbooks() {
 }
 
 function Administration() {
-  const { manageAccess, protectedMode, role, show } = useDesk();
+  const { manageAccess, protectedMode, role, show, navigate } = useDesk();
+  const [data, waiting] = useResources("/api/ai");
+  const ai = data?.[0];
   return (
     <div className="clmWrap">
       <div className="wsCard">
         <button className="wsRow" onClick={manageAccess}>
           <Users />
           <span className="wsText">
-            <b>Workspace access &amp; AI</b>
+            <b>Workspace access</b>
             <small>{protectedMode ? `Protected workspace · ${role}` : "Local demo · unprotected"}</small>
           </span>
           <ChevronRight />
         </button>
+        {ai ? <button className="wsRow" onClick={() => navigate("assistant")}>
+          <Sparkles />
+          <span className="wsText">
+            <b>Ask Quill</b>
+            <small>{ai.provider === "none" ? "Local citations · no provider configured" :
+              `${ai.service || "Local test provider"}${ai.model ? ` · ${ai.model}` : ""} · ${ai.enabled ? "enabled" : "off"}`}</small>
+          </span>
+          <ChevronRight />
+        </button> : waiting}
         <button className="wsRow" onClick={() => show({ type: "word" })}>
           <ClipboardList />
           <span className="wsText">
