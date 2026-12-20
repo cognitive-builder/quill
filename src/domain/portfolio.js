@@ -125,7 +125,8 @@ export function buildHorizonBrief(docs = [], { now = new Date() } = {}) {
       }
     }
 
-    if (state === "executed") {
+    const terminal = state === "active" || state === "cancelled" || state === "terminated" || state === "expired" || state === "archived";
+    if (state === "signature" || state === "executed") {
       readyToActivate.push({
         docId: doc.id,
         title: doc.title || doc.matter || doc.id,
@@ -138,7 +139,7 @@ export function buildHorizonBrief(docs = [], { now = new Date() } = {}) {
         state,
         contractValueUsd: metrics.contractValueUsd || 0,
       });
-    } else if (state !== "active" && state !== "archived") {
+    } else if (!terminal) {
       waitingInternal.push({
         docId: doc.id,
         title: doc.title || doc.matter || doc.id,

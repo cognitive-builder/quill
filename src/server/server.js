@@ -69,6 +69,10 @@ import {
   upsertCounterpartyProfile,
 } from "../domain/memory.js";
 import { runDealDeskCopilot } from "../domain/agent.js";
+import { extractObligations, scheduleRenewalWatch } from "../domain/obligations.js";
+import { appendProvenanceEntry, createProvenanceLedger } from "../domain/provenance.js";
+import { dispatchWebhookEvent, handleV1Api } from "./api.js";
+import { createMcpServer } from "./mcp.js";
 import {
   applyProjectSettings,
   PROJECT_LIMITS,
@@ -178,6 +182,34 @@ export function createHandler(options) {
   const getFamilies = () => store.readCollection("families", []);
   const getMemory = () =>
     store.readCollection("memory", () => store.writeCollection("memory", createMemoryStore()));
+  const getObligations = () => store.readCollection("obligations", []);
+  const getProvenance = () =>
+    store.readCollection("provenance", () => store.writeCollection("provenance", createProvenanceLedger()));
+  const getWebhooks = () => store.readCollection("webhooks", []);
+  const getWebhookDeliveries = () => store.readCollection("webhook-deliveries", []);
+  const recordProvenance = (entry) => {
+    const next = appendProvenanceEntry(getProvenance(), entry);
+    store.writeCollection("provenance", next);
+    return next;
+  };
+  const emitWebhook = async (eventType, data) => {
+    const subs = getWebhooks();
+    if (!subs.length) return [];
+    const deliveries = await dispatchWebhookEvent(subs, eventType, data, {
+      deliver: options.webhookDeliver || null,
+    });
+    if (deliveries.length) {
+      const prev = getWebhookDeliveries();
+      store.writeCollection("webhook-deliveries", [...prev.slice(-200), ...deliveries]);
+    }
+    return deliveries;
+  };
+  const mcpServer = createMcpServer({
+    store,
+    getWorkflows,
+    getProvenance,
+    recordProvenance,
+  });
   const provider = resolveProvider(env, options.ai?.provider);
   const rawTimeout = Number(env.QUILL_AI_TIMEOUT_MS);
   const timeoutMs =
@@ -270,7 +302,7 @@ export function createHandler(options) {
         return json({ error: "Open on localhost" }, 403);
       const url = new URL(req.url, "http://localhost");
       const route = url.pathname;
-      if (!route.startsWith("/api/")) {
+      if (!route.startsWith("/api/") && route !== "/mcp") {
         if (route !== "/word.html") res.setHeader("X-Frame-Options", "SAMEORIGIN");
         const target = route === "/" ? "index.html" : route.slice(1);
         if (!/^[\w.-]+\.(html|js|css|woff2?|png|svg|xml)$/.test(target) || !fs.existsSync(`dist/${target}`))
@@ -333,6 +365,43 @@ export function createHandler(options) {
         return json({ ok: true, reviewId: doc.id, stepId: step.id, decision, remainingOpen: remaining, approvals: nextApprovals });
       }
       const actor = store.require(req);
+      // Layer 6: Native Streamable HTTP Model Context Protocol (MCP) endpoint
+      if (post && route === "/mcp") {
+        const body = await requestBody(req, 262_144);
+        const rpcResponse = await mcpServer.handleJsonRpc(body);
+        if (!rpcResponse) {
+          res.writeHead(204);
+          return res.end();
+        }
+        return json(rpcResponse);
+      }
+      // Layer 6: Versioned /api/v1/* REST API, Obligations, Legal Ops ROI, Provenance & Webhooks
+      if (route.startsWith("/api/v1/")) {
+        const handled = await handleV1Api({
+          req,
+          res,
+          url,
+          route,
+          post,
+          actor,
+          store,
+          requestBody,
+          check,
+          json,
+          workflowRuntime,
+          getBusinessUnits,
+          getVendors,
+          getWorkflowSessions,
+          getMemory,
+          getObligations,
+          getProvenance,
+          getWebhooks,
+          getWebhookDeliveries,
+          emitWebhook,
+          recordProvenance,
+        });
+        if (handled !== null) return handled;
+      }
       if (route === "/api/ai") {
         if (post) {
           const owner = store.require(req, store.protectedMode);
@@ -461,8 +530,9 @@ export function createHandler(options) {
         check(wf, "Workflow not found.", 404);
         const bus = getBusinessUnits();
         const vendors = getVendors();
-        const bu = bus.find((b) => b.id === (body.businessUnitId || body.variables?.businessUnitId || wf.businessUnitId)) || null;
-        let session = createWorkflowSession(wf, body.variables || {}, {
+        const inputVars = body.variables || body.answers || {};
+        const bu = bus.find((b) => b.id === (body.businessUnitId || inputVars.businessUnitId || inputVars.buId || wf.businessUnitId)) || null;
+        let session = createWorkflowSession(wf, inputVars, {
           createdBy: user.name || body.author || "Alex Morgan",
           businessUnit: bu,
         });
@@ -1012,6 +1082,15 @@ export function createHandler(options) {
             : null,
         });
         store.log(actor, `Copilot query (${result.mode})`, doc?.id || null);
+        recordProvenance({
+          docId: doc?.id || null,
+          eventType: "copilot.query",
+          actor: actor.name || "Reviewer",
+          model: result.mode === "ai_verified" ? providerLabel(provider) : "deterministic",
+          input: body.question,
+          outputSummary: result.answer.slice(0, 300),
+          citations: result.citations,
+        });
         return json(result);
       }
       if (post && route === "/api/projects") {
@@ -1156,6 +1235,36 @@ export function createHandler(options) {
               });
             }
           }
+          recordProvenance({
+            docId: doc.id,
+            eventType: `lifecycle.${lifecycle.state}`,
+            actor: user.name || body.author || "Alex Morgan",
+            outputSummary: `Transitioned to ${lifecycle.state}${body.reversibleAction ? ` (${body.reversibleAction})` : ""}`,
+          });
+          await emitWebhook("review.state_changed", {
+            docId: doc.id,
+            title: doc.title,
+            state: lifecycle.state,
+            ballInCourt: lifecycle.ballInCourt,
+          });
+          if (lifecycle.state === "active") {
+            const extracted = extractObligations(doc);
+            const existingObs = getObligations().filter(
+              (o) => o.docId !== doc.id || o.status === "completed" || o.status === "waived",
+            );
+            const keptIds = new Set(existingObs.map((o) => o.id));
+            store.writeCollection("obligations", [
+              ...existingObs,
+              ...extracted.filter((e) => !keptIds.has(e.id)),
+            ]);
+            const watch = await scheduleRenewalWatch(workflowRuntime, doc, extracted);
+            await emitWebhook("contract.activated", {
+              docId: doc.id,
+              title: doc.title,
+              obligationCount: extracted.length,
+              renewalWatchId: watch?.workflowId || null,
+            });
+          }
         }
         save(doc);
         store.log(user, `lifecycle · ${doc.lifecycle?.state || "metadata"}`, doc.id);
@@ -1243,6 +1352,28 @@ export function createHandler(options) {
         doc = { ...doc, approvals: steps };
         save(doc);
         store.log(user, `approvals:${body.type || "evaluate"}`, doc.id);
+        recordProvenance({
+          docId: doc.id,
+          eventType: `approvals.${body.type || "evaluate"}`,
+          actor: user.name || body.author || "Approver",
+          outputSummary: `Approval action ${body.type || "evaluate"} (${steps.filter((s) => s.status === "pending").length} pending)`,
+        });
+        if (body.type === "evaluate" || !body.type) {
+          if (steps.some((s) => s.status === "pending")) {
+            await emitWebhook("approval.requested", {
+              docId: doc.id,
+              title: doc.title,
+              pendingSteps: steps.filter((s) => s.status === "pending").map((s) => s.approverRole),
+            });
+          }
+        } else if (body.type === "decide") {
+          await emitWebhook("approval.decided", {
+            docId: doc.id,
+            title: doc.title,
+            stepId: body.stepId,
+            decision: body.decision,
+          });
+        }
         return json({
           approvals: steps,
           ...(emailLink && { emailLink }),
@@ -1412,6 +1543,17 @@ export function createHandler(options) {
         }
         save(doc);
         store.log(user, `${nextAction.type} · v${doc.revision}`, doc.id);
+        if (nextAction.type === "run" || route === "/api/first-pass") {
+          recordProvenance({
+            docId: doc.id,
+            eventType: "first_pass.run",
+            actor: author,
+            model: store.aiEnabled() && provider ? providerLabel(provider) : "deterministic",
+            promptVersion: store.aiEnabled() && provider ? FIRST_PASS_VERSION : null,
+            input: { revision: doc.revision, playbookId: doc.settings?.playbookId || null },
+            outputSummary: `First-pass review completed at v${doc.revision} (${(doc.changes || []).length} tracked/proposed items).`,
+          });
+        }
         return json(
           route === "/api/first-pass"
             ? {

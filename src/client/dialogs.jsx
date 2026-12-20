@@ -21,6 +21,7 @@ import Handoff from "./handoff.jsx";
 import GovernanceModal from "./governance.jsx";
 import IntakeModal from "./intake.jsx";
 import PortfolioModal from "./portfolio.jsx";
+import OperationsModal from "./operations.jsx";
 import Rounds from "./rounds.jsx";
 import { Issue, Rules, Rename } from "./issues.jsx";
 
@@ -557,6 +558,8 @@ export default function Dialogs() {
       return <IntakeModal />;
     case "portfolio":
       return <PortfolioModal initialTab={modal.tab || "risk"} />;
+    case "operations":
+      return <OperationsModal initialTab={modal.tab || "obligations"} />;
     case "rounds":
       return <Rounds />;
     case "rename":
