@@ -240,6 +240,9 @@ function executeTool(tool, input, ctx) {
       summary: qa.answer,
       data: { matchedDocs: qa.matchedDocs, mode: qa.mode },
       citations: qa.citations,
+      ...(qa.reviewNeeded?.length && { exceptions: {
+        reviewNeeded: qa.reviewNeeded, unresolvedDocs: qa.unresolvedDocs,
+      } }),
     };
   }
 
@@ -274,6 +277,7 @@ export async function runDealDeskCopilot({
   const trace = [];
   const rawCitations = [];
   const observations = [];
+  let exceptions;
 
   for (let i = 0; i < plan.length; i += 1) {
     const step = plan[i];
@@ -291,6 +295,7 @@ export async function runDealDeskCopilot({
       const v = verifyCitationAgainstDocs(c, docsById);
       if (v) verifiedStepCitations.push(v);
     }
+    if (out.exceptions) exceptions = out.exceptions;
     rawCitations.push(...(out.citations || []));
     observations.push({ tool: step.tool, summary: out.summary, data: out.data });
     trace.push({
@@ -387,6 +392,7 @@ export async function runDealDeskCopilot({
     stepBudget: budget,
     answer,
     citations: verifiedCitations.slice(0, search ? 100 : 10),
+    ...(audience === "internal" && exceptions && { exceptions }),
     droppedCitations,
     leakBlocked,
     trace: safeTrace,

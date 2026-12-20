@@ -1327,6 +1327,36 @@ dialog.wide .modalTitle h2 {
   border-color: #cbd8f3;
   background: #f5f8ff;
 }
+.clmFeedRow[data-obligation-id] {
+  flex-wrap: wrap;
+  overflow-wrap: anywhere;
+}
+@media (max-width: 720px) {
+  .clmFeedRow[data-obligation-id] > div {
+    flex-basis: 100% !important;
+  }
+  .clmFeedRow[data-obligation-id] button,
+  .clmScrollFeed .clmFeedRow > button {
+    min-height: 44px;
+  }
+  .clmFeedRow[data-obligation-id] summary {
+    padding: 12px 0;
+    min-height: 44px;
+    cursor: pointer;
+  }
+  .clmScrollFeed .clmFeedRow {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) auto;
+    overflow-wrap: anywhere;
+  }
+  .clmScrollFeed .clmFeedRow > .clmPill {
+    grid-column: 1 / -1;
+    justify-self: start;
+  }
+  .clmFeedRow[data-obligation-id] > button {
+    flex: 1;
+  }
+}
 
 /* Contract Lifecycle 5-Stage Visual Stepper (Layer 4) */
 .fsmStepper {

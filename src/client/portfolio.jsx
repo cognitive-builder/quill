@@ -15,6 +15,7 @@ import { response, useDesk } from "./ui.jsx";
 import { taskRoute } from "./navigation.js";
 import { riskBand, valueSourceLabel } from "./insights-data.js";
 import { riskLayout } from "./risk-layout.js";
+import ReviewExceptions from "./review-exceptions.jsx";
 import "./portfolio.css";
 
 const QUADRANT_META = {
@@ -845,6 +846,7 @@ export default function PortfolioPage() {
                       Leak guard: {copilotRes.leakBlocked ? "Blocked" : "Clean"}
                     </span>
                   </div>
+                  <ReviewExceptions coverage={copilotRes.exceptions} />
                   <CitationLinks citations={copilotRes.citations} />
                   {copilotRes.trace?.length > 0 && (
                     <div className="traceList">
@@ -913,6 +915,7 @@ export default function PortfolioPage() {
                 {qaRes && (
                   <div className="clmScrollFeed" style={{ whiteSpace: "pre-wrap", fontSize: 12.5 }}>
                     {qaRes.answer}
+                    <ReviewExceptions coverage={qaRes} />
                     <CitationLinks citations={qaRes.citations} />
                   </div>
                 )}

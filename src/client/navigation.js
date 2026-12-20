@@ -42,12 +42,13 @@ export function useNavigation(close, current) {
     window.addEventListener("popstate", apply);
     return () => window.removeEventListener("popstate", apply);
   }, []);
-  function navigate(view, params = {}, { replace = false } = {}) {
+  function navigate(view, params = {}, { replace = false, keepDialog = false } = {}) {
     const next = locationFor(view, pageParams(view, current.current?.id, params));
     if (next !== location.pathname + location.search) {
       history[replace ? "replaceState" : "pushState"](null, "", next);
     }
-    apply();
+    if (keepDialog) setRoute(readRoute());
+    else apply();
   }
   return { route, navigate };
 }

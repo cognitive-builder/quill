@@ -17,8 +17,8 @@ function loadDocument(store, id) {
 function portfolioDocuments(store) {
   // Don't retain whole reviews, comments or version snapshots while searching.
   const docs = new Map();
-  for (const { id, title, revision, clauses } of store.documents()) {
-    if (store.has(id)) docs.set(id, { id, title, revision, clauses });
+  for (const { id, title, matter, revision, clauses } of store.documents()) {
+    if (store.has(id)) docs.set(id, { id, title, matter, revision, clauses });
   }
   return docs;
 }

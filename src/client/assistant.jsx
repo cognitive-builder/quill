@@ -23,6 +23,8 @@ import {
   X,
 } from "lucide-react";
 import { Diff, Icon, openChange, response, useDesk } from "./ui.jsx";
+import { matterReference } from "./insights-data.js";
+import ReviewExceptions from "./review-exceptions.jsx";
 import "./assistant.css";
 
 const scopes = {
@@ -197,7 +199,7 @@ function AnswerMode({ ai, busy, configure, open, toggle }) {
   );
 }
 
-function Evidence({ item, number }) {
+function Evidence({ item, number, distinguish }) {
   const { doc, openDoc } = useDesk();
   const title = item.title || item.docId;
   if (item.attachmentId)
@@ -241,6 +243,7 @@ function Evidence({ item, number }) {
           <ArrowUpRight />
         </span>
         <small>
+          {distinguish && <span title={item.docId}>{matterReference(item)} · </span>}
           Accepted text{item.excerpt && " · Excerpt"}{item.revision && ` · v${item.revision}`}
           {stale && ` · Now v${doc.revision}. Ask again to refresh.`}
         </small>
@@ -265,6 +268,11 @@ function Turn({ turn, latest, go }) {
   const { scope, docId, question, message, evidence = [], source } = turn;
   const title = evidence.find((e) => e.docId === docId)?.title || (docId === doc.id ? doc.title : docId);
   const [first] = evidence;
+  const titleIds = new Map();
+  for (const item of evidence) {
+    if (!titleIds.has(item.title)) titleIds.set(item.title, new Set());
+    titleIds.get(item.title).add(item.docId);
+  }
   const canDraft = latest && (role === "owner" || role === "reviewer") &&
     (scope === "document" || scope === "clause") && evidence.length === 1 &&
     first.docId === doc.id && first.revision === doc.revision && !first.excerpt &&
@@ -280,8 +288,9 @@ function Turn({ turn, latest, go }) {
         <Sparkles size={16} /> <b>Quill</b> <small>{sources[source] || source}</small>
       </div>
       <p>{message}</p>
+      <ReviewExceptions coverage={turn.coverage} keepConversation />
       {evidence.map((item, i) => (
-        <Evidence key={i} item={item} number={i + 1} />
+        <Evidence key={i} item={item} number={i + 1} distinguish={titleIds.get(item.title).size > 1} />
       ))}
       {latest && (
         <div className="aqActions">

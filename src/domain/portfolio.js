@@ -5,14 +5,20 @@ import { hiddenRedlines } from "./rounds.js";
 import { starterMsa } from "./playbook.js";
 import { buildApproverBoard } from "./approvals.js";
 import { automaticRenewalQuery, renewalTerms, termStatements } from "./terms.js";
-import { rankBrief } from "./priorities.js";
+import { compareHiddenChanges, rankBrief } from "./priorities.js";
 
 function docRiskSummary(doc, playbook) {
   const pb = playbook || doc?.settings?.playbook || starterMsa();
   const risk = scoreDocumentRisk(doc, { playbook: pb });
   const metrics = risk.dealMetrics || extractDealMetrics(doc);
   const hidden = hiddenRedlines(doc);
-  return { risk, metrics, hiddenCount: hidden.count, hiddenIssueId: hidden.items.find((item) => !item.resolved)?.id };
+  // A tracked mark can mask a second, silent edit. Prefer that combination
+  // over a purely untracked change of the same priority, including old returns.
+  const pending = hidden.items.filter((item) => !item.resolved);
+  const high = pending.filter((item) => item.priority === "High");
+  const tier = high.length ? high : pending;
+  const first = tier.find((item) => item.tracking === "Mixed") || tier[0];
+  return { risk, metrics, hiddenCount: hidden.count, hiddenIssueId: first?.id };
 }
 
 function contractRef(doc) {
@@ -149,7 +155,7 @@ export function buildHorizonBrief(docs = [], { now = new Date() } = {}) {
     if (hiddenCount > 0) {
       flag(doc, "hidden_redline", "critical", "Unresolved hidden redlines",
         `${hiddenCount} unresolved hidden counterparty redline${hiddenCount === 1 ? "" : "s"} in the returned draft.`,
-        null, { task: "hidden_redline", sourceId: hiddenIssueId });
+        null, { task: "hidden_redline", sourceId: hiddenIssueId, hiddenRedlineCount: hiddenCount });
     }
 
     const walkAways = (risk.clauseScores || []).filter((c) => c.rung === "walk_away");
@@ -195,6 +201,7 @@ export function buildHorizonBrief(docs = [], { now = new Date() } = {}) {
 
   const urgent = [...groups.values()].map(({ kind, priority, issue, affected }) => {
     const contracts = [...affected.values()];
+    if (kind === "hidden_redline") contracts.sort(compareHiddenChanges);
     const first = contracts[0];
     return {
       kind,
@@ -203,7 +210,7 @@ export function buildHorizonBrief(docs = [], { now = new Date() } = {}) {
       title: first.title,
       summary: contracts.length === 1 ? first.summary : issue,
       count: contracts.length,
-      docIds: [...affected.keys()],
+      docIds: contracts.map((item) => item.docId),
       affected: contracts,
     };
   });
@@ -334,17 +341,25 @@ export function answerPortfolioQuestion(docs = [], question = "", { limit } = {}
   const hits = [];
   if (positive != null) {
     let oppositeDocs = 0, unresolvedDocs = 0, conflictingDocs = 0;
+    const reviewNeeded = [];
     for (const doc of docs) {
       const terms = renewalTerms(termStatements(doc));
       if (terms.autoRenew == null) {
         unresolvedDocs++;
         if (terms.conflicting) conflictingDocs++;
+        // An absence is not evidence. Keep exceptions separate from verified
+        // matches so people can check the originals without a false citation.
+        if (reviewNeeded.length < 100) reviewNeeded.push({
+          docId: doc.id, title: doc.title || doc.matter || doc.id, matter: doc.matter,
+          reason: terms.conflicting ? "Conflicting provisions"
+            : terms.citation ? "Conditional or unclear wording" : "No clear automatic renewal provision found",
+        });
       } else if (terms.autoRenew !== positive) oppositeDocs++;
       else hits.push({ ...contractRef(doc), revision: doc.revision, ...terms.citation });
     }
     hits.sort((a, b) => a.title.localeCompare(b.title) || a.docId.localeCompare(b.docId));
     return resultPage(question, docs, hits, limit, {
-      mode: "automatic_renewal", positive, oppositeDocs, unresolvedDocs, conflictingDocs,
+      mode: "automatic_renewal", positive, oppositeDocs, unresolvedDocs, conflictingDocs, reviewNeeded,
     });
   }
   const stop = new Set([

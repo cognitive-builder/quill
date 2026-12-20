@@ -1,4 +1,4 @@
-import { priorityRank } from "../domain/priorities.js";
+import { compareHiddenChanges, priorityRank } from "../domain/priorities.js";
 import { taskRoute } from "./navigation.js";
 
 // Shared by the dashboard and repository: a drill-down always uses the same
@@ -26,6 +26,10 @@ export const focusLabels = {
 };
 export const label = (s) => s.replaceAll("_", " ").replace(/^./, (c) => c.toUpperCase());
 const fold = (s) => (s || "").trim().toLowerCase();
+
+export function matterReference({ title, matter, docId }) {
+  return matter && matter !== title ? matter : `Matter ${docId.slice(0, 8)}`;
+}
 
 export function riskBand(score) {
   // Use the portfolio risk map's high-risk boundary.
@@ -199,7 +203,8 @@ export function workItems(docs, today = new Date().toISOString().slice(0, 10)) {
     }
   }
   return items.sort((a, b) =>
-    a.rank - b.rank || a.days - b.days || Number(a.type === "assignment") - Number(b.type === "assignment") ||
+    a.rank - b.rank || (a.rank < 0 && compareHiddenChanges(a.doc, b.doc)) ||
+    a.days - b.days || Number(a.type === "assignment") - Number(b.type === "assignment") ||
     (b.doc.overallRiskScore ?? -1) - (a.doc.overallRiskScore ?? -1) ||
     collator.compare(a.doc.title, b.doc.title)
   );
@@ -214,7 +219,7 @@ export function homePriorities(items, name) {
   const eligible = items.filter((item) => item.rank <= 1 || item.type === "approval" || mine.has(item));
   // The same sorting as My Work, with ownership a tiebreaker only inside
   // an urgency band. Keep the highest-priority action for each matter.
-  eligible.sort((a, b) => a.rank - b.rank || Number(mine.has(b)) - Number(mine.has(a)));
+  eligible.sort((a, b) => a.rank - b.rank || (a.rank < 0 ? 0 : Number(mine.has(b)) - Number(mine.has(a))));
   const first = new Map();
   for (const item of eligible) {
     if (!first.has(item.doc.docId)) first.set(item.doc.docId, item);

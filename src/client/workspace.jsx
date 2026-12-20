@@ -32,7 +32,7 @@ import {
 } from "lucide-react";
 import { Avatar, Icon, response, useDesk } from "./ui.jsx";
 import { locationFor, pageParams, taskRoute } from "./navigation.js";
-import { homePriorities, records, workItems } from "./insights-data.js";
+import { homePriorities, matterReference, records, workItems } from "./insights-data.js";
 import { Contracts, Dashboard, MyWork } from "./insights.jsx";
 import Assistant from "./assistant.jsx";
 import NotificationBell from "./notifications.jsx";
@@ -253,13 +253,13 @@ function useResources(...urls) {
   ];
 }
 
-function Section({ title, view, children }) {
+function Section({ title, view, params, children }) {
   const { navigate } = useDesk();
   return (
     <section className="wsCard">
       <div className="wsCardHead">
         <h2>{title}</h2>
-        <button onClick={() => navigate(view)} aria-label={`View all: ${title}`}>
+        <button onClick={() => navigate(view, params)} aria-label={`View all: ${title}`}>
           View all <ArrowRight />
         </button>
       </div>
@@ -270,6 +270,7 @@ function Section({ title, view, children }) {
 
 function Home() {
   const { name, role, navigate, openDoc, upload } = useDesk();
+  const [expanded, setExpanded] = useState(false);
   const [data, waiting] = useResources("/api/portfolio", "/api/v1/obligations", "/api/list");
   if (!data) return waiting;
   const [{ riskMap, horizon }, { obligations }, recent] = data;
@@ -281,12 +282,16 @@ function Home() {
   const items = workItems(docs);
   const pending = items.filter((i) => i.type === "approval");
   const returned = recent.filter((d) => d.hasReturn);
+  const titles = new Map();
+  for (const d of docs) titles.set(d.title, (titles.get(d.title) || 0) + 1);
   const priorities = homePriorities(items, name).map((item) => {
     const approval = item.type === "approval";
     const obligation = item.type === "obligation";
     const hidden = item.type === "assignment" && item.doc.hiddenRedlineCount > 0;
+    const { title, docId } = item.doc;
+    const ref = matterReference(item.doc);
     return {
-      id: item.doc.docId, title: item.doc.title, detail: item.title, target: item.target,
+      id: docId, title, detail: titles.get(title) > 1 ? `${ref} · ${item.title}` : item.title, target: item.target,
       tag: hidden ? "Returned" : item.overdue ? "Overdue" : approval ? "Approval" : obligation ? "Deadline" : "Review",
       icon: hidden ? CircleAlert : approval ? CheckCheck : obligation ? CalendarClock : FileText,
       tone: hidden || item.overdue ? "red" : approval || obligation ? "amber" : "blue",
@@ -351,8 +356,8 @@ function Home() {
         ))}
       </div>
       <div className="wsGrid">
-        <Section title="Today’s priorities" view="work">
-          {priorities.slice(0, 4).map(({ id, title, tag, tone, icon: I, detail, target }) => (
+        <Section title="Today’s priorities" view="work" params={{ scope: "all" }}>
+          {(expanded ? priorities : priorities.slice(0, 4)).map(({ id, title, tag, tone, icon: I, detail, target }) => (
             <button
               key={id}
               className="wsRow"
@@ -369,6 +374,11 @@ function Home() {
               <ChevronRight />
             </button>
           ))}
+          {priorities.length > 4 && (
+            <button className="blueText" aria-expanded={expanded} onClick={() => setExpanded(!expanded)}>
+              {expanded ? "Show fewer" : `Show all ${priorities.length} priorities`}
+            </button>
+          )}
           {!priorities.length && <p className="wsEmpty">No pending approvals or urgent reviews.</p>}
         </Section>
         <Section title="Renewal deadlines" view="obligations">

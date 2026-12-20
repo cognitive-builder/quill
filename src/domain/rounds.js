@@ -556,6 +556,15 @@ export function scopedClauseIds(doc, settings = {}) {
   return null;
 }
 
+export function isHiddenReturnIssue(issue) {
+  return issue.tracking === "Untracked" || issue.tracking === "Mixed";
+}
+
+export function isResolvedReturnIssue(issue) {
+  const decision = issue.decisions?.at(-1)?.decision;
+  return decision === "accept" || decision === "counter";
+}
+
 export function hiddenRedlines(doc) {
   const round = (doc.rounds || []).at(-1);
   const latest = round?.returns?.at(-1);
@@ -563,11 +572,10 @@ export function hiddenRedlines(doc) {
     return { roundId: null, roundName: null, returnName: null, count: 0, items: [] };
   }
   const items = latest.issues
-    .filter((issue) => issue.tracking === "Untracked" || issue.tracking === "Mixed")
+    .filter(isHiddenReturnIssue)
     .map((issue) => {
       const sentRow = issue.source >= 0 ? round.sent?.[issue.source] : null;
       const returnRow = issue.target >= 0 ? latest.rows?.[issue.target] : null;
-      const resolved = issue.decisions?.at(-1)?.decision;
       return {
         id: issue.id,
         clauseId: sentRow?.id || issue.decisions?.at(-1)?.clauseId || null,
@@ -577,7 +585,7 @@ export function hiddenRedlines(doc) {
         details: issue.details || [],
         before: sentRow?.text || "",
         after: returnRow?.text || "",
-        resolved: Boolean(resolved && resolved !== "escalate"),
+        resolved: isResolvedReturnIssue(issue),
       };
     });
   return {

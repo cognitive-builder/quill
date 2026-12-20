@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import { buildApproverBoard } from "../src/domain/approvals.js";
-import { buildPortfolioRiskMap } from "../src/domain/portfolio.js";
+import { buildHorizonBrief, buildPortfolioRiskMap } from "../src/domain/portfolio.js";
 import {
   assignedTo, homePriorities, matches, playbookStats, records, riskBand, sortDocs, workItems,
 } from "../src/client/insights-data.js";
@@ -100,6 +100,22 @@ test("Home and My Work prioritize unannounced changes even when the same matter 
   assert.deepEqual(home[0].target, ["review", { id: "first", panel: "rounds", issue: "i1" }]);
   assert.equal(home[2].target[1].stepId, "b");
   assert.equal(items.find((entry) => entry.id === "a").target[1].stepId, "a");
+});
+
+test("important returns have the same order across owners, My Work and the brief", () => {
+  const returned = (id, count, owner) => ({
+    id, title: id, owner,
+    rounds: [{ returns: [{ issues: Array.from({ length: count }, (_, i) => ({
+      id: `${id}-${i}`, tracking: i ? "Untracked" : "Mixed",
+      decisions: i ? [{ decision: "escalate" }] : [],
+    })) }] }],
+  });
+  const docs = [returned("B", 1, "Alex"), returned("C", 2, "Ruth"), returned("A", 1, "Ruth")];
+  const tasks = workItems(records(buildPortfolioRiskMap(docs).points, [], []));
+  const expected = ["C", "A", "B"];
+  assert.deepEqual(tasks.map((t) => t.id), expected);
+  assert.deepEqual(buildHorizonBrief(docs).urgent.map((t) => t.docId), expected);
+  assert.deepEqual(homePriorities(tasks, "Alex").map((t) => t.id), expected);
 });
 
 test("renewal months use renewal dates while work uses notice deadlines, excluding closed or orphan items", () => {

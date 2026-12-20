@@ -21,6 +21,7 @@ function contractSpan(doc, span) {
     ...span,
     docId: doc.id,
     title: doc.title || doc.matter || doc.id,
+    ...(doc.matter && doc.matter !== doc.title && { matter: doc.matter }),
     heading: span.heading.slice(0, 200),
     ...(span.quote.length > MAX_QUOTE && { excerpt: true }),
     quote: span.quote.slice(0, MAX_QUOTE),

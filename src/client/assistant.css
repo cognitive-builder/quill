@@ -263,9 +263,21 @@
 .aqByline {
   margin: 18px 0 6px;
 }
+.reviewExceptions summary {
+  padding: 12px 0;
+  min-height: 44px;
+  font-weight: 570;
+  color: #805010;
+  cursor: pointer;
+}
+.reviewExceptions .aqSource {
+  margin: 0 0 8px;
+  background: #fffaf2;
+}
 .aqSource {
   display: block;
   margin-top: 10px;
+  overflow-wrap: anywhere;
   width: 100%;
   border-radius: 10px;
   border: 1px solid var(--line);

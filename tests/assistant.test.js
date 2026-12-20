@@ -262,6 +262,10 @@ test("affirmative, negative, conditional and conflicting renewals remain distinc
     assert.equal(turn.coverage.oppositeDocs, 1);
     assert.equal(turn.coverage.conflictingDocs, 1);
     assert.equal(turn.coverage.unresolvedDocs, 2);
+    assert.deepEqual(turn.coverage.reviewNeeded.map(({ docId, reason }) => [docId, reason]), [
+      ["c", "Conflicting provisions"], ["d", "Conditional or unclear wording"],
+    ]);
+    assert.ok(turn.coverage.reviewNeeded.every((item) => !item.quote));
     assert.equal(turn.source, "local");
   }
   const conflict = latest(await call({ ...ask, docId: "c", question: "Does this agreement renew automatically?" }));
