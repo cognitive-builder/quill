@@ -47,6 +47,8 @@ export function locationFor(view, params = {}) {
   for (const [key, value] of Object.entries(params)) {
     if (key !== "view" && value != null && value !== "") search.set(key, value);
   }
+  // Review without a matter is its own workspace page. Home stays `/`.
+  if (view === "review" && !search.has("id")) search.set("view", "review");
   return search.size ? `/?${search}` : "/";
 }
 

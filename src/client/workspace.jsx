@@ -101,12 +101,11 @@ export function Sidebar({ compact = false }) {
         title={key === "assistant" ? "Ask Quill · Full page" : label}
         aria-label={label}
         aria-current={active ? "page" : undefined}
-        href={key === "review" && !deskId ? locationFor("contracts") : locationFor(key, params)}
+        href={locationFor(key, params)}
         onClick={(e) => {
           if (e.metaKey || e.ctrlKey || e.shiftKey || e.altKey) return;
           e.preventDefault();
-          if (key === "review" && !deskId) navigate("contracts");
-          else navigate(key, params);
+          navigate(key, params);
         }}
       >
         <I size={18} />
@@ -520,8 +519,7 @@ function Playbooks() {
           <button
             onClick={() => {
               setPlaybookDraft(null);
-              if (!deskId) return navigate("contracts");
-              navigate("review", { id: deskId });
+              navigate("review", deskId ? { id: deskId } : {});
               show({ type: "settings", book });
             }}
           >
