@@ -118,6 +118,39 @@ function pauseNext(operation) {
   };
 }
 
+function pauseAll(operation) {
+  let gate = null;
+  let entered = 0;
+  const waiters = [];
+  return {
+    async run(input) {
+      if (gate) {
+        entered += 1;
+        for (const waiter of waiters) waiter();
+        await gate.promise;
+      }
+      return operation(input);
+    },
+    start() {
+      entered = 0;
+      gate = Promise.withResolvers();
+    },
+    waitFor(count) {
+      return bounded(new Promise((resolve) => {
+        const check = () => {
+          if (entered >= count) resolve();
+        };
+        waiters.push(check);
+        check();
+      }));
+    },
+    release() {
+      gate.resolve();
+      gate = null;
+    },
+  };
+}
+
 integration(
   "PostgreSQL migrates local data once, separates contract text and persists assistant history",
   async (t) => {
@@ -376,6 +409,126 @@ integration("first pass rechecks attached context and metadata even when the rev
   const updated = await review(200);
   assert.equal(updated.revision, revision + 1);
   assert.ok(updated.changes.some((change) => change.source === "ai"));
+});
+
+integration("paused AI routes leave the tenant free for another request", async (t) => {
+  const provider = pauseNext(fakeProvider().complete);
+  const config = { ...workspace(t), ai: { provider: { complete: provider.run }, timeoutMs: 15000 } };
+  const call = await start(t, config);
+  await call("ai", { enabled: true });
+  const sample = await call("doc");
+  await call("action", {
+    author: "Sam",
+    action: {
+      type: "comment", clauseId: "p6", text: "Track this.", audience: "internal", expectedRevision: sample.revision,
+    },
+  });
+  const noted = await call("doc");
+  const concurrentRead = async () => assert.equal((await call("doc")).revision, noted.revision);
+  const playbook = {
+    name: "Payment window",
+    kind: "custom",
+    rules: [{
+      id: "pb:pay-window",
+      name: "Payment window",
+      instruction: "Invoices should be payable in thirty days.",
+      preferred: "thirty (30) days",
+      fallback: "twenty (20) days",
+      unacceptable: ["fifteen (15) days"],
+      priority: "High",
+      escalation: "Ask finance.",
+    }],
+  };
+
+  await provider.during(
+    () => call("assist", { question: "When are invoices due?" }),
+    concurrentRead,
+  );
+  await provider.during(
+    () => call("comment-draft", { clauseId: "p6", style: "internal" }),
+    concurrentRead,
+  );
+  await provider.during(
+    () => call("playbooks/generate", {
+      text: noted.clauses.map((clause) => clause.text).join("\n"),
+      name: "Sample draft",
+    }),
+    concurrentRead,
+  );
+  await provider.during(
+    () => call("copilot", { docId: "sample", question: "What is the liability cap?" }),
+    concurrentRead,
+  );
+  await provider.during(
+    () => call("first-pass", {
+      author: "Sam",
+      expectedRevision: noted.revision,
+      settings: { ...noted.settings, playbook },
+    }),
+    async () => assert.equal((await call("list")).length, 1),
+  );
+  const reviewed = await call("doc");
+  await provider.during(
+    () => call("action", {
+      author: "Sam",
+      action: { type: "redlines", source: "tracked", expectedRevision: reviewed.revision },
+    }),
+    async () => assert.equal((await call("doc")).id, "sample"),
+  );
+  const rewrittenFrom = await call("doc");
+  const stale = await provider.during(
+    () => call("action", {
+      author: "Sam",
+      action: {
+        type: "rewrite", clauseId: "p7", instruction: "Make this mutual", expectedRevision: rewrittenFrom.revision,
+      },
+    }, 409),
+    async () => {
+      const current = await call("doc");
+      await call("action", {
+        author: "Sam",
+        action: {
+          type: "comment", clauseId: "p2", text: "Nearby edit.", expectedRevision: current.revision,
+        },
+      });
+    },
+  );
+  assert.match(stale.error, /updated this document/i);
+});
+
+integration("overlapping provider calls do not serialize the tenant", async (t) => {
+  const provider = pauseAll(fakeProvider().complete);
+  const config = { ...workspace(t), ai: { provider: { complete: provider.run }, timeoutMs: 15000 } };
+  const call = await start(t, config);
+  await call("ai", { enabled: true });
+  provider.start();
+  const assistant = call("assistant", {
+    type: "ask", docId: "sample", scope: "document", question: "When are invoices due?",
+  });
+  const assist = call("assist", { question: "What is the liability cap?" });
+  try {
+    await provider.waitFor(2);
+    assert.equal((await call("list")).length, 1);
+  } finally {
+    provider.release();
+  }
+  const [thread, brief] = await Promise.all([assistant, assist]);
+  assert.equal(thread.threads[0].turns[0].source, "ai");
+  assert.equal(brief.source, "ai");
+});
+
+integration("re-extracting demo renewals keeps named owners on PostgreSQL", async (t) => {
+  const call = await start(t, { ...workspace(t), demo: true });
+  assert.equal((await call("list")).length, 22);
+  const { obligations } = await call("v1/obligations");
+  const notices = obligations.filter((item) => item.category === "renewal");
+  assert.equal(notices.length, 7);
+  for (const item of notices) {
+    const { extracted } = await call("v1/obligations", { type: "extract", docId: item.docId });
+    const renewed = extracted.find((row) => row.id === item.id);
+    assert.equal(renewed.owner, item.owner);
+    assert.equal(renewed.dueDate, item.dueDate);
+  }
 });
 
 integration("webhooks observe committed changes and slow delivery does not lose a concurrent receipt", async (t) => {
