@@ -22,6 +22,19 @@ async function open(url, width, height) {
 }
 const button = (scope, name) => scope.getByRole("button", { name, exact: true });
 const click = (p, name) => button(p, name).click();
+async function finishReview(page, id) {
+  await page.locator(".firstPassTrace").first().waitFor({ timeout: 20000 });
+  if (!id) {
+    await page.locator(".firstPassTrace[data-status='complete']").first().waitFor({ timeout: 20000 });
+    return;
+  }
+  for (let i = 0; i < 80; i++) {
+    const doc = await (await fetch(`${origin}/api/doc?id=${id}`)).json();
+    if (doc.firstPassTrace?.stages?.length === 6) return doc;
+    await new Promise((resolve) => setTimeout(resolve, 100));
+  }
+  throw new Error("First-pass review did not finish");
+}
 const dialog = (p) => p.getByRole("dialog");
 const visible = (locator) => locator.waitFor({ state: "visible" });
 const heading = (p, name) => visible(p.getByRole("heading", { name, exact: true }));
@@ -209,7 +222,7 @@ async function checkReviewScope(page) {
   await visible(settings.getByRole("button", { name: "Review Changes Since Version", exact: true }));
   await settings.getByRole("checkbox", { name: /I confirm I represent/ }).check();
   await click(settings, "Run review");
-  const entire = await (await fetch(`${origin}/api/doc?id=${imported.id}`)).json();
+  const entire = await finishReview(page, imported.id);
   const entireCount = entire.changes.filter((change) => change.status === "proposed").length;
   assert.ok(entireCount >= 1);
   const payment = entire.changes.find((change) => change.status === "proposed" && change.clauseId === "p2");
@@ -224,7 +237,7 @@ async function checkReviewScope(page) {
     () => document.querySelector('select[aria-label="Review scope"]')?.value === "tracked_changes",
   );
   let tracked = await (await fetch(`${origin}/api/doc?id=${imported.id}`)).json();
-  for (let i = 0; i < 20 && tracked.settings.reviewScopeMode !== "tracked_changes"; i++) {
+  for (let i = 0; i < 40 && tracked.settings.reviewScopeMode !== "tracked_changes"; i++) {
     await new Promise((resolve) => setTimeout(resolve, 150));
     tracked = await (await fetch(`${origin}/api/doc?id=${imported.id}`)).json();
   }
@@ -269,7 +282,7 @@ async function checkReviewScope(page) {
   );
   await visible(page.getByLabel("Prior saved round"));
   let since = await (await fetch(`${origin}/api/doc?id=${imported.id}`)).json();
-  for (let i = 0; i < 20 && since.settings.reviewScopeMode !== "since_version"; i++) {
+  for (let i = 0; i < 40 && since.settings.reviewScopeMode !== "since_version"; i++) {
     await new Promise((resolve) => setTimeout(resolve, 150));
     since = await (await fetch(`${origin}/api/doc?id=${imported.id}`)).json();
   }
@@ -339,6 +352,7 @@ async function checkDealRiskScoring(page) {
   await settings.getByLabel(/^Instructions/).fill("The vendor will host scheduling and process patient data for the clinic program.");
   await settings.getByRole("checkbox", { name: /I confirm I represent/ }).check();
   await click(settings, "Run review");
+  await finishReview(page);
   await page.locator(".rankedIssues").getByRole("button", { name: /Revise the liability cap/ }).click();
   await visible(page.locator(".whyItMatters").filter({ hasText: "Why it matters" }).first());
   await visible(page.getByText(/Dollar exposure from stated figures: \$600,000/));
@@ -416,6 +430,7 @@ async function checkNegotiationPosture(page) {
   await settings.getByRole("button", { name: /Balanced/ }).click();
   await settings.getByRole("checkbox", { name: /I confirm I represent/ }).check();
   await click(settings, "Run review");
+  await finishReview(page);
   await visible(page.locator(".acceptPill").filter({ hasText: "Accept?" }).first());
   await visible(page.getByText(/clauses? match(?:es)? the playbook/));
   const reviewed = await (await fetch(`${origin}/api/doc?id=${imported.id}`)).json();
@@ -486,6 +501,7 @@ async function checkPlaybookLadders(page) {
   const settings = dialog(page);
   await settings.getByRole("checkbox", { name: /I confirm I represent/ }).check();
   await click(settings, "Run review");
+  await finishReview(page);
   await page.getByRole("button", { name: /^Checks/ }).click();
   const scorecard = page.locator(".checksPanel .playbookScorecard");
   await visible(scorecard);
@@ -1242,6 +1258,7 @@ try {
     .check();
   await visible(settings.getByText("Payment terms · 1 flagged"));
   await click(settings, "Run review");
+  await finishReview(a);
   await visible(button(b, "Client Aggressive Full document"));
   await visible(a.locator("#clause-p2 ins").filter({ hasText: "sixty (60)" }));
   const reviewed = await read();

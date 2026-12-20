@@ -130,6 +130,9 @@ test("checkHygiene passes cleanly on a ready-to-sign agreement and buildScopeDis
   assert.equal(scope.missingSchedules.length, 0);
   assert.equal(scope.aiEnabled, false);
   assert.equal(scope.reviewScopeMode, "entire");
+  assert.equal(scope.clausesRead.length, 5);
+  assert.ok(scope.exhibitsRead.some((label) => /Exhibit A/i.test(label)));
+  assert.ok(Array.isArray(scope.evidenceSpans));
 });
 
 test("HTTP /api/hygiene returns hygiene report, scope disclosure, and hidden redlines", async (t) => {
