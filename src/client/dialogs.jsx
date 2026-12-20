@@ -1,4 +1,4 @@
-import { useState, useEffect } from "react";
+import { useState, useEffect, useRef } from "react";
 import { diffArrays } from "diff";
 import {
   BookOpen,
@@ -29,6 +29,7 @@ function Write({ comment }) {
   const [style, setStyle] = useState("internal");
   const [reason, why] = useState(modal.change?.reason || "");
   const [drafting, setDrafting] = useState(false);
+  const userTyped = useRef(false);
   const [revision] = useState(doc.revision);
   const [base] = useState(c?.text);
   const live = doc.changes.find((v) => v.clauseId === c?.id && ["tracked", "proposed"].includes(v.status));
@@ -84,8 +85,9 @@ function Write({ comment }) {
                     headers: { "Content-Type": "application/json" },
                     body: JSON.stringify({ clauseId: c.id, style: next }),
                   });
-                  if (draft?.text) set(draft.text);
-                  if (draft?.audience) setAudience(draft.audience === "external" ? "external" : "internal");
+                  if (draft?.text && !userTyped.current) set(draft.text);
+                  if (draft?.audience && !userTyped.current)
+                    setAudience(draft.audience === "external" ? "external" : "internal");
                 } catch {
                   /* Keep the current draft if the assistant is unavailable. */
                 } finally {
@@ -120,9 +122,9 @@ function Write({ comment }) {
                     headers: { "Content-Type": "application/json" },
                     body: JSON.stringify({ clauseId: c.id, style: "counterparty" }),
                   });
-                  if (draft?.text) set(draft.text);
+                  if (draft?.text && !userTyped.current) set(draft.text);
                 } catch {
-                  set("");
+                  if (!userTyped.current) set("");
                 } finally {
                   setDrafting(false);
                 }
@@ -148,7 +150,10 @@ function Write({ comment }) {
             value={value}
             maxLength={comment ? 5000 : 100000}
             rows={comment ? 4 : 6}
-            onChange={(e) => set(comment ? e.target.value : e.target.value.replace(/[\r\n]/g, " "))}
+            onChange={(e) => {
+              userTyped.current = true;
+              set(comment ? e.target.value : e.target.value.replace(/[\r\n]/g, " "));
+            }}
             placeholder={
               comment
                 ? drafting

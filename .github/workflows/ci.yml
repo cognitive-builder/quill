@@ -1,0 +1,95 @@
+name: CI
+
+on:
+  pull_request:
+  push:
+    branches:
+      - main
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  verify:
+    name: Build, Unit Tests, Word Check, Eval & Proof
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+
+      - name: Install dependencies
+        run: npm ci
+
+      - name: Build client assets
+        run: npm run build
+
+      - name: Run unit & integration tests
+        run: npm test
+
+      - name: Type-check Word add-in
+        run: npm run check:word
+
+      - name: Run frozen eval harness
+        run: npm run eval
+
+      - name: Run OOXML proof verification
+        run: npm run proof
+
+  e2e:
+    name: Playwright Browser E2E
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+
+      - name: Install dependencies
+        run: npm ci
+
+      - name: Build client assets
+        run: npm run build
+
+      - name: Install Playwright Chromium
+        run: npx playwright install --with-deps chromium
+
+      - name: Start Quill server & run E2E suite
+        run: |
+          set -euo pipefail
+          DATA_DIR="$(mktemp -d)"
+          LOG_FILE="$(mktemp)"
+          QUILL_DATA="$DATA_DIR" PORT=4173 node server.js >"$LOG_FILE" 2>&1 &
+          SERVER_PID=$!
+          trap 'kill "$SERVER_PID" 2>/dev/null || true; rm -rf "$DATA_DIR" "$LOG_FILE"' EXIT
+          for i in $(seq 1 30); do
+            if curl -sf http://localhost:4173/api/list >/dev/null; then
+              break
+            fi
+            if ! kill -0 "$SERVER_PID" 2>/dev/null; then
+              cat "$LOG_FILE"
+              exit 1
+            fi
+            sleep 0.5
+          done
+          if ! curl -sf http://localhost:4173/api/list >/dev/null; then
+            echo "Quill server did not become ready in time"
+            cat "$LOG_FILE"
+            exit 1
+          fi
+          npm run e2e
