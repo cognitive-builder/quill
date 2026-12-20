@@ -112,6 +112,7 @@ import {
   playbookGenerateSchema,
   playbookRunSchema,
   providerLabel,
+  redact,
   redlineReviewSchema,
   resolveProvider,
 } from "../domain/model.js";
@@ -220,12 +221,14 @@ export function createHandler(options) {
   const timeoutMs =
     options.ai?.timeoutMs ??
     (Number.isFinite(rawTimeout) && rawTimeout > 0 ? rawTimeout : DEFAULT_AI_TIMEOUT_MS);
-  const secrets = [env.QUILL_AI_KEY].filter(Boolean);
+  const secrets = [env.QUILL_AI_KEY, env.OPENAI_API_KEY].filter(Boolean).map((key) => key.trim());
   const aiPublic = (actor) => {
     const canConfigure = !store.protectedMode || actor.role === "owner";
     return {
       enabled: store.aiEnabled(),
       provider: providerLabel(provider),
+      model: provider?.model ? redact(provider.model, secrets) : null,
+      service: provider?.service || null,
       promptVersion: PROMPT_VERSION,
       promptVersions: {
         brief: PROMPT_VERSION,
