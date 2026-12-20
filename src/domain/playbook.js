@@ -10,6 +10,15 @@ const PRIORITIES = ["High", "Medium", "Low"];
 const KINDS = ["msa", "nda", "dpa", "custom"];
 const MSA_IDS = new Set(Object.keys(ruleNames));
 export const LADDER_RUNGS = ["standard", "fallback_1", "fallback_2", "walk_away"];
+export const APPROVER_ROLE_LABELS = {
+  reviewer: "Reviewer",
+  legal_manager: "Legal manager",
+  general_counsel: "General counsel",
+  finance_sox: "Finance / SOX",
+  privacy_dpo: "Privacy / DPO",
+};
+const PASSED_OUTCOMES = new Set(["Passed", "Fallback acceptable"]);
+const CLOSED_LIFECYCLE = new Set(["active", "cancelled", "terminated", "expired"]);
 
 const text = (value, max) => typeof value === "string" && value.length <= max;
 
@@ -42,6 +51,7 @@ export function normalizeLadder(rawLadder, { name, preferred, fallback, unaccept
   const src = rawLadder && typeof rawLadder === "object" ? rawLadder : {};
   const rung = (key, defaultsObj) => {
     const item = src[key] && typeof src[key] === "object" ? src[key] : {};
+    const extraApprover = normalizeExtraApprover(item.extraApprover);
     return {
       label: text(item.label, 80) && item.label.trim() ? item.label.trim() : defaultsObj.label,
       guidance: text(item.guidance, 2000) && item.guidance.trim() ? item.guidance.trim() : defaultsObj.guidance,
@@ -53,6 +63,8 @@ export function normalizeLadder(rawLadder, { name, preferred, fallback, unaccept
         text(item.approverRole, 60) && item.approverRole.trim()
           ? item.approverRole.trim()
           : defaultsObj.approverRole,
+      ...(text(item.approverName, 80) && item.approverName.trim() ? { approverName: item.approverName.trim() } : {}),
+      ...(extraApprover ? { extraApprover } : {}),
       ...(key === "fallback_1" && {
         autoAcceptIfCounterpartyMatches: Boolean(item.autoAcceptIfCounterpartyMatches),
       }),
@@ -102,6 +114,22 @@ function normalizeConditionalApprovers(list) {
       approverRole: item.approverRole.trim(),
       reason: text(item.reason, 300) ? item.reason.trim() : `Conditional approval (${item.approverRole.trim()})`,
     }));
+}
+
+function normalizeExtraApprover(raw) {
+  if (!raw || typeof raw !== "object") return undefined;
+  if (!text(raw.when, 300) || !raw.when.trim() || !text(raw.approverRole, 60) || !raw.approverRole.trim()) return undefined;
+  return {
+    when: raw.when.trim(),
+    approverRole: raw.approverRole.trim(),
+    reason: text(raw.reason, 300) && raw.reason.trim() ? raw.reason.trim() : `Extra approver (${raw.approverRole.trim()})`,
+  };
+}
+
+export function approverLabel(role, name) {
+  if (typeof name === "string" && name.trim()) return name.trim();
+  if (typeof role === "string" && role.trim()) return APPROVER_ROLE_LABELS[role.trim()] || role.trim();
+  return "Reviewer";
 }
 
 export function normalizeRule(raw, index = 0) {
@@ -681,11 +709,20 @@ export function playbookList(saved = []) {
   }));
   const custom = saved
     .filter((item) => item.playbook)
-    .map((item) => ({
-      ...item,
-      kind: item.playbook.kind,
-      starter: false,
-    }));
+    .map((item) => {
+      let playbook = item.playbook;
+      try {
+        playbook = validatePlaybook({ ...item.playbook, id: item.id, name: item.name, version: item.version });
+      } catch {
+        playbook = item.playbook;
+      }
+      return {
+        ...item,
+        playbook,
+        kind: playbook.kind,
+        starter: false,
+      };
+    });
   return [...starters, ...custom];
 }
 
@@ -822,9 +859,27 @@ export async function collectPlaybookFindings(doc, playbook, settings, { enabled
   }
 }
 
+function findingsOf(doc) {
+  if (Array.isArray(doc?.rules) && doc.rules.length) return doc.rules;
+  return Array.isArray(doc?.findings) ? doc.findings : [];
+}
+
+function scorecardPill(outcome) {
+  if (!outcome || outcome === "Not run") return "unchecked";
+  return PASSED_OUTCOMES.has(outcome) ? "passed" : "failed";
+}
+
+function landingRung(finding, change) {
+  if (finding?.outcome === "Passed") return "standard";
+  if (finding?.outcome === "Fallback acceptable") return "fallback_1";
+  if (change?.escalated || finding?.outcome === "Missing" || finding?.outcome === "Needs review") return "walk_away";
+  if (finding?.outcome === "Flagged" || change?.position === "Fallback") return "fallback_2";
+  return "fallback_2";
+}
+
 export function computePlaybookScorecard(doc, playbook = null) {
   const pb = playbook || starterMsa();
-  const findings = Array.isArray(doc?.findings) ? doc.findings : [];
+  const findings = findingsOf(doc);
   const changes = Array.isArray(doc?.changes) ? doc.changes : [];
   const counts = {
     passed: 0,
@@ -848,23 +903,14 @@ export function computePlaybookScorecard(doc, playbook = null) {
       else if (outcome === "Missing") counts.missing++;
       else if (outcome === "Needs review") counts.needsReview++;
       if (active?.escalated) counts.escalated++;
-      const rung =
-        outcome === "Passed"
-          ? "standard"
-          : outcome === "Fallback acceptable"
-            ? "fallback_1"
-            : active?.escalated
-              ? "walk_away"
-              : active?.position === "Fallback"
-                ? "fallback_2"
-                : outcome === "Flagged" || outcome === "Missing"
-                  ? "standard"
-                  : "standard";
+      const rung = landingRung(f || { outcome }, active);
+      const pill = scorecardPill(outcome);
       return {
         ruleId: rule.id,
         name: rule.name,
         priority: rule.priority,
         outcome,
+        pill,
         rung,
         approverRole: rule.ladder?.[rung]?.approverRole || "reviewer",
         escalated: Boolean(active?.escalated),
@@ -873,6 +919,8 @@ export function computePlaybookScorecard(doc, playbook = null) {
     });
 
   const evaluated = counts.passed + counts.fallback + counts.flagged + counts.missing + counts.needsReview;
+  const checked = byRule.filter((rule) => rule.pill !== "unchecked");
+  const needChanges = checked.filter((rule) => rule.pill === "failed").length;
   const withinPlaybook = counts.passed + counts.fallback;
   const passRate = evaluated ? Math.round((withinPlaybook / evaluated) * 100) : 0;
   const status =
@@ -890,11 +938,78 @@ export function computePlaybookScorecard(doc, playbook = null) {
     playbookVersion: pb.version || 1,
     totalRules: byRule.length,
     evaluated,
+    rulesChecked: checked.length,
+    needChanges,
     withinPlaybook,
     passRate,
     status,
     counts,
     rules: byRule,
+  };
+}
+
+function emptyLanding() {
+  return { standard: 0, fallback_1: 0, fallback_2: 0, walk_away: 0 };
+}
+
+export function computePlaybookHistory(docs = [], playbook = null, { now = new Date(), windowDays = 90 } = {}) {
+  const pb = playbook?.rules ? playbook : starterMsa();
+  const nowMs = now instanceof Date ? now.getTime() : Date.parse(now);
+  const windowMs = Math.max(1, Number(windowDays) || 90) * 86_400_000;
+  const rules = {};
+  for (const rule of (pb.rules || []).filter((item) => item.enabled !== false)) {
+    rules[rule.id] = {
+      ruleId: rule.id,
+      name: rule.name,
+      papersReviewed: 0,
+      offStandard: 0,
+      offStandardPct: null,
+      hasHistory: false,
+      landing: emptyLanding(),
+      landing90: { ...emptyLanding(), papers: 0 },
+      openPapers: 0,
+    };
+  }
+  for (const doc of Array.isArray(docs) ? docs : []) {
+    const findings = findingsOf(doc);
+    if (!findings.length) continue;
+    const reviewedAt = Date.parse(
+      doc.updatedAt || doc.indexFields?.versionAt || doc.versions?.at(-1)?.createdAt || doc.createdAt || "",
+    );
+    const inWindow = Number.isFinite(reviewedAt) && Number.isFinite(nowMs) && nowMs - reviewedAt <= windowMs && reviewedAt <= nowMs;
+    const open = !CLOSED_LIFECYCLE.has(doc.lifecycle?.state);
+    const changes = Array.isArray(doc.changes) ? doc.changes : [];
+    for (const rule of pb.rules || []) {
+      const stats = rules[rule.id];
+      if (!stats) continue;
+      const finding = findings.find((item) => item.ruleId === rule.id);
+      if (!finding?.outcome || finding.outcome === "Not run") continue;
+      const change = changes.find((item) => item.ruleId === rule.id);
+      const rung = landingRung(finding, change);
+      stats.papersReviewed += 1;
+      stats.landing[rung] += 1;
+      if (finding.outcome !== "Passed") stats.offStandard += 1;
+      if (inWindow) {
+        stats.landing90[rung] += 1;
+        stats.landing90.papers += 1;
+      }
+      if (open && !PASSED_OUTCOMES.has(finding.outcome)) stats.openPapers += 1;
+    }
+  }
+  for (const stats of Object.values(rules)) {
+    stats.hasHistory = stats.papersReviewed > 0;
+    stats.offStandardPct = stats.papersReviewed ? Math.round((stats.offStandard / stats.papersReviewed) * 100) : null;
+  }
+  const papersWithHistory = (Array.isArray(docs) ? docs : []).filter((doc) =>
+    findingsOf(doc).some((finding) => rules[finding.ruleId] && finding.outcome && finding.outcome !== "Not run"),
+  ).length;
+  return {
+    playbookId: pb.id || null,
+    playbookName: pb.name || "",
+    windowDays: Math.max(1, Number(windowDays) || 90),
+    papersWithHistory,
+    hasHistory: papersWithHistory > 0,
+    rules,
   };
 }
 

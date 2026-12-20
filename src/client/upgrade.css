@@ -1681,5 +1681,72 @@ dialog.wide .modalTitle h2 {
   font-size: 12.5px;
   font-weight: 650;
 }
+.playbookScorecard {
+  margin-top: 10px;
+  padding: 10px 12px;
+  border: 1px solid var(--line);
+  border-radius: 10px;
+  background: #f7f9fc;
+  min-width: 0;
+}
+.playbookScorecard .scorecardSummary {
+  margin: 6px 0 8px;
+  font-size: 12.5px;
+  font-weight: 620;
+}
+.scorecardTrack {
+  display: flex;
+  gap: 3px;
+  height: 6px;
+  margin-bottom: 8px;
+}
+.scorecardTrack span {
+  flex: 1;
+  border-radius: 99px;
+  background: #d7deea;
+}
+.scorecardTrack span.passed {
+  background: #1f9d63;
+}
+.scorecardTrack span.failed {
+  background: #d4534c;
+}
+.scorecardPills {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: grid;
+  gap: 4px;
+  max-height: 168px;
+  overflow: auto;
+}
+.scorecardPills li {
+  display: flex;
+  justify-content: space-between;
+  gap: 8px;
+  align-items: center;
+  font-size: 12px;
+  min-width: 0;
+}
+.scorecardPills li > span:first-child {
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+.pillPassed,
+.pillFailed {
+  flex: none;
+  border-radius: 999px;
+  padding: 1px 8px;
+  font-size: 11px;
+  font-weight: 680;
+}
+.pillPassed {
+  background: #e5f6ec;
+  color: #176c43;
+}
+.pillFailed {
+  background: #fdecea;
+  color: #b42318;
+}
 
 

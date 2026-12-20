@@ -157,6 +157,89 @@ async function checkDefinedTermConsistency(page) {
   console.log("Defined-term consistency inspector, checked reference, and apply fix ✓");
 }
 
+async function checkPlaybookLadders(page) {
+  await page.setViewportSize({ width: 1440, height: 900 });
+  await page.goto(`${origin}/?view=playbooks`);
+  await heading(page, "Playbooks");
+  await page.getByRole("button", { name: /MSA starter/ }).click();
+  const payment = page.locator("details.wsRule").filter({ hasText: "Payment terms" });
+  await payment.locator("summary").click();
+  for (const label of ["Standard", "Fallback 1", "Fallback 2", "Walk-away"]) {
+    await visible(payment.getByText(label, { exact: true }));
+  }
+  await visible(payment.getByText(/Approver:/).first());
+  const historyText = await payment.locator(".wsHistory").innerText();
+  assert.match(historyText, /No workspace history yet\.|Off standard in \d+ of \d+ papers \(\d+%\)/);
+  assert.doesNotMatch(historyText, /market/i);
+
+  const sample = await (await fetch(`${origin}/api/doc?id=sample`)).json();
+  await post("action?id=sample", {
+    author: "Review lead",
+    action: {
+      type: "policy",
+      expectedRevision: sample.revision,
+      name: "Legacy three-position",
+      settings: {
+        playbook: {
+          name: "Legacy three-position",
+          kind: "custom",
+          rules: [
+            {
+              id: "pb:pay-window",
+              name: "Payment window",
+              instruction: "Invoices should be payable in thirty days. Twenty days is fallback.",
+              preferred: "thirty (30) days",
+              fallback: "twenty (20) days",
+              unacceptable: ["fifteen (15) days"],
+              priority: "High",
+            },
+          ],
+        },
+      },
+    },
+  });
+  await page.goto(`${origin}/?view=playbooks`);
+  await heading(page, "Playbooks");
+  await page.getByRole("button", { name: /Legacy three-position/ }).click();
+  const legacy = page.locator("details.wsRule").filter({ hasText: "Payment window" });
+  await legacy.locator("summary").click();
+  for (const label of ["Standard", "Fallback 1", "Fallback 2", "Walk-away"]) {
+    await visible(legacy.getByText(label, { exact: true }));
+  }
+  await visible(legacy.getByText("No workspace history yet."));
+
+  await page.goto(`${origin}/?id=sample`);
+  await click(page, "Review settings");
+  const settings = dialog(page);
+  await settings.getByRole("checkbox", { name: /I confirm I represent/ }).check();
+  await click(settings, "Run review");
+  await page.getByRole("button", { name: /^Checks/ }).click();
+  const scorecard = page.locator(".checksPanel .playbookScorecard");
+  await visible(scorecard);
+  const doc = await (await fetch(`${origin}/api/doc?id=sample`)).json();
+  const books = await (await fetch(`${origin}/api/playbooks`)).json();
+  const playbook =
+    doc.settings.playbook ||
+    books.find((book) => book.id === (doc.settings.playbookId || "starter:msa"))?.playbook;
+  const enabled = (playbook?.rules || []).filter((rule) => rule.enabled !== false);
+  const checked = enabled.filter((rule) =>
+    doc.rules.some((finding) => finding.ruleId === rule.id && finding.outcome && finding.outcome !== "Not run"),
+  );
+  const failed = checked.filter((rule) => {
+    const outcome = doc.rules.find((finding) => finding.ruleId === rule.id).outcome;
+    return !["Passed", "Fallback acceptable"].includes(outcome);
+  });
+  const summary = await scorecard.locator(".scorecardSummary").innerText();
+  assert.equal(
+    summary,
+    `${checked.length} rules checked · ${failed.length} need ${failed.length === 1 ? "change" : "changes"}`,
+  );
+  assert.equal(await scorecard.locator(".scorecardPills li").count(), checked.length);
+  assert.equal(await scorecard.locator(".pillFailed").count(), failed.length);
+  assert.equal(await scorecard.locator(".pillPassed").count(), checked.length - failed.length);
+  console.log("Four-rung playbook ladders, three-position reload, and scorecard counts ✓");
+}
+
 function textPdf(lines) {
   const content = [
     "BT",
@@ -986,6 +1069,7 @@ try {
   await checkDefinedTermConsistency(a);
   await checkPresignatureHygiene(a);
   await checkIntake(a);
+  await checkPlaybookLadders(a);
   const mixedId = await checkMixedReturn(a);
   await checkReviewExceptions(a, mixedId);
   assert.deepEqual(errors, []);

@@ -243,6 +243,31 @@ dialog:has(.guide) {
 .precedentPanel .guideQuote {
   margin: 0;
 }
+.guideLadder {
+  display: grid;
+  gap: 8px;
+}
+.guideRung {
+  border: 1px solid #d7deeb;
+  border-radius: 10px;
+  padding: 8px 10px 10px;
+  display: grid;
+  gap: 8px;
+}
+.guideRung legend {
+  font-weight: 630;
+  padding: 0 4px;
+}
+.guideRung-walk_away {
+  background: repeating-linear-gradient(
+    -45deg,
+    #fff7ed,
+    #fff7ed 8px,
+    #ffedd5 8px,
+    #ffedd5 16px
+  );
+  border-color: #fdba74;
+}
 @media (max-width: 360px) {
   dialog:has(.guide) {
     width: calc(100vw - 10px);

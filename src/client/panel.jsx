@@ -276,6 +276,42 @@ function Suggestion({ item: c, decide, active, riskItem }) {
   );
 }
 
+function PlaybookScorecard({ scorecard }) {
+  const checked = (scorecard.rules || []).filter((rule) => rule.pill !== "unchecked");
+  return (
+    <section className="playbookScorecard" aria-label="Playbook scorecard">
+      <div className="scorecardHeader">
+        <h4>Playbook scorecard</h4>
+      </div>
+      {scorecard.rulesChecked ? (
+        <>
+          <p className="scorecardSummary">
+            {scorecard.rulesChecked} rules checked · {scorecard.needChanges} need{" "}
+            {scorecard.needChanges === 1 ? "change" : "changes"}
+          </p>
+          <div className="scorecardTrack" aria-hidden="true">
+            {checked.map((rule) => (
+              <span key={rule.ruleId} className={rule.pill === "passed" ? "passed" : "failed"} />
+            ))}
+          </div>
+          <ul className="scorecardPills">
+            {checked.map((rule) => (
+              <li key={rule.ruleId}>
+                <span>{rule.name}</span>
+                <span className={rule.pill === "passed" ? "pillPassed" : "pillFailed"}>
+                  {rule.pill === "passed" ? "Passed" : "Failed"}
+                </span>
+              </li>
+            ))}
+          </ul>
+        </>
+      ) : (
+        <p className="scorecardSummary">Run a review to score this playbook.</p>
+      )}
+    </section>
+  );
+}
+
 export function Coverage() {
   const { doc, show } = useDesk();
   const rules = doc.rules;
@@ -773,6 +809,7 @@ export default function Review() {
                   {riskTone ? `Risk ${risk.overallScore}/100` : "Unscored"}
                 </span>
               </div>
+              <PlaybookScorecard scorecard={scorecard} />
               <div className="scorecardBar">
                 <div className="scorecardRow" style={{ justifyContent: "space-between" }}>
                   {scorecard.evaluated ? (

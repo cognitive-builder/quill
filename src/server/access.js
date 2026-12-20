@@ -307,6 +307,15 @@ export class Workspace {
     }
   }
 
+  *playbookHistoryDocs() {
+    for (const id of this.documentIds()) {
+      if (!this.has(id)) continue;
+      // PostgreSQL keeps review findings in contract metadata. Listing
+      // playbooks must not open version objects just to score history.
+      yield this.storage?.contractMetadata(this.docFile(id), false) || this.load(id);
+    }
+  }
+
   *reminderSources(ids = this.documentIds()) {
     for (const id of ids) {
       // Explicit ids come from tenant-wide jobs. Check the current request's
