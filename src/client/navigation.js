@@ -4,8 +4,12 @@ import { useEffect, useState } from "react";
 // requiring a catch-all rewrite in front of the API or Office add-in.
 export function readRoute(search = location.search) {
   const params = Object.fromEntries(new URLSearchParams(search));
-  const legacy = params.id ? "review" : params.workflow || params.session ? "intake" : "home";
-  return { ...params, view: params.view || legacy };
+  // A saved session is an intake continuation, even if an older Workflows link
+  // still names that page. A workflow id alone can stay on Workflows.
+  const intakeLink = params.session || (params.workflow && params.view !== "workflows");
+  const legacy = params.id ? "review" : intakeLink ? "intake" : "home";
+  const view = params.session ? "intake" : params.view || legacy;
+  return { ...params, view };
 }
 
 // Use the same canonical target for a card, queue row and bell reminder.

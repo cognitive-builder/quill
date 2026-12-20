@@ -43,9 +43,10 @@ function completed(session) {
 
 function continuationError(route, session) {
   if (route.workflow === undefined && route.session === undefined) return "";
-  if (!route.workflow || !route.session) return "This intake link is missing a workflow or session ID.";
+  if (!route.session) return "This intake link is missing a workflow or session ID.";
   if (!session) return "Saved intake not found or no longer available.";
-  if (session.workflowId !== route.workflow) return "The saved intake belongs to a different workflow.";
+  if (route.workflow && session.workflowId !== route.workflow)
+    return "The saved intake belongs to a different workflow.";
   return "";
 }
 
@@ -149,8 +150,9 @@ export default function IntakePage() {
   const canEdit = role === "owner" || role === "reviewer";
   const session = sessions?.find((s) => s.id === route.session);
   const linkError = continuationError(route, session);
-  const tab =
-    route.tab === "data"
+  const tab = route.session
+    ? "run"
+    : route.tab === "data"
       ? "sessions"
       : route.tab === "linter"
         ? "lint"
@@ -161,6 +163,12 @@ export default function IntakePage() {
             : "run";
   const stale = error?.status === 409 || error?.status === 404;
   useEffect(() => setError(null), [route]);
+  useEffect(() => {
+    if (!session || !route.session) return;
+    const canonical = `/?view=intake&workflow=${encodeURIComponent(session.workflowId)}&session=${encodeURIComponent(session.id)}`;
+    if (location.pathname + location.search !== canonical)
+      navigate("intake", { workflow: session.workflowId, session: session.id }, { replace: true });
+  }, [session, route.session, route.workflow, route.view]);
   function go(tab) {
     if (tab === "sessions") refreshSessions();
     navigate(route.view, { tab });

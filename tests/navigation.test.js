@@ -61,6 +61,8 @@ test("saved legacy and canonical intake URLs restore the same workflow session",
   assert.deepEqual(readRoute("?workflow=wf-vendor-order&session=wfs-773"), intake);
   assert.deepEqual(readRoute(locationFor("intake", intake).slice(1)), intake);
   assert.equal(readRoute("?view=workflows&workflow=wf-vendor-order").view, "workflows");
+  assert.equal(readRoute("?view=workflows&workflow=wf-vendor-order&session=wfs-773").view, "intake");
+  assert.equal(readRoute("?session=wfs-773").view, "intake");
 });
 
 test("a deep link retains both matter and exact task across reload", () => {
