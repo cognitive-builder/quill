@@ -249,9 +249,6 @@ function App({ role = "owner", protectedMode = false, name: login, username, man
     if (reviewing && route.id) setLastReviewId(route.id);
   }, [reviewing, route.id]);
   useEffect(() => {
-    if (!word && route.view === "review" && !route.id) navigate("contracts", {}, { replace: true });
-  }, [route.view, route.id]);
-  useEffect(() => {
     if (word || !route.id || current.current?.id === requestedId) return;
     const controller = new AbortController();
     setError("");

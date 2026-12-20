@@ -670,10 +670,16 @@ try {
     a.getByRole("navigation", { name: "Main" }).getByRole("link", { name: label, exact: true }).click();
   await visible(a.getByRole("heading", { name: /Good (morning|afternoon|evening), Alex/ }));
   const deskLink = a.getByRole("navigation", { name: "Main" }).getByRole("link", { name: "Review Desk", exact: true });
-  assert.equal(await deskLink.getAttribute("href"), "/?view=contracts");
+  assert.equal(await deskLink.getAttribute("href"), "/?view=review");
   await deskLink.click();
-  await heading(a, "Contracts");
+  await visible(a.locator(".desk .stage"));
+  assert.equal(new URL(a.url()).searchParams.get("view"), "review");
   assert.equal(new URL(a.url()).searchParams.get("id"), null);
+  await a.goto(`${origin}/?view=review`);
+  await visible(a.locator(".desk .stage"));
+  assert.equal(new URL(a.url()).searchParams.get("view"), "review");
+  await nav("Contracts");
+  await heading(a, "Contracts");
   await nav("Home");
   const { horizon, riskMap } = await (await fetch(`${origin}/api/portfolio`)).json();
   const returned = horizon.urgent.filter((entry) => entry.kind === "hidden_redline");

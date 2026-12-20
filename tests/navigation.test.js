@@ -13,12 +13,15 @@ test("Home has no hidden matter in its URL; legacy share links open the desk", (
   assert.equal(locationFor("review", pageParams("review", "matter-1")), "/?id=matter-1");
 });
 
-test("Review Desk resumes an explicit or last opened matter and never invents the sample", () => {
-  assert.equal(locationFor("review"), "/");
+test("Review Desk opens the review workspace and resumes an explicit or last opened matter", () => {
+  assert.equal(locationFor("review"), "/?view=review");
+  assert.deepEqual(readRoute("?view=review"), { view: "review" });
   assert.equal(reviewMatter(readRoute(""), ""), undefined);
+  assert.equal(reviewMatter(readRoute("?view=review"), ""), undefined);
   assert.equal(reviewMatter(readRoute("?view=contracts"), "demo-voice"), "demo-voice");
   assert.equal(reviewMatter(readRoute("?id=nda"), "demo-voice"), "nda");
-  assert.equal(locationFor("review", { id: reviewMatter(readRoute(""), "") }), "/");
+  assert.equal(locationFor("review", { id: reviewMatter(readRoute(""), "") }), "/?view=review");
+  assert.equal(locationFor("review", { id: reviewMatter(readRoute(""), "demo-voice") }), "/?id=demo-voice");
   assert.equal(locationFor("contracts"), "/?view=contracts");
 });
 
