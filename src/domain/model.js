@@ -1,6 +1,7 @@
 import {
   CLAUSE_REWRITE_VERSION,
   COMMENT_DRAFT_VERSION,
+  COVER_EMAIL_VERSION,
   FIRST_PASS_VERSION,
   PLAYBOOK_GENERATE_VERSION,
   PLAYBOOK_RUN_VERSION,
@@ -11,6 +12,7 @@ import {
 export {
   CLAUSE_REWRITE_VERSION,
   COMMENT_DRAFT_VERSION,
+  COVER_EMAIL_VERSION,
   FIRST_PASS_VERSION,
   PLAYBOOK_GENERATE_VERSION,
   PLAYBOOK_RUN_VERSION,
@@ -143,6 +145,15 @@ export const commentDraftSchema = {
   properties: {
     text: { type: "string", minLength: 1, maxLength: 5000 },
     audience: { type: "string", minLength: 1, maxLength: 20 },
+  },
+};
+
+export const coverEmailSchema = {
+  type: "object",
+  required: ["subject", "body"],
+  properties: {
+    subject: { type: "string", minLength: 1, maxLength: 200 },
+    body: { type: "string", minLength: 40, maxLength: 8000 },
   },
 };
 
@@ -434,6 +445,21 @@ function commentDraftFake(data, mode) {
   return { text: text.trim(), audience };
 }
 
+function coverEmailFake(data, mode) {
+  if (mode === "schema") return { text: "unstructured" };
+  if (mode === "invalid") {
+    return {
+      subject: "Walk-away terms",
+      body: "Please accept our walk-away threshold. Market standard is 80% of deals.",
+    };
+  }
+  const body = String(data?.deterministicBody || "").trim();
+  return {
+    subject: String(data?.subject || "Markup").slice(0, 200),
+    body: body.length >= 40 ? body : `${body}\n\nPlease review the attached draft.`.trim(),
+  };
+}
+
 function firstPassFake(data, mode) {
   if (mode === "empty") return { findings: [] };
   if (mode === "schema") return { text: "unstructured" };
@@ -503,6 +529,7 @@ export function fakeProvider({ mode = "cite", delayMs = 0 } = {}) {
       if (data?.task === "redline-review") return redlineReviewFake(data, mode);
       if (data?.task === "clause-rewrite") return clauseRewriteFake(data, mode);
       if (data?.task === "comment-draft") return commentDraftFake(data, mode);
+      if (data?.task === "cover-email") return coverEmailFake(data, mode);
       const span = data?.spans?.[0];
       if (!span) return { answer: "", citations: [] };
       if (mode === "invalid")

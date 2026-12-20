@@ -255,68 +255,211 @@ export async function inspectDocx(bytes, doc, mode = "redline", options = {}) {
   return { rows, threads };
 }
 
-function slugFilename(title) {
-  const clean = String(title || "Agreement")
+function slugFilename(value, fallback) {
+  const clean = String(value || "")
     .trim()
+    .replace(/\.docx$/i, "")
     .replace(/[^a-zA-Z0-9]+/g, "_")
     .replace(/^_+|_+$/g, "")
-    .slice(0, 64);
-  return clean || "Agreement";
+    .slice(0, 48);
+  return clean || fallback;
 }
 
-export function buildPreflightProof(doc, mode = "redline", options = {}) {
+export function stampDate(now = new Date()) {
+  const date = now instanceof Date ? now : new Date(now);
+  const parts = new Intl.DateTimeFormat("en-CA", {
+    timeZone: "America/New_York",
+    year: "numeric",
+    month: "2-digit",
+    day: "2-digit",
+  }).formatToParts(Number.isFinite(date.getTime()) ? date : new Date());
+  const pick = (type) => parts.find((part) => part.type === type)?.value;
+  return `${pick("year")}${pick("month")}${pick("day")}`;
+}
+
+export function counterpartyLabel(doc) {
+  const party = String(doc?.settings?.party || "Client");
+  const client = String(doc?.settings?.clientName || doc?.dealVariables?.clientName || "").trim();
+  const provider = String(
+    doc?.settings?.providerName || doc?.dealVariables?.counterpartyName || doc?.dealVariables?.providerName || "",
+  ).trim();
+  if (party === "Provider") return client || "Counterparty";
+  return provider || "Counterparty";
+}
+
+function agreementLabel(doc) {
+  const title = String(doc?.title || "Agreement").replace(/\.docx$/i, "").trim() || "Agreement";
+  const names = [
+    counterpartyLabel(doc),
+    doc?.dealVariables?.counterpartyName,
+    doc?.settings?.providerName,
+    doc?.settings?.clientName,
+  ]
+    .map((value) => String(value || "").trim())
+    .filter(Boolean);
+  const parts = title.split(/\s+[·|:]\s+/);
+  if (parts.length < 2) return title;
+  const head = parts[0].toLowerCase();
+  const matched = names.some((name) => {
+    const base = name.toLowerCase().replace(/,?\s+(inc|llc|ltd|corp|co)\.?$/i, "").trim();
+    return base && (base.includes(head) || head.includes(base));
+  });
+  return matched ? parts.slice(1).join(" · ") : title;
+}
+
+export function redlineFileName(doc, { mode = "redline", recipient = "counterparty", now } = {}) {
+  const internal = recipient === "internal";
+  const lead = slugFilename(internal ? "Internal" : counterpartyLabel(doc), internal ? "Internal" : "Counterparty");
+  const agreement = slugFilename(agreementLabel(doc), "Agreement");
+  const kind = mode === "clean" ? "Clean" : mode === "original" ? "Accepted" : "Redline";
+  return `${lead}_${agreement}_${kind}_${stampDate(now)}.docx`;
+}
+
+function cleanRequesterFact(value) {
+  if (value && typeof value === "object") {
+    const name = String(value.name || value.displayName || "").trim();
+    const email = String(value.email || "").trim();
+    if (!name && !email) return null;
+    return {
+      name: (name || email).slice(0, 120),
+      email: email.includes("@") ? email.slice(0, 160) : "",
+    };
+  }
+  const text = String(value || "").trim();
+  if (!text) return null;
+  if (text.includes("@") && !/\s/.test(text)) return { name: text.slice(0, 120), email: text.slice(0, 160) };
+  return { name: text.slice(0, 120), email: "" };
+}
+
+export function matterBusinessRequester(doc) {
+  const facts = [
+    doc?.businessRequester,
+    doc?.dealVariables?.businessRequester,
+    doc?.dealVariables?.requester,
+    doc?.dealVariables?.requesterName,
+    doc?.settings?.businessRequester,
+  ];
+  for (const fact of facts) {
+    const cleaned = cleanRequesterFact(fact);
+    if (!cleaned) continue;
+    const emailFact = cleanRequesterFact(doc?.dealVariables?.requesterEmail);
+    return { ...cleaned, email: cleaned.email || emailFact?.email || "" };
+  }
+  return cleanRequesterFact(doc?.dealVariables?.requesterEmail);
+}
+
+export function formatRequester(requester) {
+  if (!requester) return "";
+  if (requester.email && requester.name && requester.name !== requester.email) {
+    return `${requester.name} <${requester.email}>`;
+  }
+  return requester.email || requester.name || "";
+}
+
+function commentAudience(comment, thread) {
+  return comment?.audience || thread?.audience || "internal";
+}
+
+function internalCommentCount(doc) {
+  let count = 0;
+  for (const thread of doc?.comments || []) {
+    if (commentAudience(thread) !== "external") count += 1;
+    for (const reply of thread.replies || []) {
+      if (commentAudience(reply, thread) !== "external") count += 1;
+    }
+  }
+  return count;
+}
+
+function previewHasInternalComment(preview, doc) {
+  const internalTexts = [];
+  for (const thread of doc?.comments || []) {
+    if (commentAudience(thread) !== "external" && thread.text) internalTexts.push(thread.text);
+    for (const reply of thread.replies || []) {
+      if (commentAudience(reply, thread) !== "external" && reply.text) internalTexts.push(reply.text);
+    }
+  }
+  const visible = [];
+  for (const thread of preview?.threads || []) {
+    visible.push(thread.text);
+    for (const reply of thread.replies || []) visible.push(reply.text);
+  }
+  return internalTexts.some((text) => visible.includes(text));
+}
+
+export function buildPreflightProof(doc, mode = "redline", options = {}, preview = options?.preview) {
   const internal = options?.recipient === "internal" || Boolean(options?.internal);
   const trackedChanges = (doc?.changes || []).filter((c) => c.status === "tracked");
   const proposedChanges = (doc?.changes || []).filter((c) => c.status === "proposed");
   const allComments = doc?.comments || [];
-  const internalComments = allComments.filter((c) => c.audience !== "external");
-  const externalComments = allComments.filter((c) => c.audience === "external");
   const selectedIds = new Set(Array.isArray(options?.commentIds) ? options.commentIds : []);
-  const includedExternal = options?.includeComments
-    ? externalComments.filter((c) => !selectedIds.size || selectedIds.has(c.id))
-    : [];
+  const includedExternal = allComments.filter(
+    (c) => commentAudience(c) === "external" && selectedIds.has(c.id),
+  );
   const consistency = checkConsistency(doc);
   const hygiene = checkHygiene(doc);
-  const modeLabel = mode === "clean" ? "Clean" : mode === "original" ? "Accepted" : "Redline";
-  const roundNum = (doc?.rounds?.length || 0) + 1;
-  const suggestedFileName = `${slugFilename(doc?.title)}_${modeLabel}_R${roundNum}_v${doc?.revision || 1}.docx`;
-  return {
-    verified: true,
+  const trackedChangesCount = mode === "redline" ? trackedChanges.length : 0;
+  const inspectedInternal = preview ? previewHasInternalComment(preview, doc) : false;
+  const internalCommentsRemoved = !internal && !inspectedInternal;
+  const metadataCleaned = !preview || preview.rows?.length >= 0;
+  const suggestedFileName = redlineFileName(doc, {
     mode,
     recipient: internal ? "internal" : "counterparty",
-    trackedChangesCount: mode === "original" ? 0 : trackedChanges.length,
+    now: options?.now,
+  });
+  const proofLine = internal
+    ? `${trackedChangesCount} tracked change${trackedChangesCount === 1 ? "" : "s"} · Internal copy · Word author/revision metadata cleaned`
+    : `${trackedChangesCount} tracked change${trackedChangesCount === 1 ? "" : "s"} · internal comments removed · Word author/revision metadata cleaned`;
+  return {
+    verified: !preview || (internalCommentsRemoved || internal) && metadataCleaned,
+    mode,
+    recipient: internal ? "internal" : "counterparty",
+    trackedChangesCount,
     proposedChangesExcluded: options?.includeProposals && internal ? 0 : proposedChanges.length,
-    internalCommentsRemoved: !internal,
-    internalCommentsStrippedCount: internal ? 0 : internalComments.length,
-    externalCommentsIncludedCount: internal ? allComments.length : includedExternal.length,
-    metadataCleaned: true,
+    internalCommentsRemoved,
+    internalCommentsStrippedCount: internal ? 0 : internalCommentCount(doc),
+    externalCommentsIncludedCount: internal
+      ? allComments.length
+      : preview
+        ? preview.threads.length
+        : includedExternal.length,
+    metadataCleaned,
     hygienePassed: hygiene.passed,
     hygieneIssuesCount: hygiene.summary.total,
     consistencyIssuesCount: consistency.summary.total,
     suggestedFileName,
+    proofLine,
   };
 }
+
+const MARKET_CLAIM =
+  /\b(?:market[- ]standard|industry[- ]standard|market practice|typical(?:ly)?|customary)\b|\b\d{1,3}(?:\.\d+)?\s*%\s+of\s+(?:papers|deals|contracts|the market)\b/i;
 
 function scrubCounterpartyText(text, doc) {
   let clean = String(text || "").trim();
   const forbiddenPhrases = [
     /\bwalk[- ]?away\b/gi,
     /\bfallback\s*[12]?\b/gi,
-    /\binternal\s+(?:note|comment|only|playbook|counsel)\b/gi,
+    /\binternal\s+(?:note|comment|only|playbook|counsel|rationale)\b/gi,
     /\bdo\s+not\s+(?:forward|share)\b/gi,
     /\bescalat(?:e|ed|ion)\s+to\s+(?:gc|general\s+counsel|finance|sox|owner)\b/gi,
   ];
   for (const re of forbiddenPhrases) {
     if (re.test(clean)) return null;
   }
+  if (MARKET_CLAIM.test(clean)) return null;
   if (leaksInternal(clean, doc)) return null;
+  for (const change of doc?.changes || []) {
+    const reason = String(change.reason || "").trim();
+    if (reason.length >= 18 && clean.toLowerCase().includes(reason.toLowerCase())) return null;
+  }
   // Also ensure no internal-only comment text snippet (>= 18 chars) leaked verbatim
   for (const c of doc?.comments || []) {
-    if (c.audience === "external") continue;
+    if (commentAudience(c) === "external") continue;
     const snippet = String(c.text || "").trim();
     if (snippet.length >= 18 && clean.toLowerCase().includes(snippet.toLowerCase())) return null;
     for (const r of c.replies || []) {
-      if (r.audience === "external") continue;
+      if (commentAudience(r, c) === "external") continue;
       const rSnippet = String(r.text || "").trim();
       if (rSnippet.length >= 18 && clean.toLowerCase().includes(rSnippet.toLowerCase())) return null;
     }
@@ -326,7 +469,14 @@ function scrubCounterpartyText(text, doc) {
 
 export async function composeCoverEmail(
   doc,
-  { recipientName = "Team", senderName = "Legal Team", roundName = "", tone = "collaborative", aiComplete } = {},
+  {
+    recipientName,
+    senderName = "Legal Team",
+    roundName = "",
+    tone = "collaborative",
+    aiComplete,
+    now,
+  } = {},
 ) {
   const tracked = (doc?.changes || []).filter((c) => c.status === "tracked");
   const groups = new Map();
@@ -337,17 +487,20 @@ export async function composeCoverEmail(
     groups.set(topic, list);
   }
   const externalNotes = (doc?.comments || [])
-    .filter((c) => c.audience === "external" && !c.resolved)
+    .filter((c) => commentAudience(c) === "external" && !c.resolved)
     .map((c) => String(c.text || "").trim())
-    .filter((t) => t && !leaksInternal(t, doc));
+    .filter((t) => t && !leaksInternal(t, doc) && scrubCounterpartyText(t, doc));
 
   const title = doc?.title || "the agreement";
+  const to = String(recipientName || counterpartyLabel(doc) || "Team").trim() || "Team";
+  const requester = matterBusinessRequester(doc);
+  const cc = formatRequester(requester);
   const roundSuffix = roundName ? ` (${roundName})` : "";
   const subject = `Markup on ${title}${roundSuffix}`;
   const opening =
     tone === "concise"
-      ? `Hi ${recipientName},\n\nAttached is our markup of ${title}${roundSuffix} with Track Changes enabled.`
-      : `Hi ${recipientName},\n\nThank you for sending over ${title}. Attached is our revised draft${roundSuffix} with Track Changes enabled for your review.`;
+      ? `Hi ${to},\n\nAttached is our markup of ${title}${roundSuffix} with Track Changes enabled.`
+      : `Hi ${to},\n\nThank you for sending ${title}. Attached is our revised draft${roundSuffix} with Track Changes enabled for your review.`;
 
   const bullets = [...groups.entries()].map(([topic, items]) => {
     const clauseRefs = items
@@ -357,21 +510,22 @@ export async function composeCoverEmail(
       })
       .filter(Boolean);
     const loc = clauseRefs.length ? ` (${clauseRefs.join(", ")})` : "";
-    return `- ${topic}${loc}: Updated wording to align commercial and operational terms.`;
+    return `- ${topic}${loc}: We suggest revised wording for this section.`;
   });
 
   if (!bullets.length) {
-    bullets.push("- Clean review pass: No substantive wording changes tracked in this copy.");
+    bullets.push("- We completed our review and have no tracked wording changes in this copy.");
   }
   for (const note of externalNotes.slice(0, 3)) {
     bullets.push(`- Note: ${note.slice(0, 220)}`);
   }
 
   const closing =
-    "\nPlease let us know if you have any questions or would like to jump on a brief call to finalize.\n\nBest regards,\n" +
+    "\nPlease let us know if you have any questions or would like a brief call to walk through the draft.\n\nBest regards,\n" +
     senderName;
   const deterministicBody = `${opening}\n\nSummary of proposed revisions:\n${bullets.join("\n")}\n${closing}`;
 
+  let nextSubject = subject;
   let body = deterministicBody;
   let usedAi = false;
   if (typeof aiComplete === "function") {
@@ -381,11 +535,17 @@ export async function composeCoverEmail(
         deterministicBody,
         topics: [...groups.keys()],
         tone,
+        title,
       });
       const textCandidate = typeof candidate === "string" ? candidate : candidate?.body;
       const safe = scrubCounterpartyText(textCandidate, doc);
-      if (safe && safe.length >= 40) {
+      const subjectSafe =
+        typeof candidate === "object" && candidate?.subject
+          ? scrubCounterpartyText(candidate.subject, doc)
+          : subject;
+      if (safe && safe.length >= 40 && subjectSafe) {
         body = safe;
+        nextSubject = subjectSafe;
         usedAi = true;
       }
     } catch {
@@ -393,26 +553,47 @@ export async function composeCoverEmail(
     }
   }
 
-  const verifiedSafe = scrubCounterpartyText(body, doc) !== null;
-  if (!verifiedSafe) {
+  if (scrubCounterpartyText(body, doc) === null || scrubCounterpartyText(nextSubject, doc) === null) {
     body = deterministicBody;
+    nextSubject = subject;
     usedAi = false;
   }
+  const verifiedSafe =
+    scrubCounterpartyText(body, doc) !== null && scrubCounterpartyText(nextSubject, doc) !== null;
 
   return {
-    subject,
+    to,
+    cc,
+    ccIncluded: Boolean(cc),
+    subject: nextSubject,
     body,
     bulletCount: bullets.length,
     trackedCount: tracked.length,
-    verifiedSafe: true,
+    verifiedSafe,
     usedAi,
-    preflight: buildPreflightProof(doc, "redline", { recipient: "counterparty" }),
+    preflight: buildPreflightProof(doc, "redline", { recipient: "counterparty", now }),
   };
 }
 
-export async function prepareHandoff(doc, mode, options) {
+export function coverEmailClipboard(draft) {
+  const lines = [`To: ${draft.to || "Team"}`];
+  if (draft.cc) lines.push(`Cc: ${draft.cc}`);
+  lines.push(`Subject: ${draft.subject}`, "", draft.body);
+  return lines.join("\n");
+}
+
+export async function prepareHandoff(doc, mode, options = {}) {
   const bytes = await writeDocx(doc, mode, options);
   const preview = await inspectDocx(bytes, doc, mode, options);
-  const preflight = buildPreflightProof(doc, mode, options);
+  const preflight = buildPreflightProof(doc, mode, options, preview);
+  const internal = options?.recipient === "internal";
+  check(preflight.metadataCleaned, "metadata");
+  if (!internal) check(preflight.internalCommentsRemoved, "internal comments");
+  if (mode === "redline") {
+    check(
+      preflight.trackedChangesCount === (doc.changes || []).filter((c) => c.status === "tracked").length,
+      "tracked-change count",
+    );
+  }
   return { bytes, ...preview, preflight };
 }

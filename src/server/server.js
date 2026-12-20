@@ -114,6 +114,8 @@ import {
 } from "../domain/playbook.js";
 import {
   briefSystem,
+  COVER_EMAIL_VERSION,
+  coverEmailSystem,
   FIRST_PASS_VERSION,
   PLAYBOOK_GENERATE_VERSION,
   PROMPT_VERSION,
@@ -124,6 +126,7 @@ import {
   clauseRewriteSchema,
   commentDraftSchema,
   complete,
+  coverEmailSchema,
   DEFAULT_AI_TIMEOUT_MS,
   playbookGenerateSchema,
   playbookRunSchema,
@@ -866,7 +869,11 @@ export function createHandler(options) {
           );
           createdDoc.businessUnitId = bu?.id || null;
           createdDoc.vendorId = vMatch?.id || null;
-          createdDoc.dealVariables = dealVariables;
+          createdDoc.dealVariables = {
+            ...dealVariables,
+            ...(session.variables.counterpartyName && { counterpartyName: session.variables.counterpartyName }),
+            ...(session.createdBy && { businessRequester: session.createdBy }),
+          };
           createdDoc.lifecycle = transitionLifecycle(createdDoc, {
             to: "internal_review",
             actor: user.name || "Intake Router",
@@ -885,7 +892,12 @@ export function createHandler(options) {
               .filter(Boolean).join(" · ");
             createdDoc = create(id, { ...artifacts[0].doc, title }, user.name || "Alex Morgan");
             createdDoc.businessUnitId = bu?.id || null;
-            createdDoc.dealVariables = { ...dealVariables, paperOrigin: "our_paper" };
+            createdDoc.dealVariables = {
+              ...dealVariables,
+              paperOrigin: "our_paper",
+              ...(session.variables.counterpartyName && { counterpartyName: session.variables.counterpartyName }),
+              ...(session.createdBy && { businessRequester: session.createdBy }),
+            };
           }
         }
         if (createdDoc) session.linkedReviewId = createdDoc.id;
@@ -1663,13 +1675,36 @@ export function createHandler(options) {
         store.authorize(user, "round");
         check(store.has(id), "Document not found", 404);
         const doc = store.load(id);
+        const enabled = store.aiEnabled() && Boolean(provider);
         const note = await composeCoverEmail(doc, {
-          recipientName: typeof body.recipientName === "string" ? body.recipientName.slice(0, 80) : "Team",
+          recipientName: typeof body.recipientName === "string" ? body.recipientName.slice(0, 80) : undefined,
           senderName:
             user.name || (typeof body.senderName === "string" ? body.senderName.slice(0, 80) : "Legal Team"),
           roundName: typeof body.roundName === "string" ? body.roundName.slice(0, 80) : "",
           tone: body.tone === "concise" ? "concise" : "collaborative",
+          aiComplete: enabled
+            ? (payload) =>
+                complete(
+                  provider,
+                  {
+                    system: coverEmailSystem,
+                    input: JSON.stringify({
+                      task: "cover-email",
+                      title: doc.title,
+                      subject: payload.subject,
+                      deterministicBody: payload.deterministicBody,
+                      topics: payload.topics,
+                      tone: payload.tone,
+                    }),
+                    schema: coverEmailSchema,
+                  },
+                  { timeoutMs, secrets },
+                )
+            : undefined,
         });
+        if (note.usedAi) {
+          store.log(user, `Cover email draft · ${COVER_EMAIL_VERSION}`, doc.id);
+        }
         return json({
           ...note,
           preflight: buildPreflightProof(doc, body.mode || "redline", { recipient: "counterparty" }),
