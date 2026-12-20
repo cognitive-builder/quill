@@ -46,19 +46,23 @@ test("Full 6-Layer Quill CLM Platform E2E: Intake -> Review -> Risk -> Approvals
       url: "https://hooks.example.com/platform-audit",
     });
 
-    // 1. Layer 3: Guided Intake session with third-party paper kickout -> creates real Review Desk matter
+    // One matter from intake all the way through activation. Do not switch
+    // to the pre-reviewed sample when a preceding step failed to link it.
     const intake = await postJson("/api/workflows/sessions", {
-      workflowId: "wf-enterprise-saas",
+      workflowId: "wf-vendor-order",
+      businessUnitId: "bu-assessment-platforms",
+      openAsReview: true,
       answers: {
-        counterpartyName: "Northstar Cloud Inc.",
-        buId: "bu-enterprise",
-        contractValueUsd: 300000,
-        paperSource: "third_party_paper",
-        includesPersonalData: true,
+        counterpartyName: "Northstar Cloud Services, LLC",
+        paperOrigin: "our_paper",
+        effectiveDate: "2026-09-14",
+        lineItems: [{ description: "Reserve additional exam capacity", amount: 43000 }],
+        paymentDays: 21,
       },
     });
-    assert.ok(intake.session.id);
-    const reviewId = intake.session.linkedReviewId || "sample";
+    const reviewId = intake.session.linkedReviewId;
+    assert.ok(reviewId && reviewId !== "sample");
+    assert.equal(intake.session.generatedArtifacts.length, 1);
 
     // 2. Layer 1 & 2: Consistency, Hygiene, Risk & Pre-flight Cover Email
     const cons = await getJson(`/api/consistency?id=${encodeURIComponent(reviewId)}`);
@@ -66,23 +70,30 @@ test("Full 6-Layer Quill CLM Platform E2E: Intake -> Review -> Risk -> Approvals
     const hyg = await getJson(`/api/hygiene?id=${encodeURIComponent(reviewId)}`);
     assert.equal(typeof hyg.passed, "boolean");
     const risk = await getJson(`/api/risk?id=${encodeURIComponent(reviewId)}`);
-    assert.equal(typeof risk.risk.overallScore, "number");
+    assert.equal(risk.risk.dealMetrics.contractValueUsd, 43000);
     const cover = await postJson(`/api/cover-email?id=${encodeURIComponent(reviewId)}`, {
       recipientName: "Northstar Legal",
     });
     assert.ok(cover.body);
 
     // 3. Layer 4: Lifecycle transitions -> Signature -> Activate Contract (triggers Layer 6 auto-obligations & webhook!)
-    const activeDocId = "sample";
-    await postJson(`/api/lifecycle?id=${activeDocId}`, { to: "internal_review", businessUnitId: "bu-enterprise" });
-    await postJson(`/api/lifecycle?id=${activeDocId}`, { to: "approval" });
-    await postJson(`/api/lifecycle?id=${activeDocId}`, { to: "signature" });
-    await postJson(`/api/lifecycle?id=${activeDocId}`, {
-      to: "active",
-      verifiedMetadata: true,
-      overrideGate: true,
-      reason: "GC signed off on activation for E2E test",
+    const lifecycle = `/api/lifecycle?id=${reviewId}`;
+    const decisions = `/api/approvals?id=${reviewId}`;
+    await postJson(lifecycle, { to: "internal_review", vendorId: "vnd-northstar-cloud" });
+    await postJson(lifecycle, { to: "approval" });
+    let { approvals } = await postJson(decisions, { type: "evaluate" });
+    assert.ok(approvals.some((s) => s.approverRole === "privacy_dpo" && s.status === "pending"));
+    for (const step of approvals) {
+      ({ approvals } = await postJson(decisions, { type: "decide", decision: "approved", stepId: step.id }));
+    }
+    assert.ok(approvals.every((s) => s.status === "approved"));
+    const signature = await postJson(lifecycle, { to: "signature" });
+    assert.equal(signature.gate.canActivate, true, signature.gate.blockers.join(" "));
+    const active = await postJson(lifecycle, {
+      to: "active", reason: "Verified signed order",
     });
+    assert.equal(active.doc.id, reviewId);
+    assert.equal(active.lifecycle.state, "active");
 
     // Verify signed contract.activated webhook arrived with valid HMAC signature
     const activatedWh = deliveredWebhooks.find((w) => w.headers["X-Quill-Event"] === "contract.activated");
@@ -97,29 +108,35 @@ test("Full 6-Layer Quill CLM Platform E2E: Intake -> Review -> Risk -> Approvals
 
     // 4. Layer 5: Tabular Matrix, Contract Family, Portfolio Risk Map, Memory & Deal Desk Copilot
     const mtx = await postJson("/api/matrix", { type: "create", name: "Platform Matrix" });
-    assert.ok(mtx.matrix.rows.length >= 1);
+    assert.equal(mtx.matrix.rows.find((r) => r.docId === reviewId).cells.contract_value.value, "$43,000");
 
     const fam = await postJson("/api/families", {
       type: "create",
       name: "Northstar Family",
       counterparty: "Northstar Cloud Inc.",
-      members: [{ docId: activeDocId, docType: "msa" }],
+      members: [{ docId: reviewId, docType: "msa" }],
     });
     assert.equal(fam.family.memberCount, 1);
 
     const portfolio = await getJson("/api/portfolio");
-    assert.ok(portfolio.riskMap.totalContracts >= 1);
+    assert.equal(portfolio.riskMap.points.find((p) => p.docId === reviewId).lifecycleState, "active");
 
     const copilot = await postJson("/api/copilot", {
-      docId: activeDocId,
+      docId: reviewId,
       question: "Assess risk, hygiene readiness, and counterparty history",
     });
     assert.equal(copilot.readOnly, true);
     assert.ok(copilot.trace.length >= 1);
 
     // 5. Layer 6: Obligations, Legal Ops ROI, Provenance Chain Verification & MCP Endpoint
-    const obs = await getJson(`/api/v1/obligations?docId=${activeDocId}`);
-    assert.ok(Array.isArray(obs.obligations));
+    const obs = await getJson(`/api/v1/obligations?docId=${reviewId}`);
+    const payment = obs.obligations.find((o) => o.category === "payment");
+    assert.equal(payment.paymentDays, 21);
+    assert.equal(payment.dueDate, null, "A target invoice date is not an observed invoice");
+    const posted = await postJson("/api/v1/obligations", {
+      type: "update", obligationId: payment.id, paymentStartDate: "2026-09-22",
+    });
+    assert.equal(posted.obligations.find((o) => o.id === payment.id).dueDate, "2026-10-13");
 
     const roi = await getJson("/api/v1/analytics/roi");
     assert.equal(roi.roi.dataProvenance, "derived_strictly_from_workspace_records");
