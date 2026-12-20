@@ -207,8 +207,8 @@
   padding: 3px 16px 14px;
 }
 .issue.current {
-  padding: 13px 15px 14px;
-  margin: 0 1px 10px;
+  padding: 13px 15px 12px;
+  margin: 0 1px 8px;
   cursor: default;
   border-color: #86a2f3;
 }
@@ -921,6 +921,41 @@
   font-weight: 680;
   background: #e6f0ff;
   color: #1d4ed8;
+}
+.whyItMatters {
+  margin: 4px 0 6px;
+  padding: 0;
+}
+.whyItMatters b {
+  display: inline;
+  margin-right: 6px;
+  font-size: 11px;
+  letter-spacing: 0.04em;
+  text-transform: uppercase;
+  color: var(--muted);
+}
+.whyItMatters p {
+  display: inline;
+  margin: 0;
+  font-size: 12px;
+  line-height: 1.35;
+}
+.whyItMatters .exposureAmount {
+  display: block;
+  margin-top: 2px;
+  font-weight: 620;
+  color: #172036;
+}
+.proposedInsert {
+  margin: 8px 0;
+}
+.proposedInsert b {
+  display: block;
+  margin-bottom: 4px;
+  font-size: 11px;
+  letter-spacing: 0.04em;
+  text-transform: uppercase;
+  color: var(--muted);
 }
 .acceptTriage {
   display: grid;

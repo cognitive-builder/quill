@@ -38,6 +38,8 @@ import Assistant from "./assistant.jsx";
 import Review from "./panel.jsx";
 import Dialogs from "./dialogs.jsx";
 import { readDocx } from "../domain/docx.js";
+import { starterMsa } from "../domain/playbook.js";
+import { riskTone, scoreDocumentRisk, scoresByClause } from "../domain/risk.js";
 import Access from "./access.jsx";
 import WordHeader from "../word/word-pane.jsx";
 import "@fontsource/source-serif-4/latin-400.css";
@@ -87,6 +89,7 @@ function App({ role = "owner", protectedMode = false, name: login, username, man
     [zoom, setZoom] = useState(100),
     [drawer, setDrawerOpen] = useState(false);
   const [connected, setConnected] = useState(false);
+  const [remoteRisk, setRemoteRisk] = useState(null);
   const [playbookDraft, setPlaybookDraft] = useState(null);
   const [wordSelection, setWordSelection] = useState(null);
   const [range, setRange] = useState(null);
@@ -264,6 +267,20 @@ function App({ role = "owner", protectedMode = false, name: login, username, man
   useEffect(() => {
     if (reviewing && route.panel === "rounds" && doc?.id === requestedId) show({ type: "rounds" });
   }, [route, doc?.id]);
+  useEffect(() => {
+    if (!doc?.id) {
+      setRemoteRisk(null);
+      return;
+    }
+    let live = true;
+    setRemoteRisk(null);
+    response(`/api/risk?id=${encodeURIComponent(doc.id)}`)
+      .then((data) => live && setRemoteRisk(data.risk || null))
+      .catch(() => live && setRemoteRisk(null));
+    return () => {
+      live = false;
+    };
+  }, [doc?.id, doc?.revision]);
   useEffect(() => {
     if (!reviewing || !route.clause || doc?.id !== requestedId) return;
     const clause = doc.clauses.find((c) => c.id === route.clause);
@@ -485,6 +502,16 @@ function App({ role = "owner", protectedMode = false, name: login, username, man
     find,
     upload: () => uploader.current.click(),
     connected,
+    risk:
+      remoteRisk ||
+      (doc
+        ? scoreDocumentRisk(doc, {
+            playbook: doc.settings?.playbook || starterMsa(),
+            dealContext: [doc.settings?.context, doc.settings?.instructions, doc.settings?.projectInstructions]
+              .filter(Boolean)
+              .join("\n"),
+          })
+        : null),
   };
   return (
     <Context.Provider value={ctx}>
@@ -789,7 +816,7 @@ function Header() {
   );
 }
 function Outline() {
-  const { doc, selected, jump, toggle, search, find, show, upload, role } = useDesk();
+  const { doc, selected, jump, toggle, search, find, show, upload, role, risk } = useDesk();
   const active = headingFor(doc, selected).id;
   const headings = doc.clauses.filter((c) => c.kind === "heading");
   const list = search
@@ -797,6 +824,8 @@ function Outline() {
     : headings.length
       ? headings
       : doc.clauses;
+  const byClause = scoresByClause(risk);
+  const ranked = (risk?.rankedIssues || risk?.clauseScores || []).filter((item) => Number.isFinite(item.score));
   return (
     <>
       <button className="outlineScrim" aria-label="Close outline" onClick={() => toggle(false)} />
@@ -805,6 +834,19 @@ function Outline() {
           <h3>Outline</h3>
           <Icon icon={PanelLeft} label="Hide outline" onClick={() => toggle(false)} />
         </div>
+        {ranked.length > 0 && (
+          <div className="rankedIssues" aria-label="Issues ranked 0 to 100">
+            <h4>Ranked issues</h4>
+            {ranked.map((item) => (
+              <button key={`${item.clauseId}-${item.ruleId}-${item.changeId || item.findingId || item.rank}`} onClick={() => jump(item.clauseId)}>
+                <span className={"riskScorePill " + riskTone(item.score)} title={`Risk ${item.score} of 100`}>
+                  {item.score}
+                </span>
+                <div>{item.title}</div>
+              </button>
+            ))}
+          </div>
+        )}
         <label className="searchBar">
           <Search size={16} />
           <input
@@ -829,6 +871,7 @@ function Outline() {
                 ? doc.clauses[pos + 1].id
                 : h.id;
             const c = doc.changes.find((c) => openChange(c) && c.clauseId === dest);
+            const scored = byClause.get(dest) || byClause.get(h.id);
             const parts = h.text.match(/^(\d+(?:\.\d+)*)\.\s+(.*)$/);
             const current = search ? h.id === selected : active === h.id;
             return (
@@ -840,6 +883,11 @@ function Outline() {
               >
                 <span>{parts?.[1] || pos + 1}</span>
                 <div>{parts?.[2] || h.text || "Deleted text"}</div>
+                {scored && (
+                  <span className={"riskScorePill " + riskTone(scored.score)} title={`Risk ${scored.score} of 100`}>
+                    {scored.score}
+                  </span>
+                )}
                 {c && (
                   <i
                     className={"dot " + (c.status === "tracked" ? "blue" : c.priority)}
@@ -890,9 +938,12 @@ function Manuscript() {
     source,
     role,
     setDrawer,
+    risk,
   } = useDesk();
   const changes = new Map(doc.changes.filter(openChange).map((c) => [c.clauseId, c]));
   const comments = new Set(doc.comments.filter((c) => !c.resolved).map((c) => c.clauseId));
+  const byClause = scoresByClause(risk);
+  const ticks = doc.clauses.filter((c) => c.kind === "p" && !c.pendingInsert);
   return (
     <section className="workspace">
       <div className="tools">
@@ -969,6 +1020,24 @@ function Manuscript() {
         />
       </div>
       <div className="stage">
+        <aside className="riskMinimap" aria-label="Risk minimap">
+          {ticks.map((clause) => {
+            const scored = byClause.get(clause.id);
+            const tone = riskTone(scored?.score);
+            return (
+              <button
+                key={clause.id}
+                className={"riskTick " + tone}
+                title={
+                  scored
+                    ? `${headingFor(doc, clause.id).text.replace(/^\d+\.\s*/, "")} · risk ${scored.score} of 100`
+                    : headingFor(doc, clause.id).text.replace(/^\d+\.\s*/, "")
+                }
+                onClick={() => jump(clause.id)}
+              />
+            );
+          })}
+        </aside>
         <article className="paper" style={{ "--zoom": zoom / 100 }}>
           {doc.clauses.map((c) => {
             if (c.pendingInsert && !changes.get(c.id)) return null;

@@ -123,7 +123,49 @@ function textSignals(clauses) {
   }
   const candidates = totals.size || hasComponents ? totals : fees;
   const value = candidates.size === 1 ? candidates.keys().next().value : null;
-  return { value, citation: candidates.get(value) || null, uncappedCitations };
+  const citation = candidates.get(value) || null;
+  const feeStatement = citation
+    ? clauses.find((clause) => clause.id === citation.clauseId)?.text || ""
+    : "";
+  return { value, citation, feeStatement, uncappedCitations };
+}
+
+function usdAmount(raw, scale) {
+  const cents = Math.round(Number(String(raw).replaceAll(",", "")) * 100) * (SCALE[String(scale || "").toLowerCase()] || 1);
+  return Number.isSafeInteger(cents) && cents > 0 ? cents / 100 : null;
+}
+
+function extractLiabilityCapUsd(clauses) {
+  const hits = [];
+  for (const { id, kind, text } of clauses) {
+    if (!text || kind === "title" || kind === "heading") continue;
+    for (const row of text.matchAll(/(?:[^.!?;\r\n]|\.(?=\d))+/g)) {
+      const statement = row[0];
+      if (!/\bliabilit/i.test(statement) || /\binsurance\b/i.test(statement)) continue;
+      if (!/\b(?:shall not exceed|not exceed|limited to|capped at|cap(?:ped)? of)\b/i.test(statement)) continue;
+      for (const m of statement.matchAll(USD)) {
+        const amount = usdAmount(m[1], m[2]);
+        if (amount == null) continue;
+        const start = row.index + m.index;
+        hits.push({ amount, citation: { clauseId: id, start, end: start + m[0].length, quote: m[0] } });
+      }
+    }
+  }
+  if (hits.length !== 1) return { liabilityCapUsd: null, liabilityCapCitation: null };
+  return { liabilityCapUsd: hits[0].amount, liabilityCapCitation: hits[0].citation };
+}
+
+function feePeriodMonths(statement, termMonths) {
+  const text = String(statement || "");
+  if (/\b(?:annual(?:ly)?|per year|per annum)\b/i.test(text)) return 12;
+  if (/\b(?:initial term|for the term|term total|fees for the initial term)\b/i.test(text) && termMonths)
+    return termMonths;
+  return null;
+}
+
+export function formatUsd(amount) {
+  if (!Number.isFinite(amount)) return null;
+  return `$${amount.toLocaleString("en-US")}`;
 }
 
 function parseMonths(text, contextRe) {
@@ -154,7 +196,10 @@ export function extractDealMetrics(doc, dealVariables = {}) {
   const termMonths =
     typeof vars.termMonths === "number" && vars.termMonths > 0
       ? vars.termMonths
-      : parseMonths(body, /(?:initial\s+term|term\s+of\s+this\s+agreement)[^.\n]{0,90}/gi);
+      : parseMonths(
+          body,
+          /(?:initial\s+term|term\s+of\s+this\s+agreement|continue\s+for|shall\s+continue\s+for)[^.\n]{0,90}/gi,
+        );
   const liabilityCapMonths =
     typeof vars.liabilityCapMonths === "number" && vars.liabilityCapMonths > 0
       ? vars.liabilityCapMonths
@@ -162,16 +207,94 @@ export function extractDealMetrics(doc, dealVariables = {}) {
           body,
           /(?:aggregate\s+liability|total\s+liability|liability[^.\n]{0,60}(?:exceed|limited\s+to))[^.\n]{0,120}/gi,
         );
+  const cap = extractLiabilityCapUsd(accepted);
+  const periodMonths = feePeriodMonths(signals.feeStatement, termMonths);
   return {
     contractValueUsd,
     contractValueSource: recorded ? "metadata" : signals.value ? "inferred" : null,
     contractValueCitation: signals.value === contractValueUsd ? signals.citation : null,
+    feeUsd: signals.value,
+    feePeriodMonths: periodMonths,
     termMonths,
     liabilityCapMonths,
+    liabilityCapUsd: cap.liabilityCapUsd,
+    liabilityCapCitation: cap.liabilityCapCitation,
     uncapped: signals.uncappedCitations.length > 0,
     uncappedCitations: signals.uncappedCitations,
     governingLaw: vars.governingLaw || doc?.settings?.jurisdiction || null,
   };
+}
+
+function contractualCapUsd(metrics) {
+  if (metrics.uncapped) return null;
+  if (Number.isFinite(metrics.liabilityCapUsd) && metrics.liabilityCapUsd > 0) return metrics.liabilityCapUsd;
+  const fee = metrics.feeUsd ?? (metrics.feePeriodMonths ? metrics.contractValueUsd : null);
+  if (
+    Number.isFinite(fee) &&
+    fee > 0 &&
+    Number.isFinite(metrics.liabilityCapMonths) &&
+    metrics.liabilityCapMonths > 0 &&
+    Number.isFinite(metrics.feePeriodMonths) &&
+    metrics.feePeriodMonths > 0
+  ) {
+    return Math.round((fee * metrics.liabilityCapMonths) / metrics.feePeriodMonths);
+  }
+  return null;
+}
+
+function exposureFor(ruleId, metrics) {
+  const capUsd = contractualCapUsd(metrics);
+  if (ruleId === "liability" || ruleId === "indemnity") {
+    if (metrics.uncapped) {
+      return {
+        amountUsd: null,
+        kind: "uncapped",
+        basis: metrics.contractValueUsd
+          ? `Liability is uncapped. The only stated dollar figure is the contract value of ${formatUsd(metrics.contractValueUsd)}. No cap amount is in the contract, so dollar exposure is not bounded.`
+          : "Liability is uncapped. No dollar cap or contract value is stated, so dollar exposure is not calculated.",
+      };
+    }
+    if (capUsd != null) {
+      const basis =
+        metrics.liabilityCapUsd != null
+          ? `The contract states a liability cap of ${formatUsd(capUsd)}.`
+          : `The liability cap is ${metrics.liabilityCapMonths} months of the stated ${metrics.feePeriodMonths}-month fees of ${formatUsd(metrics.feeUsd ?? metrics.contractValueUsd)}, which is ${formatUsd(capUsd)}.`;
+      return { amountUsd: capUsd, kind: "cap", basis };
+    }
+  }
+  return { amountUsd: null, kind: "unknown", basis: null };
+}
+
+function whyItMatters(ruleId, metrics, exposure) {
+  const bits = [];
+  if (metrics.contractValueUsd != null) {
+    bits.push(
+      `${metrics.contractValueSource === "metadata" ? "Recorded" : "Stated"} contract value is ${formatUsd(metrics.contractValueUsd)}.`,
+    );
+  }
+  if (metrics.termMonths) bits.push(`Stated term is ${metrics.termMonths} months.`);
+  if (metrics.uncapped) bits.push("Liability is uncapped.");
+  else if (metrics.liabilityCapUsd != null) bits.push(`Stated liability cap is ${formatUsd(metrics.liabilityCapUsd)}.`);
+  else if (metrics.liabilityCapMonths) bits.push(`Liability is limited to fees paid in the prior ${metrics.liabilityCapMonths} months.`);
+  if (exposure?.basis) bits.push(exposure.basis);
+  else if ((ruleId === "liability" || ruleId === "indemnity") && metrics.liabilityCapMonths && metrics.contractValueUsd != null)
+    bits.push("A dollar cap cannot be calculated because the fee period is not stated in the contract or project facts.");
+  if (!bits.length) bits.push("No dollar amount is stated in the contract or project facts, so dollar exposure is not calculated.");
+  return bits.join(" ");
+}
+
+export function dealFactText(doc, attachments = [], dealContext = "") {
+  const settings = doc?.settings || {};
+  return [
+    dealContext,
+    settings.context,
+    settings.instructions,
+    settings.projectContext,
+    settings.projectInstructions,
+    ...(attachments || []).map((file) => `${file.name || ""} ${file.text || ""}`),
+  ]
+    .filter(Boolean)
+    .join("\n");
 }
 
 function clamp(n, min, max) {
@@ -194,43 +317,49 @@ function inferRuleId(item) {
   return "general";
 }
 
-function estimateExposureUsd(ruleId, text, metrics) {
-  const value = metrics.contractValueUsd;
-  if (value == null) return null;
-  if (ruleId === "liability") {
-    if (metrics.uncapped) return null;
-    const capMonths = metrics.liabilityCapMonths;
-    if (capMonths && capMonths < 12) {
-      // Gap between standard 12-month annual fee cap and a short cap (e.g. 3 months)
-      return Math.round(value * ((12 - capMonths) / 12));
-    }
-    return Math.round(value);
+const HEALTH_FACTS =
+  /\b(patient\s+data|patient\s+information|protected\s+health(?:\s+information)?|health\s+data|health\s+information|medical\s+records?|hipaa|phi)\b/i;
+const PERSONAL_FACTS =
+  /\b(personal\s+data|pii|personally\s+identifiable|student\s+data|assessment\s+records|gdpr|ccpa)\b/i;
+const HAS_HEALTH_OR_DPA =
+  /\b(health[- ]data|protected health|hipaa|business associate|data\s+processing\s+(?:addendum|agreement)|\bdpa\b|breach\s+notification)\b/i;
+
+function proposedInsert(kind) {
+  if (kind === "health") {
+    return "Health Data Protection. Provider shall process patient data and other protected health information only on Client’s documented instructions. Provider shall implement appropriate technical and organizational measures to protect that data, notify Client of a health-data or personal-data breach, and delete or return the data at the end of the services unless law requires retention. Provider shall not engage a subprocessor for that data without Client’s prior written authorization.";
   }
-  if (ruleId === "indemnity") {
-    return /one-sided|client shall defend and indemnify provider/i.test(text) ? value : Math.round(value * 0.5);
+  if (kind === "dpa") {
+    return "Data Protection. Provider shall process personal data only on Client’s documented instructions. Provider shall implement appropriate technical and organizational measures, notify Client of a personal-data breach, and delete or return personal data at the end of the services unless law requires retention. Provider shall not engage a subprocessor without Client’s prior written authorization.";
   }
-  if (ruleId === "data_protection") return Math.round(value * 1.5);
-  if (ruleId === "ownership") return Math.round(value * 0.75);
-  if (ruleId === "renewal") return Math.round(value * 0.5);
-  if (ruleId === "payment") return Math.round(value * 0.15);
-  return null;
+  if (kind === "ai") {
+    return "AI Training Restriction. Provider shall not use Client Data to train, fine-tune, or improve any artificial intelligence or machine-learning model, except as Client expressly authorizes in writing.";
+  }
+  if (kind === "sla") {
+    return "Service Levels. Provider shall meet the availability commitment stated in the applicable Statement of Work. If Provider misses that commitment, Client shall receive the service credits stated in that Statement of Work.";
+  }
+  return "Sub-Processors. Provider shall not engage a subprocessor without prior written notice to Client. Client may object to a new subprocessor on reasonable data-protection grounds.";
 }
 
-function detectMissingClauseHints(doc, attachments = []) {
+function detectMissingClauseHints(doc, attachments = [], dealContext = "") {
   const clausesText = (doc?.clauses || []).map((c) => c.text || "").join("\n");
-  const attachText = (attachments || []).map((a) => `${a.name || ""} ${a.text || ""}`).join("\n");
-  const combined = `${clausesText}\n${attachText}`;
+  const facts = `${clausesText}\n${dealFactText(doc, attachments, dealContext)}`;
   const hints = [];
 
-  const mentionsPersonalData =
-    /\b(personal\s+data|pii|personally\s+identifiable|student\s+data|assessment\s+records|gdpr|ccpa|phi|health\s+information)\b/i.test(
-      combined,
-    );
-  const hasDpaOrSecurity =
-    /\b(data\s+processing\s+(?:addendum|agreement)|dpa|security\s+incident|breach\s+notification|soc\s*2)\b/i.test(
-      clausesText,
-    );
-  if (mentionsPersonalData && !hasDpaOrSecurity) {
+  const mentionsHealth = HEALTH_FACTS.test(facts);
+  const mentionsPersonalData = mentionsHealth || PERSONAL_FACTS.test(facts);
+  const hasDpaOrSecurity = HAS_HEALTH_OR_DPA.test(clausesText);
+  if (mentionsHealth && !hasDpaOrSecurity) {
+    hints.push({
+      id: "hint:health-data",
+      ruleId: "data_protection",
+      priority: "High",
+      title: "Missing health-data or DPA clause",
+      reason:
+        "Deal facts mention patient or health data, but the draft does not include a health-data protection or DPA clause.",
+      suggestedHeading: "Health Data Protection",
+      proposedInsert: proposedInsert("health"),
+    });
+  } else if (mentionsPersonalData && !hasDpaOrSecurity) {
     hints.push({
       id: "hint:dpa-security",
       ruleId: "data_protection",
@@ -239,11 +368,12 @@ function detectMissingClauseHints(doc, attachments = []) {
       reason:
         "Context references personal or regulated data, but the draft does not include a DPA reference or breach notification obligation.",
       suggestedHeading: "Data Protection & Security Incident Notification",
+      proposedInsert: proposedInsert("dpa"),
     });
   }
 
   const mentionsAi = /\b(ai|artificial\s+intelligence|machine\s+learning|llm|model\s+training|generative)\b/i.test(
-    combined,
+    facts,
   );
   const hasAiTrainingRestriction =
     /\b(train(?:ing)?\s+(?:any\s+)?(?:ai|model|machine\s+learning)|not\s+use\s+client\s+data\s+to\s+train)\b/i.test(
@@ -258,10 +388,11 @@ function detectMissingClauseHints(doc, attachments = []) {
       reason:
         "Deal context involves AI/ML capabilities, yet the contract does not prohibit training foundation models on Client Data.",
       suggestedHeading: "AI & Model Training Restrictions",
+      proposedInsert: proposedInsert("ai"),
     });
   }
 
-  const mentionsSaas = /\b(saas|hosted\s+service|cloud\s+platform|subscription\s+services|uptime)\b/i.test(combined);
+  const mentionsSaas = /\b(saas|hosted\s+service|cloud\s+platform|subscription\s+services|uptime)\b/i.test(facts);
   const hasSla = /\b(service\s+level|sla|99\.\d+%|service\s+credits?)\b/i.test(clausesText);
   if (mentionsSaas && !hasSla) {
     hints.push({
@@ -272,10 +403,11 @@ function detectMissingClauseHints(doc, attachments = []) {
       reason:
         "The agreement covers hosted/SaaS services without an availability commitment or service credit remedy.",
       suggestedHeading: "Service Levels & Availability Credits",
+      proposedInsert: proposedInsert("sla"),
     });
   }
 
-  const mentionsSubprocessor = /\b(sub-?processors?|third-?party\s+hosting|subcontractors?)\b/i.test(combined);
+  const mentionsSubprocessor = /\b(sub-?processors?|third-?party\s+hosting|subcontractors?)\b/i.test(facts);
   const hasSubprocessorNotice = /\b(prior\s+written\s+notice|object\s+to\s+(?:any\s+)?new\s+sub-?processor)\b/i.test(
     clausesText,
   );
@@ -288,6 +420,7 @@ function detectMissingClauseHints(doc, attachments = []) {
       reason:
         "Subcontractors or sub-processors are referenced without an advance-notice and right-to-object mechanism.",
       suggestedHeading: "Sub-Processor Governance",
+      proposedInsert: proposedInsert("subprocessors"),
     });
   }
 
@@ -300,7 +433,7 @@ export function reviewFindings(doc) {
   return Array.isArray(doc?.findings) ? doc.findings : [];
 }
 
-export function scoreDocumentRisk(doc, { playbook = null, dealVariables = {}, attachments = [] } = {}) {
+export function scoreDocumentRisk(doc, { playbook = null, dealVariables = {}, attachments = [], dealContext = "" } = {}) {
   const metrics = extractDealMetrics(doc, dealVariables);
   const rulesById = new Map((playbook?.rules || []).map((r) => [r.id, r]));
   const clauseById = new Map((doc?.clauses || []).map((c, idx) => [c.id, { ...c, paragraph: idx + 1 }]));
@@ -325,8 +458,9 @@ export function scoreDocumentRisk(doc, { playbook = null, dealVariables = {}, at
       matchingFinding?.outcome === "Fallback acceptable" ||
       (chg.position === "Fallback" && !chg.escalated && chg.priority !== "High");
     const acceptReduction = isFallbackAcceptable ? -28 : 0;
-    const score = clamp(base + priorityBump + valueBump + escalationBump + acceptReduction, 12, 99);
-    const exposureUsd = estimateExposureUsd(ruleId, `${clause?.text || ""} ${chg.before || ""}`, metrics);
+    const score = clamp(base + priorityBump + valueBump + escalationBump + acceptReduction, 0, 100);
+    const exposure = exposureFor(ruleId, metrics);
+    const exposureUsd = exposure.amountUsd;
     const walkAwayHit =
       chg.escalated ||
       Boolean(rule?.unacceptable?.some((u) => (clause?.text || "").toLowerCase().includes(u.toLowerCase())));
@@ -354,6 +488,8 @@ export function scoreDocumentRisk(doc, { playbook = null, dealVariables = {}, at
       score,
       rung,
       exposureUsd,
+      exposureBasis: exposure.basis,
+      whyItMatters: whyItMatters(ruleId, metrics, exposure),
       triage,
       acceptCandidate: triage === "accept_candidate",
       acceptReason:
@@ -371,7 +507,8 @@ export function scoreDocumentRisk(doc, { playbook = null, dealVariables = {}, at
     const ruleId = inferRuleId(f);
     if (clauseScores.some((s) => s.clauseId === f.clauseId && s.ruleId === ruleId)) continue;
     const isAccept = f.outcome === "Fallback acceptable";
-    const score = clamp((DOMAIN_WEIGHTS[ruleId] ?? 50) + (isAccept ? -25 : 6), 15, 96);
+    const score = clamp((DOMAIN_WEIGHTS[ruleId] ?? 50) + (isAccept ? -25 : 6), 0, 100);
+    const exposure = isAccept ? { amountUsd: 0, kind: "accept", basis: null } : exposureFor(ruleId, metrics);
     clauseScores.push({
       changeId: null,
       findingId: f.id,
@@ -382,7 +519,9 @@ export function scoreDocumentRisk(doc, { playbook = null, dealVariables = {}, at
       priority: f.priority || "Medium",
       score,
       rung: isAccept ? "fallback_1" : "standard",
-      exposureUsd: isAccept ? 0 : estimateExposureUsd(ruleId, clause?.text || "", metrics),
+      exposureUsd: exposure.amountUsd,
+      exposureBasis: exposure.basis,
+      whyItMatters: whyItMatters(ruleId, metrics, exposure),
       triage: isAccept ? "accept_candidate" : "revise",
       acceptCandidate: isAccept,
       acceptReason: isAccept
@@ -406,25 +545,26 @@ export function scoreDocumentRisk(doc, { playbook = null, dealVariables = {}, at
     Object.assign(issue, {
       citation, priority: "High", score: Math.max(issue.score ?? 0, DOMAIN_WEIGHTS.liability),
       rung: issue.rung === "walk_away" ? "walk_away" : null,
-      exposureUsd: null, triage: "escalate", acceptCandidate: false, acceptReason: null,
+      exposureUsd: null,
+      exposureBasis: exposureFor("liability", metrics).basis,
+      whyItMatters: whyItMatters("liability", metrics, exposureFor("liability", metrics)),
+      triage: "escalate", acceptCandidate: false, acceptReason: null,
     });
   }
 
-  clauseScores.sort((a, b) => b.score - a.score);
+  clauseScores.sort((a, b) => b.score - a.score || String(a.title).localeCompare(String(b.title)));
   const acceptCandidates = clauseScores.filter((c) => c.acceptCandidate);
-  const missingClauseHints = detectMissingClauseHints(doc, attachments);
+  const missingClauseHints = detectMissingClauseHints(doc, attachments, dealContext);
   const topScore = clauseScores[0]?.score ?? 0;
   const highCount = clauseScores.filter((c) => c.score >= 75).length;
   const reviewedClean = findings.length > 0 && findings.every((f) => f.outcome === "Passed");
   const overallScore = clauseScores.length
-    ? clamp(topScore * 0.72 + (clauseScores.reduce((s, c) => s + c.score, 0) / clauseScores.length) * 0.28, 0, 99)
+    ? clamp(topScore * 0.72 + (clauseScores.reduce((s, c) => s + c.score, 0) / clauseScores.length) * 0.28, 0, 100)
     : missingClauseHints.length
       ? 45
       : reviewedClean ? 10 : null;
-  const estimates = clauseScores.map((s) => s.exposureUsd).filter(Number.isFinite);
-  const totalExposureUsd = metrics.uncapped || metrics.contractValueUsd == null || !estimates.length
-    ? null
-    : estimates.reduce((sum, n) => sum + n, 0);
+  const capUsd = contractualCapUsd(metrics);
+  const totalExposureUsd = metrics.uncapped || capUsd == null ? null : capUsd;
   const escalateEarly =
     (metrics.contractValueUsd >= 1_000_000 && overallScore >= 75) ||
     clauseScores.some((c) => c.triage === "escalate");
@@ -439,5 +579,23 @@ export function scoreDocumentRisk(doc, { playbook = null, dealVariables = {}, at
     clauseScores,
     acceptCandidates,
     missingClauseHints,
+    rankedIssues: clauseScores.map((item, index) => ({ ...item, rank: index + 1 })),
   };
+}
+
+export function scoresByClause(risk) {
+  const map = new Map();
+  for (const item of risk?.clauseScores || []) {
+    if (!item.clauseId || !Number.isFinite(item.score)) continue;
+    const prev = map.get(item.clauseId);
+    if (!prev || item.score > prev.score) map.set(item.clauseId, item);
+  }
+  return map;
+}
+
+export function riskTone(score) {
+  if (!Number.isFinite(score)) return "none";
+  if (score >= 75) return "high";
+  if (score >= 50) return "med";
+  return "low";
 }

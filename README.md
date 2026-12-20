@@ -16,6 +16,7 @@ Quill helps legal and commercial teams inspect a draft, apply playbook-driven pr
 | Area | What you get |
 | --- | --- |
 | Review desk | Sample MSA, outline navigation, proposal / tracked / clean / accepted views |
+| Deal risk scoring | Extracts stated contract value, term, and liability terms. Why it matters shows dollar exposure only from those figures. Issues rank 0–100 in the clause rail beside a vertical risk minimap. Deal facts such as patient data can surface a missing health-data or DPA clause with a proposed insert. Scoring works with AI off and does not invent market-standard amounts |
 | Pre-signature hygiene | Checks flags unfilled placeholders, legal-entity mismatches, and missing referenced exhibits with AI off |
 | PDF and scan intake | Text PDFs extract locally. Scanned PDFs and PNG/JPEG images use local OCR when Tesseract and Poppler are installed. Extracted text is previewed and must be confirmed before it becomes a matter |
 | Decisions | Track, accept, reject, dismiss; undo within the same saved revision; bulk apply for eligible filtered proposals |
