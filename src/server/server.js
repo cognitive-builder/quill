@@ -107,6 +107,7 @@ import {
 import {
   collectPlaybookDraft,
   collectPlaybookFindings,
+  computePlaybookHistory,
   computePlaybookScorecard,
   playbookList,
   resolvePlaybook,
@@ -193,7 +194,7 @@ async function requestBody(req, route) {
 function requestCatalog(url) {
   const route = url.pathname;
   if (["/api/session", "/api/login", "/api/logout"].includes(route)) return { recordsOnly: [] };
-  if (["/api/list", "/api/policies", "/api/playbooks"].includes(route)) return { indexOnly: true };
+  if (["/api/list", "/api/policies"].includes(route)) return { indexOnly: true };
   if (["/api/doc", "/api/version", "/api/events", "/api/consistency"].includes(route)) {
     return { documentId: url.searchParams.get("id") || "sample" };
   }
@@ -704,8 +705,14 @@ export function createHandler(options) {
         for (const { id, name, version, settings, author, createdAt, playbook } of store.savedPolicies()) {
           items.push({ id, name, version, settings, author, createdAt, ...(playbook && { playbook }) });
         }
-        if (route === "/api/playbooks")
-          return json(playbookList(items).sort((a, b) => Number(b.starter) - Number(a.starter) || b.createdAt.localeCompare(a.createdAt)));
+        if (route === "/api/playbooks") {
+          const docs = [...store.documents()];
+          return json(
+            playbookList(items)
+              .sort((a, b) => Number(b.starter) - Number(a.starter) || b.createdAt.localeCompare(a.createdAt))
+              .map((book) => ({ ...book, history: computePlaybookHistory(docs, book.playbook) })),
+          );
+        }
         return json(items.sort((a, b) => b.createdAt.localeCompare(a.createdAt)));
       }
       if (req.method === "GET" && route === "/api/business-units") {

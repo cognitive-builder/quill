@@ -294,6 +294,11 @@ test("saved playbook run shares finding ids and reviewers cannot save over HTTP"
   assert.ok(playbooks.some((item) => item.id === "starter:nda" && item.playbook.rules.length));
   const policy = saved.policies.at(-1);
   assert.ok(policy.playbook.rules.length === 2);
+  const listedBook = playbooks.find((item) => item.id === policy.id);
+  assert.ok(listedBook.playbook.rules[0].ladder.standard);
+  assert.ok(listedBook.playbook.rules[0].ladder.walk_away);
+  assert.equal(listedBook.history.rules["pb:pay-window"].hasHistory, false);
+  assert.equal(listedBook.history.rules["pb:pay-window"].offStandardPct, null);
   const ran = await call("action?id=sample", editor, {
     author: "Sam Editor",
     action: {

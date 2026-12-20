@@ -448,6 +448,42 @@
   margin: 11px 0;
   font-size: 13px;
 }
+.wsLadder {
+  list-style: none;
+  margin: 10px 0;
+  padding: 0;
+  display: grid;
+  gap: 8px;
+}
+.wsRung {
+  display: grid;
+  gap: 3px;
+  padding: 8px 10px;
+  border: 1px solid #e1e6ef;
+  border-radius: 9px;
+  background: #f8fafc;
+}
+.wsRung small {
+  color: #53637b;
+}
+.wsRung-walk_away {
+  background: repeating-linear-gradient(
+    -45deg,
+    #fff7ed,
+    #fff7ed 8px,
+    #ffedd5 8px,
+    #ffedd5 16px
+  );
+  border-color: #fdba74;
+}
+.wsApprovers {
+  margin: 8px 0;
+  padding-left: 18px;
+  font-size: 12.5px;
+}
+.wsHistory {
+  color: #3d4d68;
+}
 @media (max-width: 1080px) {
   .wsBrief {
     grid-template-columns: repeat(4, 1fr);

@@ -1,9 +1,11 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import {
+  computePlaybookHistory,
   computePlaybookScorecard,
   LADDER_RUNGS,
   normalizeRule,
+  playbookList,
   starterMsa,
   validatePlaybook,
 } from "../src/domain/playbook.js";
@@ -81,6 +83,127 @@ test("starterMsa exposes conditional approvers and computePlaybookScorecard summ
   assert.equal(card.passRate, 67);
   assert.equal(card.status, "escalation_required");
   assert.equal(card.counts.escalated, 1);
+  assert.equal(card.rulesChecked, 3);
+  assert.equal(card.needChanges, 1);
+  assert.equal(card.rules.find((rule) => rule.ruleId === "payment").pill, "passed");
+  assert.equal(card.rules.find((rule) => rule.ruleId === "law").pill, "passed");
+  assert.equal(card.rules.find((rule) => rule.ruleId === "liability").pill, "failed");
+});
+
+test("three-position playbooks still load as four-rung ladders", () => {
+  const listed = playbookList([
+    {
+      id: "legacy-pay",
+      name: "Legacy payment",
+      version: 1,
+      createdAt: "2026-01-01T00:00:00.000Z",
+      playbook: {
+        name: "Legacy payment",
+        kind: "custom",
+        rules: [
+          {
+            id: "pb:pay-window",
+            name: "Payment window",
+            instruction: "Invoices should be payable in thirty days.",
+            preferred: "thirty (30) days",
+            fallback: "twenty (20) days",
+            unacceptable: ["fifteen (15) days"],
+            priority: "High",
+          },
+        ],
+      },
+    },
+  ]);
+  const book = listed.find((item) => item.id === "legacy-pay");
+  assert.ok(book);
+  for (const rung of LADDER_RUNGS) assert.ok(book.playbook.rules[0].ladder[rung]);
+  assert.equal(book.playbook.rules[0].ladder.standard.modelWording, "thirty (30) days");
+  assert.equal(book.playbook.rules[0].ladder.fallback_1.modelWording, "twenty (20) days");
+  assert.match(book.playbook.rules[0].ladder.walk_away.guidance, /fifteen \(15\) days/);
+});
+
+test("rungs keep optional extra-approver conditions and named approvers", () => {
+  const rule = normalizeRule({
+    id: "privacy",
+    name: "Health data",
+    instruction: "Require a DPA for health data.",
+    preferred: "Processor shall sign a DPA",
+    ladder: {
+      fallback_2: {
+        label: "Fallback 2",
+        guidance: "DPA within 15 days",
+        modelWording: "signed DPA within 15 days",
+        approverRole: "privacy_dpo",
+        approverName: "Priya Shah",
+        extraApprover: {
+          when: "health data",
+          approverRole: "privacy_dpo",
+          reason: "Privacy review for health data",
+        },
+      },
+    },
+  });
+  assert.equal(rule.ladder.fallback_2.approverName, "Priya Shah");
+  assert.equal(rule.ladder.fallback_2.extraApprover.reason, "Privacy review for health data");
+});
+
+test("playbook history uses real workspace findings and stays empty without reviews", () => {
+  const pb = starterMsa();
+  const empty = computePlaybookHistory([], pb);
+  assert.equal(empty.hasHistory, false);
+  assert.equal(empty.rules.payment.offStandardPct, null);
+  assert.equal(empty.rules.payment.papersReviewed, 0);
+
+  const history = computePlaybookHistory(
+    [
+      {
+        id: "a",
+        updatedAt: "2026-12-01T00:00:00.000Z",
+        lifecycle: { state: "internal_review" },
+        rules: [
+          { ruleId: "payment", outcome: "Passed" },
+          { ruleId: "liability", outcome: "Flagged" },
+        ],
+      },
+      {
+        id: "b",
+        updatedAt: "2026-11-01T00:00:00.000Z",
+        lifecycle: { state: "active" },
+        rules: [
+          { ruleId: "payment", outcome: "Fallback acceptable" },
+          { ruleId: "liability", outcome: "Passed" },
+        ],
+      },
+    ],
+    pb,
+    { now: new Date("2026-12-20T00:00:00.000Z"), windowDays: 90 },
+  );
+  assert.equal(history.hasHistory, true);
+  assert.equal(history.rules.payment.papersReviewed, 2);
+  assert.equal(history.rules.payment.offStandard, 1);
+  assert.equal(history.rules.payment.offStandardPct, 50);
+  assert.equal(history.rules.payment.landing.standard, 1);
+  assert.equal(history.rules.payment.landing.fallback_1, 1);
+  assert.equal(history.rules.liability.openPapers, 1);
+  assert.equal(history.rules.renewal.hasHistory, false);
+  assert.equal(history.rules.renewal.offStandardPct, null);
+});
+
+test("scorecard reads stored review findings when AI is off", () => {
+  const pb = starterMsa();
+  const card = computePlaybookScorecard(
+    {
+      rules: [
+        { ruleId: "payment", outcome: "Flagged", clauseId: "p2" },
+        { ruleId: "law", outcome: "Passed", clauseId: "p9" },
+      ],
+    },
+    pb,
+  );
+  assert.equal(card.rulesChecked, 2);
+  assert.equal(card.needChanges, 1);
+  assert.equal(card.rules.find((rule) => rule.ruleId === "payment").pill, "failed");
+  assert.equal(card.rules.find((rule) => rule.ruleId === "law").pill, "passed");
 });
 
 test("firstPassPayload injects defined terms, scope disclosure, and collectFirstPass emits 6 glass-box stages", async () => {

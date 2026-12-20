@@ -12,7 +12,7 @@ import {
 } from "lucide-react";
 import { Choice, Modal, response, shortTime, useDesk, word } from "./ui.jsx";
 import { defaults, parseInstructions, ruleNames } from "../domain/review.js";
-import { previewReview, starterMsa } from "../domain/playbook.js";
+import { approverLabel, LADDER_RUNGS, normalizeLadder, previewReview, starterMsa } from "../domain/playbook.js";
 import { readDocx } from "../domain/docx.js";
 import { answerQuestion, buildBrief, detectParties } from "../domain/brief.js";
 import { missingPlaybookTerms } from "../domain/redlines.js";
@@ -218,8 +218,28 @@ function Policy({
   const changeRule = (field) => {
     if (!current) return;
     editDraft({
-      rules: rules.map((rule) => (rule.id === current.id ? { ...rule, ...field } : rule)),
+      rules: rules.map((rule) => {
+        if (rule.id !== current.id) return rule;
+        const next = { ...rule, ...field };
+        if ("preferred" in field || "fallback" in field || "escalation" in field || "unacceptable" in field) {
+          next.ladder = normalizeLadder(next.ladder, next);
+          if ("preferred" in field) next.ladder.standard = { ...next.ladder.standard, modelWording: field.preferred || "" };
+          if ("fallback" in field) next.ladder.fallback_1 = { ...next.ladder.fallback_1, modelWording: field.fallback || "" };
+        }
+        return next;
+      }),
     });
+  };
+  const changeLadder = (rung, patch) => {
+    if (!current) return;
+    const ladder = normalizeLadder(current.ladder, current);
+    const nextRung = { ...ladder[rung], ...patch };
+    if (patch.extraApprover === null) delete nextRung.extraApprover;
+    const nextLadder = { ...ladder, [rung]: nextRung };
+    const field = { ladder: nextLadder };
+    if (rung === "standard" && patch.modelWording != null) field.preferred = patch.modelWording;
+    if (rung === "fallback_1" && patch.modelWording != null) field.fallback = patch.modelWording;
+    changeRule(field);
   };
   const save = () =>
     perform("Saving playbook", async () => {
@@ -395,6 +415,100 @@ function Policy({
                 }
               />
             </label>
+            <div className="guideLadder" aria-label="Fallback ladder">
+              <b>Fallback ladder</b>
+              {LADDER_RUNGS.map((key) => {
+                const rung = normalizeLadder(current.ladder, current)[key];
+                return (
+                  <fieldset className={`guideRung guideRung-${key}`} key={key}>
+                    <legend>{rung.label}</legend>
+                    <label>
+                      Approved wording
+                      <textarea
+                        rows={2}
+                        maxLength={4000}
+                        value={rung.modelWording || ""}
+                        disabled={role !== "owner"}
+                        onChange={(e) => changeLadder(key, { modelWording: e.target.value })}
+                      />
+                    </label>
+                    <label>
+                      Guidance
+                      <textarea
+                        rows={2}
+                        maxLength={2000}
+                        value={rung.guidance || ""}
+                        disabled={role !== "owner"}
+                        onChange={(e) => changeLadder(key, { guidance: e.target.value })}
+                      />
+                    </label>
+                    <label>
+                      Approver or role
+                      <input
+                        maxLength={60}
+                        value={rung.approverName || approverLabel(rung.approverRole)}
+                        disabled={role !== "owner"}
+                        onChange={(e) => {
+                          const value = e.target.value;
+                          const known = Object.entries({
+                            reviewer: "Reviewer",
+                            legal_manager: "Legal manager",
+                            general_counsel: "General counsel",
+                            finance_sox: "Finance / SOX",
+                            privacy_dpo: "Privacy / DPO",
+                          }).find(([, label]) => label.toLowerCase() === value.trim().toLowerCase());
+                          changeLadder(key, known ? { approverRole: known[0], approverName: "" } : { approverName: value, approverRole: rung.approverRole });
+                        }}
+                      />
+                      <small>{approverLabel(rung.approverRole, rung.approverName)}</small>
+                    </label>
+                    <label>
+                      Extra approver condition
+                      <input
+                        maxLength={300}
+                        placeholder="e.g. privacy review for health data"
+                        value={rung.extraApprover?.when || ""}
+                        disabled={role !== "owner"}
+                        onChange={(e) =>
+                          changeLadder(key, {
+                            extraApprover: e.target.value.trim()
+                              ? {
+                                  when: e.target.value,
+                                  approverRole: rung.extraApprover?.approverRole || "privacy_dpo",
+                                  reason: rung.extraApprover?.reason || e.target.value,
+                                }
+                              : null,
+                          })
+                        }
+                      />
+                    </label>
+                    {rung.extraApprover && (
+                      <label>
+                        Extra approver role
+                        <input
+                          maxLength={60}
+                          value={rung.extraApprover.approverRole}
+                          disabled={role !== "owner"}
+                          onChange={(e) =>
+                            changeLadder(key, {
+                              extraApprover: { ...rung.extraApprover, approverRole: e.target.value },
+                            })
+                          }
+                        />
+                      </label>
+                    )}
+                  </fieldset>
+                );
+              })}
+              {(current.conditionalApprovers || []).length > 0 && (
+                <small>
+                  Rule conditions:{" "}
+                  {current.conditionalApprovers
+                    .map((item) => `${approverLabel(item.approverRole)} · ${item.reason}`)
+                    .join("; ")}
+                </small>
+              )}
+            </div>
             <label>
               Priority
               <select
