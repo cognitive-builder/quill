@@ -155,12 +155,12 @@ test("assist stays local when AI is off, cites with the fake provider, and never
   });
   const { call } = await serve(t, config);
   const before = await call("doc");
-  assert.deepEqual(await call("ai"), {
-    enabled: false,
-    provider: "fake",
-    promptVersion: PROMPT_VERSION,
-    canConfigure: true,
-  });
+  const status = await call("ai");
+  assert.equal(status.enabled, false);
+  assert.equal(status.provider, "fake");
+  assert.equal(status.promptVersion, PROMPT_VERSION);
+  assert.equal(status.canConfigure, true);
+  assert.ok(Array.isArray(status.usage));
   const local = await call("assist", null, {
     question: "What is the liability cap?",
   });

@@ -235,6 +235,14 @@ dialog:has(.guide) {
     gap: 14px;
   }
 }
+.precedentPanel {
+  display: grid;
+  gap: 8px;
+  margin-top: 8px;
+}
+.precedentPanel .guideQuote {
+  margin: 0;
+}
 @media (max-width: 360px) {
   dialog:has(.guide) {
     width: calc(100vw - 10px);

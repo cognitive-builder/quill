@@ -9,6 +9,15 @@ import { check, Workspace } from "./access.js";
 import { create, view, update } from "./state.js";
 import { assistBrief } from "./brief.js";
 import { collectFirstPass } from "./firstpass.js";
+import { lookupPrecedent, PRECEDENT_LABEL } from "./precedent.js";
+import {
+  applyProjectSettings,
+  PROJECT_LIMITS,
+  publicProject,
+  stripProjectRuntime,
+  validateAttachment,
+  validateProject,
+} from "./projects.js";
 import {
   activePlaybook,
   collectCommentDraft,
@@ -94,12 +103,33 @@ export function createHandler(options) {
   const provider = resolveProvider(options.env || process.env, options.ai?.provider);
   const timeoutMs = options.ai?.timeoutMs ?? Number(process.env.QUILL_AI_TIMEOUT_MS || 8000);
   const secrets = [options.env?.QUILL_AI_KEY || process.env.QUILL_AI_KEY].filter(Boolean);
-  const aiPublic = (actor) => ({
-    enabled: store.aiEnabled(),
-    provider: providerLabel(provider),
-    promptVersion: PROMPT_VERSION,
-    canConfigure: !store.protectedMode || actor.role === "owner",
-  });
+  const aiPublic = (actor) => {
+    const canConfigure = !store.protectedMode || actor.role === "owner";
+    return {
+      enabled: store.aiEnabled(),
+      provider: providerLabel(provider),
+      promptVersion: PROMPT_VERSION,
+      promptVersions: {
+        brief: PROMPT_VERSION,
+        firstPass: FIRST_PASS_VERSION,
+        playbookGenerate: PLAYBOOK_GENERATE_VERSION,
+        redlineReview: REDLINE_REVIEW_VERSION,
+      },
+      canConfigure,
+      usage: canConfigure ? store.readUsage().slice(0, 50) : [],
+    };
+  };
+  const loadLinkedProject = (reviewId) => {
+    const project = store.projectForReview(reviewId);
+    if (!project) return { project: null, attachments: [] };
+    return { project, attachments: store.attachmentsFor(project) };
+  };
+  const rememberUsage = (actor, action, documentId, promptVersion) => {
+    store.logUsage(actor, action, documentId, {
+      provider: providerLabel(provider),
+      promptVersion,
+    });
+  };
   const sample = () => create("sample", null, store.meta?.users.find((u) => u.role === "owner")?.name);
   store.onRevoke = (token) => {
     for (const set of clients.values())
@@ -117,6 +147,7 @@ export function createHandler(options) {
   function remove(id, owner) {
     check(store.has(id), "Document not found", 404);
     const file = store.docFile(id);
+    store.unlinkReview(id);
     if (id === "sample") store.write(file, sample());
     else fs.unlinkSync(path.join(store.folder, file));
     store.log(owner, owner ? "Deleted review" : "Retention expired", id);
@@ -290,7 +321,7 @@ export function createHandler(options) {
             : undefined,
         });
         if (before != null) check(store.load(id).revision === before, "Generate must not change the review.");
-        if (enabled) store.log(owner, "AI playbook generate", store.has(id) ? id : null);
+        if (enabled) rememberUsage(owner, "AI playbook generate", store.has(id) ? id : null, PLAYBOOK_GENERATE_VERSION);
         return json({ ...draft, promptVersion: PLAYBOOK_GENERATE_VERSION });
       }
       if (post && route === "/api/comment-draft") {
@@ -319,7 +350,7 @@ export function createHandler(options) {
           },
         );
         check(store.load(id).revision === before, "Comment draft must not change the review.");
-        if (enabled) store.log(actor, "AI comment draft", id);
+        if (enabled) rememberUsage(actor, "AI comment draft", id, draft.promptVersion);
         return json({ ...draft, revision: before });
       }
       if (post && route === "/api/assist") {
@@ -346,12 +377,136 @@ export function createHandler(options) {
             : undefined,
         });
         check(store.load(id).revision === before, "Assist must not change the review.");
-        if (enabled) store.log(actor, "AI assist", id);
+        if (enabled) rememberUsage(actor, "AI assist", id, result.generated ? PROMPT_VERSION : null);
         return json({
           ...result,
           revision: before,
           promptVersion: result.generated ? PROMPT_VERSION : null,
         });
+      }
+      if (req.method === "GET" && route === "/api/projects") {
+        const reviewId = url.searchParams.get("reviewId");
+        const items = [...store.projects()].map((project) =>
+          publicProject(project, store.attachmentsFor(project)),
+        );
+        if (reviewId) return json(items.find((item) => item.reviewIds.includes(reviewId)) || null);
+        return json(items.sort((a, b) => String(b.updatedAt).localeCompare(String(a.updatedAt))));
+      }
+      if (req.method === "GET" && route === "/api/project") {
+        const projectId = url.searchParams.get("projectId");
+        const reviewId = url.searchParams.get("id") || url.searchParams.get("reviewId");
+        const project = projectId ? store.loadProject(projectId) : store.projectForReview(reviewId || "sample");
+        if (!project) return json(null);
+        store.log(actor, "Read project", reviewId || project.reviewIds[0] || null);
+        return json(publicProject(project, store.attachmentsFor(project)));
+      }
+      if (req.method === "GET" && route === "/api/precedent") {
+        const reviewId = url.searchParams.get("id") || "sample";
+        check(store.has(reviewId), "Document not found", 404);
+        const doc = store.load(reviewId);
+        const clauseId = url.searchParams.get("clauseId");
+        const clause = doc.clauses.find((item) => item.id === clauseId) || doc.clauses.find((item) => item.kind === "p");
+        const query = url.searchParams.get("q") || clause?.text || "";
+        const found = lookupPrecedent(query, [...store.documents()], { excludeId: reviewId });
+        store.log(actor, "Read workspace precedent", reviewId);
+        return json({ ...found, label: PRECEDENT_LABEL, clauseId: clause?.id || null });
+      }
+      if (post && route === "/api/projects") {
+        const user = store.require(req);
+        store.authorize(user, "linkProject");
+        const body = await requestBody(req, 200_000);
+        const author = user.name || body.author || "Alex Morgan";
+        const now = new Date().toISOString();
+        if (body.type === "create") {
+          check(typeof body.name === "string" && body.name.trim(), "Enter a project name.");
+          const reviewId = body.reviewId || url.searchParams.get("id") || "sample";
+          check(store.has(reviewId), "Document not found", 404);
+          const existing = store.projectForReview(reviewId);
+          if (existing) store.unlinkReview(reviewId);
+          const project = validateProject({
+            id: randomUUID(),
+            name: body.name.trim(),
+            instructions: typeof body.instructions === "string" ? body.instructions : "",
+            reviewIds: [reviewId],
+            attachments: [],
+            author,
+            createdAt: now,
+            updatedAt: now,
+          });
+          store.saveProject(project);
+          const current = store.load(reviewId);
+          const linked = update(
+            current,
+            { type: "linkProject", projectId: project.id, expectedRevision: current.revision },
+            author,
+            user.role,
+          );
+          save(linked);
+          store.log(user, "Created project", reviewId);
+          return json({ project: publicProject(project, []), doc: view(linked) });
+        }
+        const projectId = body.projectId || body.id;
+        check(store.hasProject(projectId), "Project not found", 404);
+        let project = store.loadProject(projectId);
+        if (body.type === "update") {
+          project = validateProject({
+            ...project,
+            name: typeof body.name === "string" && body.name.trim() ? body.name.trim() : project.name,
+            instructions:
+              typeof body.instructions === "string" ? body.instructions : project.instructions || "",
+            updatedAt: now,
+          });
+          store.saveProject(project);
+          store.log(user, "Updated project", project.reviewIds[0] || null);
+          return json(publicProject(project, store.attachmentsFor(project)));
+        }
+        if (body.type === "attach") {
+          check(project.attachments.length < PROJECT_LIMITS.attachments, "A project can keep 12 attachments.");
+          const file = validateAttachment({
+            id: randomUUID(),
+            projectId: project.id,
+            name: String(body.name || "").trim(),
+            text: String(body.text || ""),
+            createdAt: now,
+          });
+          store.saveAttachment(file);
+          project = validateProject({
+            ...project,
+            attachments: [
+              ...project.attachments,
+              { id: file.id, name: file.name, chars: file.text.length, createdAt: now },
+            ],
+            updatedAt: now,
+          });
+          store.saveProject(project);
+          store.log(user, "Attached project file", project.reviewIds[0] || null);
+          return json(publicProject(project, store.attachmentsFor(project)));
+        }
+        if (body.type === "link") {
+          const reviewId = body.reviewId || url.searchParams.get("id") || "sample";
+          check(store.has(reviewId), "Document not found", 404);
+          const previous = store.projectForReview(reviewId);
+          if (previous && previous.id !== project.id) store.unlinkReview(reviewId);
+          project = store.loadProject(projectId);
+          if (!project.reviewIds.includes(reviewId))
+            project = validateProject({
+              ...project,
+              reviewIds: [...project.reviewIds, reviewId],
+              updatedAt: now,
+            });
+          store.saveProject(project);
+          const current = store.load(reviewId);
+          const linked = update(
+            current,
+            { type: "linkProject", projectId: project.id, expectedRevision: current.revision },
+            author,
+            user.role,
+          );
+          save(linked);
+          store.log(user, "Linked project", reviewId);
+          return json({ project: publicProject(project, store.attachmentsFor(project)), doc: view(linked) });
+        }
+        check(false, "Unknown project action.");
       }
       if (post && (route === "/api/action" || route === "/api/first-pass")) {
         const body = await requestBody(req, 8_000_000);
@@ -396,7 +551,7 @@ export function createHandler(options) {
           });
           const { redlineAi: _ignored, playbook: _draft, ...safe } = action;
           nextAction = { ...safe, playbook, redlineAi };
-          if (enabled) store.log(user, "AI redline review", id);
+          if (enabled) rememberUsage(user, "AI redline review", id, REDLINE_REVIEW_VERSION);
         }
         if (action.type === "rewrite") {
           const current = store.load(id);
@@ -428,12 +583,17 @@ export function createHandler(options) {
           const enabled = store.aiEnabled() && Boolean(provider);
           const saved = [...store.documents()].flatMap((item) => item.policies || []);
           const playbook = resolvePlaybook(action.settings || {}, saved);
-          const settings = {
-            ...(action.settings || {}),
-            playbook,
-            playbookId: action.settings?.playbookId || playbook.id,
-            playbookVersion: playbook.version,
-          };
+          const linked = loadLinkedProject(id);
+          const settings = applyProjectSettings(
+            {
+              ...(action.settings || {}),
+              playbook,
+              playbookId: action.settings?.playbookId || playbook.id,
+              playbookVersion: playbook.version,
+            },
+            linked.project,
+            linked.attachments,
+          );
           const scoped = { ...action, settings };
           const aiFindings = await collectFirstPass(current, scoped, {
             enabled,
@@ -448,9 +608,9 @@ export function createHandler(options) {
                   complete(provider, { ...request, schema: playbookRunSchema }, { timeoutMs, secrets })
               : undefined,
           });
-          const { aiFindings: _ignored, playbookFindings: _draft, ...safe } = action;
+          const { aiFindings: _ignored, playbookFindings: _draft, attachments: _files, ...safe } = action;
           nextAction = { ...safe, settings, aiFindings, playbookFindings };
-          if (enabled) store.log(user, "AI first pass", id);
+          if (enabled) rememberUsage(user, "AI first pass", id, FIRST_PASS_VERSION);
         }
         const doc = ["import", "sample"].includes(nextAction.type)
           ? create(randomUUID(), nextAction.type === "sample" ? null : nextAction.doc, author)
@@ -463,6 +623,12 @@ export function createHandler(options) {
                 ? [...store.documents()].flatMap((item) => item.policies || [])
                 : undefined,
             );
+        if (doc.settings) {
+          const linked = store.projectForReview(doc.id);
+          doc.settings = stripProjectRuntime(doc.settings);
+          if (linked) doc.settings.projectId = linked.id;
+          else delete doc.settings.projectId;
+        }
         save(doc);
         store.log(user, `${nextAction.type} · v${doc.revision}`, doc.id);
         return json(

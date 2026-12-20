@@ -16,6 +16,7 @@ import { previewReview, starterMsa } from "./playbook.js";
 import { readDocx } from "./docx.js";
 import { answerQuestion, buildBrief, detectParties } from "./brief.js";
 import { missingPlaybookTerms } from "./redlines.js";
+import { definedTerms } from "./projects.js";
 import "./guidance.css";
 
 const stance = { Light: "Light", Market: "Balanced", Firm: "Firm" };
@@ -539,6 +540,157 @@ function Policy({
   );
 }
 
+export function Project() {
+  const { doc, role } = useDesk();
+  const file = useRef(null);
+  const [project, setProject] = useState(null);
+  const [name, setName] = useState(doc.matter || "Matter project");
+  const [instructions, setInstructions] = useState("");
+  const [busy, setBusy] = useState("");
+  const [error, setError] = useState("");
+  const load = async () => {
+    const next = await response("/api/project?id=" + encodeURIComponent(doc.id));
+    setProject(next);
+    if (next) {
+      setName(next.name);
+      setInstructions(next.instructions || "");
+    }
+  };
+  useEffect(() => {
+    load().catch((err) => setError(err.message));
+  }, [doc.id, doc.revision]);
+  const perform = async (label, work) => {
+    setError("");
+    setBusy(label);
+    try {
+      await work();
+    } catch (err) {
+      setError(err.message);
+    } finally {
+      setBusy("");
+    }
+  };
+  const create = () =>
+    perform("Creating project", async () => {
+      const next = await response("/api/projects?id=" + encodeURIComponent(doc.id), {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ type: "create", name, instructions, reviewId: doc.id }),
+      });
+      setProject(next.project);
+    });
+  const save = () =>
+    perform("Saving project", async () => {
+      setProject(
+        await response("/api/projects?id=" + encodeURIComponent(doc.id), {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ type: "update", projectId: project.id, name, instructions }),
+        }),
+      );
+    });
+  const attach = async (event) => {
+    const input = event.target.files[0];
+    if (!input) return;
+    event.target.value = "";
+    await perform("Reading attachment", async () => {
+      if (!project) throw Error("Create a project first.");
+      if (!/\.(txt|docx)$/i.test(input.name)) throw Error("Choose a TXT or DOCX file.");
+      const txt = /\.txt$/i.test(input.name);
+      if (input.size > (txt ? 200000 : 20 * 1024 * 1024)) throw Error("Choose a smaller file.");
+      const text = txt
+        ? await input.text()
+        : (await readDocx(await input.arrayBuffer(), input.name)).clauses.map((c) => c.text).join("\n");
+      if (!text.trim()) throw Error("No text found in this file.");
+      if (text.length > 50000) throw Error("Attachment must be 50,000 characters or less.");
+      setProject(
+        await response("/api/projects?id=" + encodeURIComponent(doc.id), {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ type: "attach", projectId: project.id, name: input.name, text }),
+        }),
+      );
+    });
+  };
+  return (
+    <Modal title="Matter project">
+      <div className="guide">
+        <div className="form guideBody">
+          <p>
+            Standing instructions and deal files stay with this matter. Word and the web desk share the same
+            project. Files remain in this workspace folder.
+          </p>
+          {error && (
+            <div className="guideWarning" role="alert">
+              {error}
+            </div>
+          )}
+          <label>
+            Project name
+            <input
+              maxLength={100}
+              value={name}
+              placeholder="e.g. Northstar MSA"
+              onChange={(e) => setName(e.target.value)}
+              disabled={role === "viewer" || !!busy}
+            />
+          </label>
+          <label>
+            Standing instructions
+            <textarea
+              rows={3}
+              maxLength={5000}
+              value={instructions}
+              placeholder={"Net 45\nKeep the liability cap at fees paid in the prior three months."}
+              onChange={(e) => setInstructions(e.target.value)}
+              disabled={role === "viewer" || !!busy}
+            />
+            <small>Reused on the next review of this matter. Recognized lines still apply when AI is off.</small>
+          </label>
+          {role !== "viewer" && (
+            <div className="guideActions">
+              {!project ? (
+                <button className="primary" disabled={!name.trim() || !!busy} onClick={create}>
+                  Create project
+                </button>
+              ) : (
+                <button className="outline" disabled={!name.trim() || !!busy} onClick={save}>
+                  Save project
+                </button>
+              )}
+            </div>
+          )}
+          {project && (
+            <>
+              <input hidden type="file" accept=".txt,.docx" ref={file} onChange={attach} />
+              {role !== "viewer" && (
+                <button className="blueText" disabled={!!busy} onClick={() => file.current.click()}>
+                  <Paperclip /> Attach deal file · TXT or DOCX
+                </button>
+              )}
+              <div className="guideStack" aria-live="polite">
+                <b>
+                  Attachments · {project.attachments.length}
+                  {busy ? ` · ${busy}…` : ""}
+                </b>
+                {!project.attachments.length && <small>No deal files yet. Attach a term sheet to cite it on the next first pass.</small>}
+                {project.attachments.map((item) => (
+                  <details key={item.id}>
+                    <summary>
+                      {item.name} · {item.chars.toLocaleString()} characters
+                    </summary>
+                    <div className="guideQuote">{item.text}</div>
+                  </details>
+                ))}
+              </div>
+            </>
+          )}
+        </div>
+      </div>
+    </Modal>
+  );
+}
+
 export function Settings() {
   const {
     doc,
@@ -809,6 +961,9 @@ export function Settings() {
             </label>
           </fieldset>
           <fieldset className="guideStack" disabled={!!busy}>
+            <button type="button" className="outline" onClick={() => show({ type: "project" })}>
+              Matter project · standing instructions and attachments
+            </button>
             <Instructions settings={s} update={update} busy={!!busy} read={perform} aiOn={ai.enabled} />
             <Policy
               settings={s}
@@ -914,11 +1069,12 @@ function Evidence({ sources }) {
 export function Brief() {
   const { doc, role, act } = useDesk();
   const { found, missing } = useMemo(() => buildBrief(doc, missingPlaybookTerms(doc)), [doc]);
+  const terms = useMemo(() => definedTerms(doc), [doc]);
   const [input, setInput] = useState("");
   const [question, ask] = useState("");
   const [answer, setAnswer] = useState(null);
   const [busy, setBusy] = useState(false);
-  const [ai, setAi] = useState({ enabled: false, provider: "none", canConfigure: role === "owner" });
+  const [ai, setAi] = useState({ enabled: false, provider: "none", canConfigure: role === "owner", usage: [] });
   const [section, change] = useState("Key terms");
   useEffect(() => {
     let active = true;
@@ -927,7 +1083,7 @@ export function Brief() {
         if (active) setAi(status);
       })
       .catch(() => {
-        if (active) setAi({ enabled: false, provider: "none", canConfigure: false });
+        if (active) setAi({ enabled: false, provider: "none", canConfigure: false, usage: [] });
       });
     return () => {
       active = false;
@@ -997,15 +1153,30 @@ export function Brief() {
             </small>
           </div>
           {ai.canConfigure && (
-            <label className="guideCheck">
-              <input
-                type="checkbox"
-                checked={!!ai.enabled}
-                onChange={(e) => configure(e.target.checked).catch(() => {})}
-              />
-              Cited AI answers
-              {ai.provider === "fake" ? " · local test provider" : ""}
-            </label>
+            <div className="guideInset guideStack">
+              <b>AI operator controls</b>
+              <label className="guideCheck">
+                <input
+                  type="checkbox"
+                  checked={!!ai.enabled}
+                  onChange={(e) => configure(e.target.checked).catch(() => {})}
+                />
+                Cited AI answers
+                {ai.provider === "fake" ? " · local test provider" : ""}
+              </label>
+              <small>
+                Provider: {ai.provider === "fake" ? "local test provider" : ai.provider}
+                {ai.promptVersion ? ` · prompt ${ai.promptVersion}` : ""}
+                {ai.enabled ? "" : " · deterministic desk stays available"}
+              </small>
+              <small>Usage log keeps actor, action, review id, provider, and prompt version. It does not store questions or contract text.</small>
+              {(ai.usage || []).slice(0, 5).map((entry, index) => (
+                <small key={index}>
+                  {entry.actor} · {entry.action}
+                  {entry.documentId ? ` · ${entry.documentId}` : ""}
+                </small>
+              ))}
+            </div>
           )}
           <form
             className="guideStack"
@@ -1055,8 +1226,32 @@ export function Brief() {
             </div>
           )}
           <div className="guideStack">
-            <Choice value={section} onChange={change} options={["Key terms", "Missing terms"]} />
-            {section === "Key terms" ? (
+            <Choice value={section} onChange={change} options={["Key terms", "Missing terms", "Defined terms"]} />
+            {section === "Defined terms" ? (
+              <>
+                <small>
+                  {terms.length} defined terms found in accepted text. This is a wording check, not a legal conclusion.
+                </small>
+                {terms.map((item) => (
+                  <section key={item.term}>
+                    <h3>{item.term}</h3>
+                    <Evidence
+                      sources={[
+                        {
+                          clauseId: item.clauseId,
+                          heading: "",
+                          paragraph: item.paragraph,
+                          quote: item.quote,
+                          revision: doc.revision,
+                          start: 0,
+                          end: item.quote.length,
+                        },
+                      ]}
+                    />
+                  </section>
+                ))}
+              </>
+            ) : section === "Key terms" ? (
               <>
                 <small>
                   {found.length} topic matches · Follow a source to verify the language in context.

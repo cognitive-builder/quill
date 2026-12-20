@@ -60,6 +60,17 @@ export const firstPassSchema = {
           priority: { type: "string", minLength: 1, maxLength: 20 },
           title: { type: "string", minLength: 1, maxLength: 200 },
           fallback: { type: "string", maxLength: 100000 },
+          attachment: {
+            type: "object",
+            required: ["id", "start", "end", "quote"],
+            properties: {
+              id: { type: "string", minLength: 1, maxLength: 80 },
+              name: { type: "string", maxLength: 200 },
+              start: { type: "integer", minimum: 0 },
+              end: { type: "integer", minimum: 1 },
+              quote: { type: "string", minLength: 1, maxLength: 100000 },
+            },
+          },
         },
       },
     },
@@ -417,6 +428,19 @@ function firstPassFake(data, mode) {
     priority: "Medium",
     title: "Require written scope changes",
   };
+  const attachment = data?.attachments?.[0];
+  if (attachment?.text) {
+    const quote = attachment.text.slice(0, Math.min(attachment.text.length, 120));
+    finding.attachment = {
+      id: attachment.id,
+      name: attachment.name,
+      start: 0,
+      end: quote.length,
+      quote,
+    };
+    finding.reason = `Project attachment ${attachment.name} states: “${quote}”`;
+    finding.title = "Align with project attachment";
+  }
   if (mode === "invalid")
     return {
       findings: [{ ...finding, quote: "not in this contract" }],

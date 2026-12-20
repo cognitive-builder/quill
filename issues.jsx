@@ -1,6 +1,72 @@
 import { useState } from "react";
 import { RefreshCw, BookOpen, ArrowRight } from "lucide-react";
-import { useDesk, Modal, Diff, shortTime } from "./ui.jsx";
+import { useDesk, Modal, Diff, shortTime, response } from "./ui.jsx";
+import { PRECEDENT_LABEL } from "./precedent.js";
+
+function Precedent({ clauseId, text }) {
+  const { doc, role, act } = useDesk();
+  const [open, setOpen] = useState(false);
+  const [data, setData] = useState(null);
+  const [error, setError] = useState("");
+  const lookup = async () => {
+    setError("");
+    try {
+      setData(
+        await response(
+          "/api/precedent?id=" +
+            encodeURIComponent(doc.id) +
+            "&clauseId=" +
+            encodeURIComponent(clauseId),
+        ),
+      );
+      setOpen(true);
+    } catch (err) {
+      setError(err.message);
+    }
+  };
+  return (
+    <div className="precedentPanel">
+      <button className="outline" onClick={lookup}>
+        {PRECEDENT_LABEL}
+      </button>
+      {error && <small role="alert">{error}</small>}
+      {open && data && (
+        <div className="guideInset guideStack">
+          <b>{data.label || PRECEDENT_LABEL}</b>
+          <small>Similar wording from other matters in this workspace folder only.</small>
+          {!data.results?.length && <small>No workspace precedent in this data folder yet.</small>}
+          {(data.results || []).map((item) => (
+            <section key={`${item.matterId}-${item.clauseId}-${item.start}`}>
+              <small>
+                {item.matter} · {item.clauseId}
+              </small>
+              <blockquote className="guideQuote">{item.quote}</blockquote>
+              {role !== "viewer" && item.text && item.text !== text && (
+                <button
+                  className="blueText"
+                  onClick={() =>
+                    act(
+                      {
+                        type: "propose",
+                        clauseId,
+                        after: item.text,
+                        reason: `${PRECEDENT_LABEL} from ${item.matter}`,
+                        expectedRevision: doc.revision,
+                      },
+                      "Precedent proposed",
+                    )
+                  }
+                >
+                  Propose this wording
+                </button>
+              )}
+            </section>
+          ))}
+        </div>
+      )}
+    </div>
+  );
+}
 
 function Finding({ r }) {
   const { doc, reveal, act, role, focus, setTab, filterBy } = useDesk();
@@ -32,6 +98,12 @@ function Finding({ r }) {
       {r.rule && <b>{r.rule}</b>}
       {r.reason && <p>{r.reason}</p>}
       {r.evidence?.quote && <div className="quote">{r.evidence.quote}</div>}
+      {r.attachment?.quote && (
+        <div className="quote">
+          Cited attachment · {r.attachment.name}: {r.attachment.quote}
+        </div>
+      )}
+      {r.clauseId && <Precedent clauseId={r.clauseId} text={r.before} />}
       {stale && (
         <div className="info">Source changed. Check the current wording before using this finding.</div>
       )}

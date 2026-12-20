@@ -16,6 +16,7 @@ import {
   insertMissingClause,
   summarizeRedlines,
 } from "./redlines.js";
+import { stripProjectRuntime } from "./projects.js";
 
 const now = () => new Date().toISOString();
 function requireValue(value, message = "Invalid request") {
@@ -113,6 +114,9 @@ function run(doc, settings, ruleId, revision = doc.revision + 1, aiFindings = []
       text(s.instructions, 5000) &&
       text(s.context, 50000) &&
       text(s.contextName, 500) &&
+      (s.projectId == null || text(s.projectId, 80)) &&
+      (s.projectInstructions == null || text(s.projectInstructions, 5000)) &&
+      (s.projectContext == null || text(s.projectContext, 100000)) &&
       (!s.scope || doc.clauses.some((c) => c.id === s.scope)) &&
       (s.changedOnly == null || s.changedOnly === true || s.changedOnly === false) &&
       (s.playbookId == null || text(s.playbookId, 80)),
@@ -254,6 +258,7 @@ function run(doc, settings, ruleId, revision = doc.revision + 1, aiFindings = []
     }
     doc.changes.push(change);
   }
+  doc.settings = stripProjectRuntime(doc.settings);
 }
 function normalize({ clauses, changes = [], comments = [] }) {
   return {
@@ -429,6 +434,15 @@ export function update(current, a, author, role = "owner", workspacePolicies = c
       requireValue(text(a.name, 100) && a.name.trim(), "Enter a matter name.");
       doc.matter = a.name.trim();
       label = `Named matter ${doc.matter}`;
+      break;
+    case "linkProject":
+      requireValue(a.projectId == null || (text(a.projectId, 80) && a.projectId), "Choose a project.");
+      if (a.projectId) doc.settings = { ...doc.settings, projectId: a.projectId };
+      else {
+        const { projectId, ...rest } = doc.settings || {};
+        doc.settings = rest;
+      }
+      label = a.projectId ? "Linked matter project" : "Unlinked matter project";
       break;
     case "propose": {
       requireValue(
