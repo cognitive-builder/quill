@@ -26,13 +26,38 @@ import { Icon, response, useDesk } from "./ui.jsx";
 import "./assistant.css";
 
 const scopes = {
-  document: ["Document", FileText, "Summarize the key terms.", "What is the liability cap?", "When do we need to give notice to terminate?"],
-  clause: ["Clause", TextSelect, "Explain this clause in plain language.", "Who is responsible for what?", "What deadlines apply here?"],
-  portfolio: ["Portfolio", Files, "Find contracts with payment terms.", "Which contracts limit liability?", "Which contracts renew automatically?"],
-  attachment: ["Attachment", Paperclip, "Summarize the key terms in this file.", "What does it say about fees?", "Which deadlines are mentioned?"],
+  document: [
+    "Document",
+    FileText,
+    "Summarize the key terms.",
+    "What is the liability cap?",
+    "When do we need to give notice to terminate?",
+  ],
+  clause: [
+    "Clause",
+    TextSelect,
+    "Explain this clause in plain language.",
+    "Who is responsible for what?",
+    "What deadlines apply here?",
+  ],
+  portfolio: [
+    "Portfolio",
+    Files,
+    "Find contracts with payment terms.",
+    "Which contracts limit liability?",
+    "Which contracts renew automatically?",
+  ],
+  attachment: [
+    "Attachment",
+    Paperclip,
+    "Summarize the key terms in this file.",
+    "What does it say about fees?",
+    "Which deadlines are mentioned?",
+  ],
 };
 const promptIcons = [ListChecks, Scale, CalendarClock];
-const sources = { ai: "Provider AI", local: "Local", fallback: "Local fallback", fake: "Test provider" };
+const sources = { ai: "Provider", local: "Local", fallback: "Local fallback", fake: "Test provider" };
+const usableClause = (c) => c?.kind === "p" && !c.pendingInsert && c.text.trim();
 
 function useResource(url) {
   const [result, setResult] = useState({});
@@ -62,11 +87,16 @@ const post = (url, body) =>
   });
 
 function validSelection(doc, range) {
-  const clause = doc.clauses.find((c) => c.id === range?.clauseId);
+  if (!range || range.revision !== doc.revision) return false;
+  const clause = doc.clauses.find((c) => c.id === range.clauseId);
   return (
-    clause && range.revision === doc.revision && range.quote?.trim() &&
-    Number.isInteger(range.start) && Number.isInteger(range.end) &&
-    range.start >= 0 && range.end <= clause.text.length &&
+    usableClause(clause) &&
+    range.quote?.trim() &&
+    Number.isInteger(range.start) &&
+    Number.isInteger(range.end) &&
+    range.start >= 0 &&
+    range.start < range.end &&
+    range.end <= clause.text.length &&
     clause.text.slice(range.start, range.end) === range.quote
   );
 }
@@ -84,8 +114,12 @@ function ThreadList({ threads, choose, remove, busy, error }) {
           {confirm === thread.id ? (
             <>
               <span>Delete this chat?</span>
-              <button disabled={busy} onClick={() => setConfirm("")}>Cancel</button>
-              <button className="aqDelete" disabled={busy} onClick={() => remove(thread.id)}>Delete</button>
+              <button disabled={busy} onClick={() => setConfirm("")}>
+                Cancel
+              </button>
+              <button className="aqDelete" disabled={busy} onClick={() => remove(thread.id)}>
+                Delete
+              </button>
             </>
           ) : (
             <>
@@ -98,9 +132,16 @@ function ThreadList({ threads, choose, remove, busy, error }) {
               >
                 <MessageSquare />
                 <span>{thread.title}</span>
-                <small>{new Date(thread.updatedAt).toLocaleDateString("en-US", { month: "short", day: "numeric" })}</small>
+                <small>
+                  {new Date(thread.updatedAt).toLocaleDateString("en-US", { month: "short", day: "numeric" })}
+                </small>
               </button>
-              <Icon label={`Delete chat: ${thread.title}`} icon={Trash2} disabled={busy} onClick={() => setConfirm(thread.id)} />
+              <Icon
+                label={`Delete chat: ${thread.title}`}
+                icon={Trash2}
+                disabled={busy}
+                onClick={() => setConfirm(thread.id)}
+              />
             </>
           )}
         </div>
@@ -111,23 +152,32 @@ function ThreadList({ threads, choose, remove, busy, error }) {
 
 function AnswerMode({ ai, busy, configure, open, toggle }) {
   const { role } = useDesk();
-  const { provider, model, enabled, canConfigure } = ai.data || {};
+  const { provider, service, model, enabled, canConfigure } = ai.data || {};
   const available = provider === "configured" || provider === "fake";
   const active = enabled && available;
-  const label = active ? (provider === "fake" ? "Local test provider" : "Provider enabled") : "Local mode";
+  const label = active
+    ? provider === "fake"
+      ? "Local test provider"
+      : `${service || "Provider"} enabled`
+    : "Local mode";
   if (ai.error) return <button onClick={ai.retry}>Mode unavailable · Retry</button>;
   if (!ai.data) return <small>Checking mode…</small>;
   return (
     <div className="aqMenu">
       <button className="aqMode" aria-expanded={open} onClick={toggle}>
-        <span className={active ? "aqEnabled" : ""} />{label}<ChevronDown />
+        <span className={active ? "aqEnabled" : ""} />
+        {label}
+        <ChevronDown />
       </button>
       {open && (
         <div className="aqFlyout aqSettings">
           <h3>Workspace AI</h3>
           <p>
-            {provider === "none" ? "No provider configured. Quill searches locally." :
-              provider === "fake" ? "Local test provider" : "Configured provider"}
+            {provider === "none"
+              ? `${enabled ? "AI is on, but no" : "No"} provider configured. Quill searches locally.`
+              : provider === "fake"
+                ? "Local test provider"
+                : service || "Configured provider"}
             {model && ` · ${model}`}
           </p>
           {available && (
@@ -156,13 +206,25 @@ function Evidence({ item, number }) {
         <summary>
           <Paperclip size={15} /> {item.fileName || item.attachmentId} <ChevronDown size={15} />
         </summary>
-        <small>{[title, item.heading, `Characters ${item.start + 1}–${item.end}`].filter(Boolean).join(" · ")}</small>
+        <small>
+          {[title, item.heading !== item.fileName && item.heading, `Characters ${item.start + 1}–${item.end}`]
+            .filter(Boolean)
+            .join(" · ")}
+        </small>
         <blockquote>{item.quote}</blockquote>
       </details>
     );
   return (
-    <button className="aqSource" onClick={() => openDoc(item.docId, item)} title="Show exact quote in Review Desk">
-      <span><b>{number}</b> {[title, item.heading].filter(Boolean).join(" · ")} <ArrowUpRight /></span>
+    <button
+      className="aqSource"
+      onClick={() => openDoc(item.docId, item)}
+      title="Show exact quote in Review Desk"
+    >
+      <span>
+        <b>{number}</b>{" "}
+        {[title, item.heading, item.paragraph && `¶ ${item.paragraph}`].filter(Boolean).join(" · ")}{" "}
+        <ArrowUpRight />
+      </span>
       <span className="aqQuote">{item.quote}</span>
     </button>
   );
@@ -174,13 +236,18 @@ function Turn({ turn, latest, go }) {
   const title = evidence.find((e) => e.docId === docId)?.title || (docId === doc.id ? doc.title : docId);
   return (
     <div className="aqTurn">
-      <small>{scopes[scope][0]}{scope !== "portfolio" && ` · ${title}`}</small>
+      <small>
+        {scopes[scope][0]}
+        {scope !== "portfolio" && ` · ${title}`}
+      </small>
       <p className="aqQuestion">{question}</p>
       <div className="row aqByline">
         <Sparkles size={16} /> <b>Quill</b> <small>{sources[source] || source}</small>
       </div>
       <p>{message}</p>
-      {evidence.map((item, i) => <Evidence key={i} item={item} number={i + 1} />)}
+      {evidence.map((item, i) => (
+        <Evidence key={i} item={item} number={i + 1} />
+      ))}
       {latest && (
         <div className="aqActions">
           {scope !== "portfolio" && (
@@ -188,14 +255,16 @@ function Turn({ turn, latest, go }) {
               <CheckCheck /> View approvals
             </button>
           )}
-          <button onClick={() => go("playbooks")}><BookOpen /> Browse playbooks</button>
+          <button onClick={() => go("playbooks")}>
+            <BookOpen /> Browse playbooks
+          </button>
         </div>
       )}
     </div>
   );
 }
 
-function ContextPicker({ target, pick, changeScope, project, busy }) {
+function ContextPicker({ target, pick, changeScope, project, busy, range }) {
   const { doc, show } = useDesk();
   const { scope, clauseId, selection, attachmentId } = target;
   const files = project.data?.attachments || [];
@@ -203,14 +272,32 @@ function ContextPicker({ target, pick, changeScope, project, busy }) {
     <>
       <div className="aqScopes" role="group" aria-label="Question scope">
         {Object.entries(scopes).map(([key, [label, Icon]]) => (
-          <button type="button" key={key} aria-pressed={scope === key} disabled={busy} onClick={() => changeScope(key)}>
+          <button
+            type="button"
+            key={key}
+            aria-pressed={scope === key}
+            disabled={busy}
+            onClick={() => changeScope(key)}
+          >
             <Icon /> {label}
           </button>
         ))}
       </div>
       <div className="aqContext">
-        {scope === "portfolio" ? <><Files size={15} /> Workspace portfolio</> : (
-          <><FileText size={15} /><span title={doc.title}>{doc.title}</span> · v{doc.revision}</>
+        {scope === "portfolio" ? (
+          <>
+            <Files size={15} /> Workspace portfolio
+          </>
+        ) : (
+          <>
+            <FileText size={15} />
+            <span title={doc.title}>{doc.title}</span> · v{doc.revision}
+          </>
+        )}
+        {scope === "document" && range && (
+          <button type="button" disabled={busy} onClick={() => changeScope("clause")}>
+            <TextSelect /> Use selection
+          </button>
         )}
         {scope === "attachment" && (
           <button type="button" onClick={() => show({ type: "project" })}>
@@ -218,22 +305,41 @@ function ContextPicker({ target, pick, changeScope, project, busy }) {
           </button>
         )}
       </div>
-      {scope === "clause" && (
-        selection ? (
+      {scope === "clause" &&
+        (selection ? (
           <div className="aqContext">
             <TextSelect size={15} />
-            <span title={selection.quote}>{validSelection(doc, selection) ? `“${selection.quote}”` : "Selection has changed"}</span>
-            <button type="button" disabled={busy} onClick={() => pick({ scope, clauseId })}>Use full clause</button>
+            <span title={selection.quote}>
+              {!validSelection(doc, selection)
+                ? "Selection has changed"
+                : selection.quote.length > 4000
+                  ? "Select up to 4,000 characters"
+                  : `“${selection.quote}”`}
+            </span>
+            <button type="button" disabled={busy} onClick={() => pick({ scope, clauseId })}>
+              Use full clause
+            </button>
           </div>
         ) : (
-          <select aria-label="Clause" value={clauseId} disabled={busy} onChange={(e) => pick({ scope, clauseId: e.target.value })}>
-            <option value="" disabled>Choose a clause</option>
-            {doc.clauses.map((c, i) => c.text.trim() && !c.pendingInsert && (
-              <option key={c.id} value={c.id}>¶ {i + 1} · {c.text.slice(0, 120)}</option>
-            ))}
+          <select
+            aria-label="Clause"
+            value={doc.clauses.some((c) => c.id === clauseId && usableClause(c)) ? clauseId : ""}
+            disabled={busy}
+            onChange={(e) => pick({ scope, clauseId: e.target.value })}
+          >
+            <option value="" disabled>
+              Choose a clause
+            </option>
+            {doc.clauses.map(
+              (c, i) =>
+                usableClause(c) && (
+                  <option key={c.id} value={c.id}>
+                    ¶ {i + 1} · {c.text.slice(0, 120)}
+                  </option>
+                ),
+            )}
           </select>
-        )
-      )}
+        ))}
       {scope === "attachment" && (
         <div className="row">
           <select
@@ -243,10 +349,19 @@ function ContextPicker({ target, pick, changeScope, project, busy }) {
             onChange={(e) => pick({ scope, attachmentId: e.target.value })}
           >
             <option disabled value="">
-              {project.error ? "Files unavailable" : project.data === undefined ? "Loading files…" :
-                files.length ? "Choose an attachment" : "No project attachments"}
+              {project.error
+                ? "Files unavailable"
+                : project.data === undefined
+                  ? "Loading files…"
+                  : files.length
+                    ? "Choose an attachment"
+                    : "No project attachments"}
             </option>
-            {files.map((file) => <option key={file.id} value={file.id}>{file.name}</option>)}
+            {files.map((file) => (
+              <option key={file.id} value={file.id}>
+                {file.name}
+              </option>
+            ))}
           </select>
           <Icon label="Refresh attachments" icon={RefreshCw} disabled={busy} onClick={project.retry} />
         </div>
@@ -256,9 +371,25 @@ function ContextPicker({ target, pick, changeScope, project, busy }) {
 }
 
 export default function Assistant({ panel = false }) {
-  const { route, doc, selection, selectedClause, modal, navigate, setAssistantOpen, assistantThread, setAssistantThread } = useDesk();
+  const { doc } = useDesk();
+  // Never carry an unsent draft or a selected range to another contract.
+  return <Conversation key={doc.id} panel={panel} />;
+}
+
+function Conversation({ panel }) {
+  const {
+    route,
+    doc,
+    selection,
+    selectedClause,
+    modal,
+    navigate,
+    setAssistantOpen,
+    assistantThread,
+    setAssistantThread,
+  } = useDesk();
   const history = useResource("/api/assistant");
-  const ai = useResource("/api/ai");
+  const ai = useResource(modal ? null : "/api/ai");
   const [question, setQuestion] = useState("");
   const [picked, pick] = useState(null);
   const [menu, setMenu] = useState("");
@@ -282,16 +413,32 @@ export default function Assistant({ panel = false }) {
     return { scope, clauseId, ...(range?.clauseId === clauseId && { selection: range }) };
   }
 
-  const initial = last?.scope === "portfolio" || sameDoc ? last.scope :
-    range ? "clause" : route.view === "portfolio" ? "portfolio" : "document";
+  const initial =
+    last?.scope === "portfolio" || sameDoc
+      ? last.scope
+      : range
+        ? "clause"
+        : route.view === "portfolio"
+          ? "portfolio"
+          : "document";
   const target = picked || context(initial, sameDoc ? last : null);
-  const project = useResource(target.scope === "attachment" && modal?.type !== "project"
-    ? `/api/project?id=${encodeURIComponent(doc.id)}` : null);
-  const clause = doc.clauses.find((c) => c.id === target.clauseId);
-  const ready = history.data && ai.data && !busy && question.trim() &&
-    (target.scope !== "attachment" || project.data?.attachments.some((file) => file.id === target.attachmentId)) &&
-    (target.scope !== "clause" || (clause?.text.trim() && !clause.pendingInsert &&
-      (!target.selection || validSelection(doc, target.selection))));
+  const project = useResource(
+    target.scope === "attachment" && modal?.type !== "project"
+      ? `/api/project?id=${encodeURIComponent(doc.id)}`
+      : null,
+  );
+  const clause = target.scope === "clause" && doc.clauses.find((c) => c.id === target.clauseId);
+  const ready =
+    history.data &&
+    ai.data &&
+    !busy &&
+    question.trim() &&
+    (target.scope !== "attachment" ||
+      project.data?.attachments?.some((file) => file.id === target.attachmentId)) &&
+    (target.scope !== "clause" ||
+      (usableClause(clause) &&
+        (!target.selection ||
+          (validSelection(doc, target.selection) && target.selection.quote.length <= 4000))));
 
   useEffect(() => {
     if (!menu) return;
@@ -313,7 +460,7 @@ export default function Assistant({ panel = false }) {
   }, [menu]);
   useEffect(() => {
     const el = stream.current;
-    el.scrollTop = el.querySelector(".aqTurn:last-child")?.offsetTop || 0;
+    el.scrollTop = (el.querySelector(".aqTurn:last-child")?.offsetTop || 0) - 16;
   }, [thread]);
 
   function go(view, params) {
@@ -328,6 +475,12 @@ export default function Assistant({ panel = false }) {
     pick(null);
     input.current?.focus();
   }
+  function draft(text) {
+    // Freeze the displayed context when drafting, even if the review selection changes.
+    pick(target);
+    setQuestion(text);
+    setError("");
+  }
   async function run(action, work) {
     if (busy) return;
     setBusy(action);
@@ -335,6 +488,7 @@ export default function Assistant({ panel = false }) {
     try {
       await work();
     } catch (err) {
+      if (action === "configure") setMenu("");
       setError(err.message || "Unable to complete this request.");
     } finally {
       setBusy("");
@@ -345,6 +499,14 @@ export default function Assistant({ panel = false }) {
     if (!ready) return;
     setMenu("");
     run("ask", async () => {
+      // A workspace owner can change the provider while another reviewer is drafting.
+      const mode = await response("/api/ai");
+      if (!input.current) return;
+      if (["enabled", "provider", "service", "model"].some((key) => mode[key] !== ai.data[key])) {
+        ai.update(mode);
+        setError("Workspace AI changed. Check the answer mode before sending again.");
+        return;
+      }
       const next = await post("/api/assistant", {
         type: "ask",
         threadId: thread?.id,
@@ -352,6 +514,7 @@ export default function Assistant({ panel = false }) {
         ...target,
         question: question.trim(),
       });
+      if (!input.current) return;
       history.update(next);
       setAssistantThread(thread?.id || next.threads[0].id);
       pick(target);
@@ -359,19 +522,25 @@ export default function Assistant({ panel = false }) {
       input.current?.focus();
     });
   }
-  const remove = (threadId) => run("delete", async () => {
-    history.update(await post("/api/assistant", { type: "delete", threadId }));
-    if (threadId === assistantThread) choose("");
-  });
-  const configure = (enabled) => run("configure", async () => {
-    ai.update(await post("/api/ai", { enabled }));
-    setMenu("");
-  });
+  const remove = (threadId) =>
+    run("delete", async () => {
+      history.update(await post("/api/assistant", { type: "delete", threadId }));
+      if (input.current && threadId === assistantThread) choose("");
+    });
+  const configure = (enabled) =>
+    run("configure", async () => {
+      ai.update(await post("/api/ai", { enabled }));
+      setMenu("");
+    });
 
   return (
     <section className={`aq ${panel ? "aqPanel" : "aqPage"}`} aria-label="Ask Quill">
       <div className="aqBar">
-        {panel && <h2><Sparkles size={18} /> Ask Quill</h2>}
+        {panel && (
+          <h2>
+            <Sparkles size={18} /> Ask Quill
+          </h2>
+        )}
         <div className="aqMenu">
           <button
             aria-label="Chat history"
@@ -380,19 +549,35 @@ export default function Assistant({ panel = false }) {
             aria-expanded={menu === "history"}
             onClick={() => setMenu(menu === "history" ? "" : "history")}
           >
-            <History /> {!panel && <>History <ChevronDown /></>}
+            <History />{" "}
+            {!panel && (
+              <>
+                History <ChevronDown />
+              </>
+            )}
           </button>
           {menu === "history" && (
             <ThreadList threads={threads} choose={choose} busy={!!busy} remove={remove} error={error} />
           )}
         </div>
         {!panel && <span title={thread?.title}>{thread?.title || "New conversation"}</span>}
-        <button aria-label="New chat" title="New chat" className="aqNew" disabled={!!busy} onClick={() => choose("")}>
+        <button
+          aria-label="New chat"
+          title="New chat"
+          className="aqNew"
+          disabled={!!busy}
+          onClick={() => choose("")}
+        >
           <Plus /> <span>New chat</span>
         </button>
         {panel && (
           <>
-            <Icon label="Expand Ask Quill" icon={Maximize2} disabled={!!busy} onClick={() => go("assistant", { id: doc.id })} />
+            <Icon
+              label="Expand Ask Quill"
+              icon={Maximize2}
+              disabled={!!busy}
+              onClick={() => go("assistant", { id: doc.id })}
+            />
             <Icon label="Close Ask Quill" icon={X} onClick={() => setAssistantOpen(false)} />
           </>
         )}
@@ -400,23 +585,39 @@ export default function Assistant({ panel = false }) {
 
       <div className="aqStream" ref={stream}>
         {history.error ? (
-          <div role="alert">{history.error.message} <button className="outline" onClick={history.retry}>Try again</button></div>
+          <div role="alert">
+            {history.error.message}{" "}
+            <button className="outline" onClick={history.retry}>
+              Try again
+            </button>
+          </div>
         ) : !history.data ? (
           <small role="status">Loading chats…</small>
         ) : turns.length ? (
           <div className="aqInner" role="log" aria-label="Conversation">
-            {turns.map((turn, i) => <Turn key={`${thread.id}-${i}`} turn={turn} latest={i === turns.length - 1} go={go} />)}
+            {turns.map((turn, i) => (
+              <Turn key={`${thread.id}-${i}`} turn={turn} latest={i === turns.length - 1} go={go} />
+            ))}
           </div>
         ) : (
           <div className="aqInner aqStart">
-            <div className="aqMark"><Sparkles size={26} /></div>
+            <div className="aqMark">
+              <Sparkles size={26} />
+            </div>
             <h2>What would you like to know?</h2>
             <p>Choose a source below or start with a suggested question.</p>
             <div className="aqPrompts">
               {scopes[target.scope].slice(2).map((prompt, i) => {
                 const Glyph = promptIcons[i];
                 return (
-                  <button key={prompt} disabled={!!busy} onClick={() => { setQuestion(prompt); input.current.focus(); }}>
+                  <button
+                    key={prompt}
+                    disabled={!!busy}
+                    onClick={() => {
+                      draft(prompt);
+                      input.current.focus();
+                    }}
+                  >
                     <Glyph /> {prompt} <ArrowUpRight />
                   </button>
                 );
@@ -429,11 +630,13 @@ export default function Assistant({ panel = false }) {
       <div className="aqInner aqBottom">
         {error && menu !== "history" && <p role="alert">{error}</p>}
         {busy === "ask" && <small role="status">Searching for supporting text…</small>}
-        {last && !sameDoc && last.scope !== "portfolio" && target.scope !== "portfolio" &&
-          <small>The last question used a different contract. Check the source below.</small>}
+        {last && !sameDoc && last.scope !== "portfolio" && target.scope !== "portfolio" && (
+          <small>The last question used a different contract. Check the source below.</small>
+        )}
         <form onSubmit={submit}>
           <ContextPicker
             target={target}
+            range={range}
             pick={pick}
             changeScope={(scope) => pick(context(scope))}
             project={project}
@@ -443,11 +646,12 @@ export default function Assistant({ panel = false }) {
             <textarea
               ref={input}
               rows={2}
+              maxLength={2000}
               value={question}
-              readOnly={!!busy}
+              readOnly={!history.data || !!busy}
               aria-label="Question for Quill"
               placeholder={thread ? "Ask a follow-up…" : "Ask Quill a question…"}
-              onChange={(e) => setQuestion(e.target.value)}
+              onChange={(e) => draft(e.target.value)}
               onKeyDown={(e) => {
                 if (e.key === "Enter" && !e.shiftKey && !e.nativeEvent.isComposing) {
                   e.preventDefault();
@@ -455,7 +659,12 @@ export default function Assistant({ panel = false }) {
                 }
               }}
             />
-            <button className="primary" aria-label="Send question" title="Send question (Enter)" disabled={!ready}>
+            <button
+              className="primary"
+              aria-label="Send question"
+              title="Send question (Enter)"
+              disabled={!ready}
+            >
               <ArrowUp />
             </button>
           </div>
@@ -469,7 +678,9 @@ export default function Assistant({ panel = false }) {
             toggle={() => setMenu(menu === "mode" ? "" : "mode")}
           />
           <small>Verify answers against the source text.</small>
-          <button onClick={() => go("portfolio", { tab: "copilot" })}>Deal Desk Copilot <ArrowUpRight /></button>
+          <button onClick={() => go("portfolio", { tab: "copilot" })}>
+            Deal Desk Copilot <ArrowUpRight />
+          </button>
         </div>
       </div>
     </section>

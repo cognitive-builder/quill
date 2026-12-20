@@ -166,6 +166,16 @@ test("linked attachments use file-relative UTF-16 offsets and disappear on unlin
   assert.deepEqual(await call(), { threads: [] });
 });
 
+test("local overview and deadline prompts cite substantive file lines without crossing into the contract", async () => {
+  const { call, file } = fixture();
+  file.text = "Payment terms\nInvoices are due in 45 days.\nDelivery within 3 weeks.";
+  for (const question of ["Summarize the key terms in this file.", "Which deadlines are mentioned?"]) {
+    const turn = latest(await call({ ...attached, question }));
+    assert.deepEqual(turn.evidence.map((span) => span.quote), file.text.split("\n").slice(1));
+    for (const span of turn.evidence) assert.equal(file.text.slice(span.start, span.end), span.quote);
+  }
+});
+
 test("portfolio spans resolve repeated clause IDs, exclude inaccessible documents and are forgotten for all users", async () => {
   const { call, store, denied } = fixture();
   const [thread] = (await call(portfolio)).threads;
@@ -223,8 +233,9 @@ test("empty results and advice bypass AI; provider errors, unsupported claims an
 });
 
 test("recheck identity and every source after awaiting the provider, including on fallback", async () => {
-  const { call, denied, a, usage } = fixture({ enabled: true });
+  const { call, denied, a, file, usage } = fixture({ enabled: true });
   await assert.rejects(call(ask, { authorize: () => bob, provider: fakeProvider({ mode: "invalid" }) }), { status: 401 });
+  await assert.rejects(call(attached, { authorize: () => { file.text = "Different wording"; } }), { status: 409 });
   await assert.rejects(call(portfolio, { authorize: () => { denied.add("b"); } }), { status: 404 });
   await assert.rejects(call(ask, { authorize: () => { a.revision++; } }), { status: 409 });
   assert.deepEqual(await call(), { threads: [] });

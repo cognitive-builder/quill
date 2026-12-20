@@ -1,0 +1,72 @@
+import assert from "node:assert/strict";
+import test from "node:test";
+import {
+  assignedTo, matches, playbookStats, records, riskBand, sortDocs, workItems,
+} from "../src/client/insights-data.js";
+
+const points = [
+  {
+    docId: "a", title: "Archive license", vendorId: "acme", vendorName: "Acme Research",
+    owner: "Alex", buId: "ops", lifecycleState: "active", contractValueUsd: 200, overallRiskScore: 65,
+  },
+  {
+    docId: "b", title: "Storage", owner: "Maya", buId: "ops", lifecycleState: "approval",
+    contractValueUsd: 0, overallRiskScore: 64, openChangeCount: 3,
+  },
+  { docId: "c", title: "Order", owner: "Alex", contractValueUsd: 100, overallRiskScore: 10, walkAwayCount: 1 },
+];
+
+test("portfolio and repository share bounds and preserve unassigned and missing-value coverage", () => {
+  const docs = records(points, [], []);
+  assert.deepEqual([null, 44, 45, 64, 65].map(riskBand), ["unscored", "low", "medium", "medium", "high"]);
+  const ids = (filters) => docs.filter((d) => matches(d, filters)).map((d) => d.docId);
+  assert.deepEqual(ids({ bu: "ops", q: "ACME Alex", risk: "high", value: "known" }), ["a"]);
+  assert.deepEqual(ids({ bu: "ops", focus: "changes", value: "unknown" }), ["b"]);
+  assert.deepEqual(ids({ bu: "unassigned", stage: "draft", focus: "walkaway" }), ["c"]);
+  assert.deepEqual(sortDocs(docs, "value", "asc").map((d) => d.docId), ["c", "a", "b"]);
+  assert.deepEqual(sortDocs(docs, "value", "desc").map((d) => d.docId), ["a", "c", "b"]);
+});
+
+test("a role filter and a status filter must match the same approval, and only actionable steps enter My Work", () => {
+  const docs = records(points, [
+    { approverRole: "finance", assignee: "Alex", items: [
+      { reviewId: "b", stepId: "f1", status: "waiting_dependency", overdue: true },
+      { reviewId: "c", stepId: "f2", status: "pending", assignee: "Maya" },
+    ] },
+    { approverRole: "legal", assignee: "Alex", items: [{ reviewId: "b", stepId: "l1", status: "pending" }] },
+  ], []);
+  assert.equal(matches(docs[1], { approver: "finance", focus: "pending" }), false);
+  assert.equal(matches(docs[1], { approver: "finance", focus: "overdue" }), true);
+  const approvals = workItems(docs).filter((i) => i.type === "approval");
+  assert.equal(approvals.length, 2);
+  assert.equal(assignedTo(approvals, " ALEX ")[0].id, "l1");
+  assert.equal(assignedTo(approvals, "Maya")[0].id, "f2");
+});
+
+test("renewal months use renewal dates while work uses notice deadlines, excluding closed or orphan items", () => {
+  const notice = { docId: "a", category: "renewal", owner: "Alex", status: "open" };
+  const docs = records(points, [], [
+    { ...notice, id: "1", dueDate: "2026-12-19", renewalDate: "2027-01-20" },
+    { ...notice, id: "2", status: "in_progress", autoRenew: true, dueDate: "2026-12-27", renewalDate: "2027-02-20" },
+    { ...notice, id: "3", status: "completed" },
+    { ...notice, id: "4", status: "waived" },
+    { ...notice, id: "5", docId: "missing" },
+  ]);
+  assert.equal(matches(docs[0], { focus: "auto", month: "2027-01" }), false);
+  assert.equal(matches(docs[0], { focus: "auto", month: "2027-02" }), true);
+  const mine = assignedTo(workItems(docs, "2026-12-20"), "Alex");
+  assert.equal(mine.length, 3);
+  assert.equal(mine[0].overdue, true);
+  assert.equal(mine[1].doc.docId, "c");
+  assert.equal(mine[2].soon, true);
+});
+
+test("playbook alignment weights clause counts and does not invent a denominator for empty BUs", () => {
+  const heatmap = [
+    { buId: "ops", clauses: { law: { total: 2, deviations: 1 } } },
+    { buId: "legal", clauses: { law: { total: 8, deviations: 0 } } },
+  ];
+  assert.equal(playbookStats(heatmap).within, 9);
+  assert.equal(playbookStats(heatmap, "ops").within, 1);
+  assert.deepEqual(playbookStats(heatmap, "other"), { total: 0, within: 0, families: [] });
+});

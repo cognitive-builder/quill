@@ -14,6 +14,15 @@ function loadDocument(store, id) {
   return doc;
 }
 
+function portfolioDocuments(store) {
+  // Don't retain whole reviews, comments or version snapshots while searching.
+  const docs = new Map();
+  for (const { id, title, revision, clauses } of store.documents()) {
+    if (store.has(id)) docs.set(id, { id, title, revision, clauses });
+  }
+  return docs;
+}
+
 function linkedFile(store, docId, attachmentId) {
   const project = store.projectForReview(docId);
   if (!project?.attachments.some((item) => item.id === attachmentId)) return null;
@@ -28,7 +37,7 @@ function linkedFile(store, docId, attachmentId) {
 
 function selectedClause(doc, clauseId, selection) {
   const clause = doc.clauses.find((item) => item.id === clauseId);
-  check(clause?.kind === "p" && clause.text.trim(), "Choose a paragraph in this document.");
+  check(clause?.kind === "p" && !clause.pendingInsert && clause.text.trim(), "Choose a paragraph in this document.");
   const span = locateCitation(doc, selection ?? { clauseId, start: 0, end: clause.text.length, quote: clause.text });
   if (selection != null) {
     check(
@@ -45,11 +54,19 @@ function sourceIds(turn) {
   return new Set([turn.docId, ...turn.evidence.map((span) => span.docId), ...(turn.contextDocIds || [])]);
 }
 
-function accessible(store, thread) {
-  return thread.turns.every((turn) =>
-    [...sourceIds(turn)].every((id) => store.has(id)) &&
-    (turn.scope !== "attachment" || linkedFile(store, turn.docId, turn.attachmentId)),
-  );
+function accessible(store, thread, checked = new Set()) {
+  for (const turn of thread.turns) {
+    for (const id of sourceIds(turn)) {
+      if (!checked.has(id) && !store.has(id)) return false;
+      checked.add(id);
+    }
+    if (turn.scope === "attachment") {
+      const key = `${turn.docId}:${turn.attachmentId}`;
+      if (!checked.has(key) && !linkedFile(store, turn.docId, turn.attachmentId)) return false;
+      checked.add(key);
+    }
+  }
+  return true;
 }
 
 function findThread(store, rows, owner, threadId) {
@@ -59,9 +76,10 @@ function findThread(store, rows, owner, threadId) {
 }
 
 function historyView(store, rows, owner) {
+  const checked = new Set();
   return {
     threads: rows
-      .filter((row) => row.owner === owner && accessible(store, row))
+      .filter((row) => row.owner === owner && accessible(store, row, checked))
       .map(({ id, title, updatedAt, turns }) => ({
         id, title, updatedAt,
         turns: turns.map(({ contextDocIds, ...turn }) => turn),
@@ -119,7 +137,7 @@ export async function assistant({ store, actor, body, provider, timeoutMs, secre
   const attachmentId = scope === "attachment" ? body.attachmentId : undefined;
   const file = scope === "attachment" ? linkedFile(store, docId, attachmentId) : null;
   check(scope !== "attachment" || file, "Linked attachment not found.", 404);
-  const docs = scope === "portfolio" ? [...store.documents()].filter((item) => store.has(item.id)) : null;
+  const docs = scope === "portfolio" ? portfolioDocuments(store) : null;
   const history = (thread?.turns || [])
     .filter((turn) => turn.scope === scope && turn.docId === docId &&
       turn.clauseId === clauseId && turn.attachmentId === attachmentId && turn.evidence.length)
@@ -132,8 +150,11 @@ export async function assistant({ store, actor, body, provider, timeoutMs, secre
     result = await citedAnswer(local, { provider, timeoutMs, secrets, question, scope, history });
     // Do not catch authorization or concurrency errors as provider failures.
     const current = await authorize();
-    check(current !== false && (!store.protectedMode || !current?.username || current.username === owner),
-      "Sign in to this workspace.", 401);
+    check(
+      current !== false && current !== null && (!store.protectedMode || !current?.username || current.username === owner),
+      "Sign in to this workspace.",
+      401,
+    );
     checkCurrentSources(store, docId, revision, local.evidence);
     rows = store.readCollection("assistant", []);
     if (thread) thread = findThread(store, rows, owner, threadId);
@@ -143,7 +164,10 @@ export async function assistant({ store, actor, body, provider, timeoutMs, secre
 
   const updatedAt = new Date().toISOString();
   const turn = {
-    question, scope, docId, clauseId, attachmentId, createdAt: updatedAt, ...result,
+    question, scope, docId, createdAt: updatedAt,
+    ...(clause && { clauseId }),
+    ...(file && { attachmentId }),
+    ...result,
     // Even an uncited model input can influence the answer. Keep its access dependency private.
     contextDocIds: result.generated ? local.evidence.map((item) => item.docId) : [],
   };

@@ -166,3 +166,19 @@ test("Real zero-duration cycles and zero-percent outcomes remain numeric", () =>
   assert.equal(turnaround.slaCompliancePct, 0);
   assert.equal(turnaround.daysSavedVsBaseline, 0);
 });
+
+test("Self-service uses observed intake outcomes, including generated packets on ready sessions", () => {
+  const drafts = [{ status: "in_progress" }, { status: "ready", generatedArtifacts: [] }];
+  const pending = computeLegalOpsRoi([], { workflowSessions: drafts });
+  assert.equal(pending.totals.intakeSessions, 2);
+  assert.equal(pending.totals.intakeTracked, 0);
+  assert.equal(pending.deflectionRatePct, null);
+
+  const roi = computeLegalOpsRoi([], {
+    workflowSessions: [...drafts, { status: "ready", generatedArtifacts: [{ name: "Order" }] }, { status: "kicked_out" }],
+  });
+  assert.equal(roi.totals.intakeSessions, 4);
+  assert.equal(roi.totals.intakeTracked, 2);
+  assert.equal(roi.totals.selfServiceDeflected, 1);
+  assert.equal(roi.deflectionRatePct, 50);
+});

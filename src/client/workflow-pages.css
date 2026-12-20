@@ -142,7 +142,8 @@
   align-items: stretch;
   gap: 10px;
   padding: 14px;
-  text-align: left;
+  color: var(--text);
+  text-decoration: none;
 }
 .workflowPage .boardCard .clmCardHead:first-child,
 .workflowPage .wpStarters .clmCardHead {
@@ -150,6 +151,8 @@
 }
 .workflowPage .boardCard svg,
 .workflowPage .wpStarters svg {
+  width: 17px;
+  height: 17px;
   color: var(--blue);
 }
 .workflowPage .fsmStep.done .stepDot {

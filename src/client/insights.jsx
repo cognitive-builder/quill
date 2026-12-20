@@ -8,8 +8,8 @@ import {
 } from "lucide-react";
 import { useDesk } from "./ui.jsx";
 import {
-  assignedTo, bands, focusLabels, label, matches, playbookStats, records,
-  sortDocs, sortKeys, stages, workItems,
+  assignedTo, bands, focusLabels, label, matches, matchesApproval, matchesRenewal,
+  playbookStats, records, sortDocs, sortKeys, stages, workItems,
 } from "./insights-data.js";
 import "./insights.css";
 
@@ -59,15 +59,17 @@ function useInsights(withAnalytics = false) {
       const map = portfolio?.riskMap;
       if (controller.signal.aborted) return;
       if (!Array.isArray(map?.points)) return setData({ errors: ["contracts"] });
-      const columns = portfolio.horizon?.bottlenecks ?? (await load("/api/approvals/board"))?.columns;
+      const board = portfolio.horizon?.bottlenecks ?? (await load("/api/approvals/board"))?.columns;
       if (controller.signal.aborted) return;
-      const heatmap = analytics?.roi?.heatmap;
+      const columns = Array.isArray(board) ? board : null;
+      const obligations = Array.isArray(ob?.obligations) ? ob.obligations : null;
+      const heatmap = Array.isArray(analytics?.roi?.heatmap) ? analytics.roi.heatmap : null;
       const errors = [];
       if (!columns) errors.push("approvals");
-      if (!ob?.obligations) errors.push("obligations");
+      if (!obligations) errors.push("obligations");
       if (withAnalytics && !heatmap) errors.push("playbook statistics");
       setData({
-        docs: records(map.points, columns, ob?.obligations), errors, heatmap, generatedAt: map.generatedAt,
+        docs: records(map.points, columns, obligations), errors, heatmap, generatedAt: map.generatedAt,
       });
     }
     refresh();
@@ -170,7 +172,7 @@ function Overview({ docs, drill, errors }) {
         onClick={() => drill({ risk: "high" })} />
       <Metric icon={Clock3} tone="amber" title="Pending approval" number={missing ? "—" : count(pending.length)}
         note={missing ? unavailable : `${pending.length} of ${qty(n, "contract")}`}
-        onClick={!missing && (() => drill({ focus: "pending" }))} />
+        onClick={missing ? undefined : () => drill({ focus: "pending" })} />
     </div>
   );
 }
@@ -317,7 +319,7 @@ function Renewals({ docs, drill, errors }) {
           <div className="insList">
             {months.map((month) => {
               const filters = { month, focus: "renewals" };
-              const slice = renewals.filter((r) => r.renewalDate?.startsWith(month));
+              const slice = renewals.filter((r) => matchesRenewal(r, filters));
               const amount = sum(slice, "contractValueUsd");
               return (
                 <button key={month} onClick={() => drill(filters)}>
@@ -524,6 +526,23 @@ function Score({ doc }) {
   );
 }
 
+function MatchDetail({ doc, route }) {
+  const { focus, approver, month } = route;
+  if (focus === "walkaway") return <small>{qty(doc.walkAwayCount, "walk-away clause")}</small>;
+  if (focus === "hidden") return <small>{qty(doc.hiddenRedlineCount, "hidden redline")}</small>;
+  if (focus === "changes") return <small>{qty(doc.openChangeCount, "open change")}</small>;
+  if (focus === "obligations") return <small>{qty(doc.obligations.length, "open obligation")}</small>;
+  if (month || ["renewals", "auto"].includes(focus)) {
+    const renewal = doc.renewals.find((r) => matchesRenewal(r, route));
+    return renewal && <small>Notice by {dateLabel(renewal.dueDate)} · Renewal {dateLabel(renewal.renewalDate)}</small>;
+  }
+  if (approver || ["approvals", "overdue", "pending"].includes(focus)) {
+    const steps = doc.approvals.filter((s) => matchesApproval(s, route));
+    return <small>{steps.map((s) => s.label + (s.overdue ? " (overdue)" : "")).join(" · ")}</small>;
+  }
+  return null;
+}
+
 function ContractsTable({ rows, sort, direction, update }) {
   const { openDoc, route } = useDesk();
   const sortBy = (next) => {
@@ -565,7 +584,11 @@ function ContractsTable({ rows, sort, direction, update }) {
               <td>
                 <button className="insDoc" title={d.title} aria-label={`Open ${d.title}`}>
                   <span className="insIcon ins-blue"><FileText /></span>
-                  <span><strong>{d.title}</strong><small>{d.vendorName || d.vendorId || "No vendor"}</small></span>
+                  <span>
+                    <strong>{d.title}</strong>
+                    <small>{d.vendorName || d.vendorId || "No vendor"}</small>
+                    <MatchDetail doc={d} route={route} />
+                  </span>
                 </button>
               </td>
               <td>{d.buName}</td>

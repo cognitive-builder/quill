@@ -30,7 +30,9 @@
   z-index: 52;
   inset: 12px 12px 12px auto;
   width: min(450px, 100% - 24px);
-  box-shadow: 0 14px 60px #121f3a30, 0 2px 12px #121f3a0d;
+  box-shadow:
+    0 14px 60px #121f3a30,
+    0 2px 12px #121f3a0d;
 }
 .aqBar,
 .aqFoot,
@@ -98,7 +100,9 @@
   background: white;
   border: 1px solid var(--line);
   border-radius: 12px;
-  box-shadow: 0 8px 32px #1724431a, 0 1px 4px #1e26360b;
+  box-shadow:
+    0 8px 32px #1724431a,
+    0 1px 4px #1e26360b;
   color: var(--text);
   font-size: 13px;
 }
@@ -171,7 +175,9 @@
   border-radius: 15px;
   color: white;
   margin: 0 auto 16px;
-  box-shadow: 0 5px 14px #433fc023, inset 0 1px #ffffff40;
+  box-shadow:
+    0 5px 14px #433fc023,
+    inset 0 1px #ffffff40;
 }
 .aqStart h2 {
   font-size: clamp(20px, 3.1cqw, 28px);
@@ -377,6 +383,7 @@
   max-height: 16dvh;
 }
 .aqInput button.primary {
+  flex-shrink: 0;
   padding: 9px;
   border-radius: 10px;
   background: var(--violet);
@@ -481,5 +488,35 @@
   }
   .wsContent:has(> .aqPage) h1 {
     margin: 0 4px 12px;
+  }
+}
+@media (max-height: 760px) {
+  .aqStream {
+    padding-block: 14px;
+  }
+  .aqMark {
+    width: 40px;
+    height: 40px;
+    margin-bottom: 10px;
+    border-radius: 12px;
+  }
+  .aqStart p {
+    margin-bottom: 14px;
+  }
+  .aqPrompts button {
+    padding: 10px;
+  }
+}
+@media (max-height: 680px) {
+  .aqStart p {
+    display: none;
+  }
+  .aqPrompts {
+    margin-top: 14px;
+  }
+}
+@media (max-height: 610px) {
+  .aqPage .aqMark {
+    display: none;
   }
 }

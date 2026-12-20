@@ -55,16 +55,20 @@ function attachmentSpans(doc, file, question) {
     text: match[0],
   })).filter((clause) => clause.text.trim());
   const query = question.replace(/\b(?:file|attached|attachment)\b/gi, "");
-  let { evidence } = answerQuestion({ clauses }, query);
-  if (!evidence.length) {
-    const deadlines = /\b(?:deadlines?|due dates?)\b/i.test(query);
-    const timing = /\b(?:due|within|deadlines?|days?|weeks?|months?|years?|hours?)\b/i;
-    const matches = deadlines ? clauses.filter(({ text }) => timing.test(text)) : summary.test(query) ? clauses : [];
-    evidence = matches.slice(0, MAX_SPANS).map(({ id, text }) => ({ clauseId: id, quote: text }));
+  // Files need not have parties or clause headings. Include substantive lines
+  // in an overview even when a contract-topic search found only a section label.
+  let matches;
+  if (summary.test(query)) {
+    const substantive = clauses.filter(({ text }) => /\d|[.;:]|\S+\s+\S+\s+\S+/.test(text));
+    matches = substantive.length ? substantive : clauses;
+  } else if (/\b(?:deadlines?|due dates?)\b/i.test(query)) {
+    matches = clauses.filter(({ text }) => /\b(?:due|within|deadlines?|days?|weeks?|months?|years?|hours?)\b/i.test(text));
+  } else {
+    const { evidence } = answerQuestion({ clauses }, query);
+    matches = evidence.map(({ clauseId, quote }) => ({ id: clauseId, text: quote }));
   }
-  return evidence.slice(0, MAX_SPANS).map((hit) => {
-    const start = Number(hit.clauseId) + (hit.start || 0);
-    const quote = hit.quote;
+  return matches.slice(0, MAX_SPANS).map(({ id, text: quote }) => {
+    const start = Number(id);
     return {
       docId: doc.id,
       title: doc.title,

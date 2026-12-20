@@ -214,7 +214,8 @@
 .insLegend button + button { border-top: 1px solid var(--ins-rule); border-radius: 0; }
 .insLegend i { width: 9px; height: 9px; border-radius: 3px; align-self: start; margin-top: 5px; }
 .insLegend small { font-size: 11px; line-height: 1.2; }
-.insDetails { grid-template-columns: repeat(3, minmax(0, 1fr)); align-items: start; }
+.insDetails { grid-template-columns: repeat(3, minmax(0, 1fr)); }
+.insDetails:has(.insFamilies) { align-items: start; }
 .insDetail { min-height: 233px; padding-block: 15px; gap: 12px; }
 .insDetail .insPanelHead { min-height: 32px; }
 .insDetail h2 { font-size: 15px; }
@@ -337,6 +338,7 @@
   overflow: hidden;
 }
 .insDoc strong { font-size: 13px; font-weight: 590; line-height: 1.4; }
+.insDoc small + small { color: var(--ins-blue); font-weight: 510; }
 .insOwner { gap: 7px; font-size: 12px; color: #40516c; }
 .insOwner span[aria-hidden] {
   display: inline-grid;

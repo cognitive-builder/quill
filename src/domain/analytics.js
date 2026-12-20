@@ -154,12 +154,19 @@ export function computeLegalOpsRoi(
   const slaCompliancePct = percent(slaMet, slaTracked);
   const withinPlaybookPct = percent(withinPlaybookClauses, totalClausesScored);
 
-  // Paper deflection / self-service rate from Layer 3 workflow sessions
-  const totalIntake = (workflowSessions || []).length;
-  const selfServiceCount = (workflowSessions || []).filter(
-    (s) => s.deflection?.route === "self_service" || s.status === "generated",
-  ).length;
-  const deflectionRatePct = percent(selfServiceCount, totalIntake);
+  // Intake stores generated packets on "ready" sessions. Eligibility alone
+  // (e.g. a saved draft without artifacts) is not an observed outcome.
+  let intakeTracked = 0;
+  let selfServiceCount = 0;
+  for (const session of workflowSessions || []) {
+    const route = session.deflection?.route;
+    const generated = session.status === "generated" ||
+      (session.status === "ready" && session.generatedArtifacts?.length > 0);
+    if (!route && !generated && !["kicked_out", "escalated"].includes(session.status)) continue;
+    intakeTracked += 1;
+    if (route === "self_service" || (!route && generated)) selfServiceCount += 1;
+  }
+  const deflectionRatePct = percent(selfServiceCount, intakeTracked);
 
   const heatmap = [...buStats.values()].map((entry) => {
     const clauses = {};
@@ -190,7 +197,8 @@ export function computeLegalOpsRoi(
     totals: {
       contracts: docs.length,
       activeContracts: docs.filter((d) => d.lifecycle?.state === "active").length,
-      intakeSessions: totalIntake,
+      intakeSessions: workflowSessions?.length || 0,
+      intakeTracked,
       selfServiceDeflected: selfServiceCount,
     },
     turnaround: {

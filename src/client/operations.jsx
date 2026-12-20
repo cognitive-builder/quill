@@ -80,15 +80,16 @@ function RoiSummary({ roi }) {
             : "No scored clauses or recorded outcomes"}
         </RateCard>
         <RateCard title="Self-Service Deflection" value={roi.deflectionRatePct} tone="blue">
-          {totals.intakeSessions
-            ? `${totals.selfServiceDeflected} of ${totals.intakeSessions} intake sessions`
-            : "No intake sessions"}
+          {totals.intakeTracked
+            ? `${totals.selfServiceDeflected} of ${totals.intakeTracked} intake decisions`
+            : "No recorded intake decisions"}
         </RateCard>
       </div>
       <p className="clmSub" style={{ margin: 0 }}>
         Turnaround and SLA use only contracts with a dated start and a recorded signature, execution or activation.
         Turnaround measures calendar days from the first transition (or creation) to the latest such milestone.
         SLA uses the business unit’s target in business days. Within playbook counts standard and first-fallback positions.
+        Deflection excludes unfinished intake sessions without a routing decision.
       </p>
     </>
   );
@@ -210,28 +211,27 @@ function OperationsPanel({ tab }) {
       </div>
     );
   }
-  if (!data) return <p role="status">Loading…</p>;
-
-  const roiData = data.roi;
-  return (
-    <div role={tab === "roi" || tab === "provenance" ? "tabpanel" : undefined}>
+  if (data) {
+    const roiData = data.roi;
+    return (
+      <div role={tab === "roi" || tab === "provenance" ? "tabpanel" : undefined}>
         {tab === "obligations" && (
           <div style={{ display: "grid", gap: 12 }}>
             <div className="clmCard tinted">
               <div className="clmCardHead">
-                <strong>Post-Signature Obligations &amp; &ldquo;In Time to Say No&rdquo; Alerts</strong>
+                <strong>Post-Signature Obligations &amp; Renewal Alerts</strong>
                 <button
                   type="button"
                   className="primary"
                   disabled={busy || role === "viewer" || !doc}
                   onClick={extractForCurrentDoc}
                 >
-                  <CalendarClock size={14} /> Extract &amp; Schedule Watch for Current Doc
+                  <CalendarClock size={14} /> Extract &amp; Schedule Watch
                 </button>
               </div>
               <p className="clmSub" style={{ margin: 0 }}>
-                Automatically extracts auto-renewal opt-out dates, payment terms, breach notice SLAs, compliance audits,
-                and exit duties — scheduling durable timers in <code>WorkflowRuntime</code>.
+                {doc && <strong>{doc.title} · {doc.id} — </strong>}
+                Track renewal deadlines, payment terms, breach notices, compliance audits and exit duties.
               </p>
             </div>
 
@@ -248,7 +248,12 @@ function OperationsPanel({ tab }) {
                         {a.urgency.toUpperCase()}
                       </span>
                       <span style={{ flex: 1 }}>{a.message}</span>
-                      <button type="button" className="outline" aria-label={`Open ${a.title} · ${a.docId}`} onClick={() => openDoc(a.docId)}>
+                      <button
+                        type="button"
+                        className="outline"
+                        aria-label={`Open ${a.title} · ${a.docId}`}
+                        onClick={() => openDoc(a.docId)}
+                      >
                         Open
                       </button>
                     </div>
@@ -301,7 +306,12 @@ function OperationsPanel({ tab }) {
                         </div>
                         <div className="clmSub" style={{ marginTop: 3 }}>{o.summary}</div>
                       </div>
-                      <button type="button" className="outline" aria-label={`Open ${o.title} · ${o.docId}`} onClick={() => openDoc(o.docId)}>
+                      <button
+                        type="button"
+                        className="outline"
+                        aria-label={`Open ${o.title} · ${o.docId}`}
+                        onClick={() => openDoc(o.docId)}
+                      >
                         Open
                       </button>
                       {role !== "viewer" && (
@@ -424,7 +434,12 @@ function OperationsPanel({ tab }) {
                         <div className="clmSub" style={{ marginTop: 4 }}>{e.outputSummary}</div>
                       </div>
                       {e.docId && (
-                        <button type="button" className="outline" aria-label={`Open contract ${e.docId}`} onClick={() => openDoc(e.docId)}>
+                        <button
+                          type="button"
+                          className="outline"
+                          aria-label={`Open contract ${e.docId}`}
+                          onClick={() => openDoc(e.docId)}
+                        >
                           Open
                         </button>
                       )}
@@ -503,6 +518,8 @@ function OperationsPanel({ tab }) {
             </form>
           </div>
         )}
-    </div>
-  );
+      </div>
+    );
+  }
+  return <p role="status">Loading…</p>;
 }

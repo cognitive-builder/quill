@@ -192,7 +192,6 @@ function RiskScatterPlot({ points = [], openDoc }) {
 
 export default function PortfolioPage() {
   const { doc, openDoc, role, toast, route, navigate } = useDesk();
-  const assistant = route.view === "assistant";
   const [portfolio, setPortfolio] = useState(null);
   const [matrices, setMatrices] = useState(null);
   const [activeMatrixId, setActiveMatrixId] = useState("");
@@ -215,7 +214,6 @@ export default function PortfolioPage() {
   const refreshAll = () => setRevision((n) => n + 1);
 
   useEffect(() => {
-    if (assistant) return;
     const controller = new AbortController();
     const { signal } = controller;
     setErrors({});
@@ -236,7 +234,7 @@ export default function PortfolioPage() {
     });
     loadTab("memory", "/api/memory", setMemoryData);
     return () => controller.abort();
-  }, [assistant, doc?.id, revision]);
+  }, [doc?.id, revision]);
 
   async function createNewMatrix() {
     setBusy(true);
@@ -396,14 +394,13 @@ export default function PortfolioPage() {
     ["copilot", "Search & Copilot", Sparkles],
   ];
   const selectedTab = tabs.find(([key]) => key === route.tab) || tabs[0];
-  const tab = assistant ? "copilot" : selectedTab[0];
+  const tab = selectedTab[0];
   const loading = { risk: !portfolio, matrix: !matrices, families: !families, memory: !memoryData }[tab];
   const riskScore = portfolio?.riskMap.averageRiskScore;
   const knownValues = portfolio?.riskMap.points.filter((p) => p.contractValueUsd > 0).length;
 
   return (
     <div className="clmWrap">
-      {!assistant && (
         <div className="clmTabs" role="tablist" aria-label="Portfolio">
           {tabs.map(([key, label, TabIcon, badge]) => (
             <button
@@ -419,8 +416,7 @@ export default function PortfolioPage() {
             </button>
           ))}
         </div>
-      )}
-      <div role={assistant ? undefined : "tabpanel"} aria-label={assistant ? undefined : selectedTab[1]}>
+      <div role="tabpanel" aria-label={selectedTab[1]}>
         {errors[tab] ? (
           <div className="clmFeedRow" role="alert">
             {errors[tab]}

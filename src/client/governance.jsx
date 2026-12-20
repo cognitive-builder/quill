@@ -1,8 +1,18 @@
 import { useEffect, useState } from "react";
 import {
-  ArrowRight, Bell, Building2, Check, CheckCircle2, LayoutGrid, RefreshCw, RotateCcw, ShieldCheck, Workflow,
+  ArrowRight,
+  Bell,
+  Building2,
+  Check,
+  CheckCircle2,
+  LayoutGrid,
+  RefreshCw,
+  RotateCcw,
+  ShieldCheck,
+  Workflow,
 } from "lucide-react";
 import { response, shortTime, useDesk } from "./ui.jsx";
+import { locationFor } from "./navigation.js";
 import { STATE_LABELS } from "../domain/lifecycle.js";
 import { resolveEffectivePolicy } from "../domain/vendors.js";
 import "./workflow-pages.css";
@@ -20,8 +30,13 @@ const statuses = {
   approved: ["Approved", "ok"],
 };
 const money = (value) => `$${Number(value).toLocaleString("en-US")}`;
-const words = (value) => String(value || "Not recorded").replaceAll("_", " ").replace(/^./, (c) => c.toUpperCase());
-const reason = (text) => text?.replaceAll("Auto-route triggered: ", "").replaceAll(">=", "≥").replaceAll(" -> ", " → ");
+const words = (value) =>
+  String(value || "Not recorded")
+    .replaceAll("_", " ")
+    .replace(/^./, (c) => c.toUpperCase());
+const reason = (text) =>
+  text?.replaceAll("Auto-route triggered: ", "").replaceAll(">=", "≥").replaceAll(" -> ", " → ");
+const matterName = (title) => title?.replace(/ \((Kickout -> Review Desk|< \$50k Paper Deflection)\)$/, "");
 
 // Keep workspace views independent of the selected matter and of unrelated endpoints.
 function useResource(path, revision) {
@@ -34,7 +49,9 @@ function useResource(path, revision) {
       (data) => current && setResult({ data }),
       (error) => current && setResult({ error }),
     );
-    return () => { current = false; };
+    return () => {
+      current = false;
+    };
   }, [path, revision, version]);
   return { ...result, reload: () => setVersion((v) => v + 1) };
 }
@@ -43,9 +60,15 @@ function LoadState({ source }) {
   return source.error ? (
     <div className="clmCardHead wpError" role="alert">
       {source.error.message}
-      <button type="button" className="outline" onClick={source.reload}>Retry</button>
+      <button type="button" className="outline" onClick={source.reload}>
+        Retry
+      </button>
     </div>
-  ) : <p className="clmSub" role="status">Loading…</p>;
+  ) : (
+    <p className="clmSub" role="status">
+      Loading…
+    </p>
+  );
 }
 
 function Status({ status }) {
@@ -60,20 +83,26 @@ export default function GovernancePage() {
   const id = route.id || doc?.id;
   const tab = tabs.some(([key]) => key === route.tab) ? route.tab : "board";
   const matterTab = tab === "approvals" || tab === "lifecycle";
-  const revision = doc?.id === id ? doc.revision : null;
+  const revision = doc && doc.id === id ? doc.revision : null;
   return (
     <div className="clmWrap workflowPage">
       <div className="clmCardHead">
         <nav className="clmTabs" aria-label="Approvals">
           {tabs.map(([key, label, Icon]) => (
-            <button key={key} type="button" aria-current={key === tab ? "page" : undefined}
-              onClick={() => navigate("approvals", { id, tab: key })}>
+            <button
+              key={key}
+              type="button"
+              aria-current={key === tab ? "page" : undefined}
+              onClick={() => navigate("approvals", { id, tab: key })}
+            >
               <Icon /> {label}
             </button>
           ))}
         </nav>
         {matterTab && id && (
-          <button className="outline" type="button" onClick={() => openDoc(id)}>Open review <ArrowRight /></button>
+          <button className="outline" type="button" onClick={() => openDoc(id)}>
+            Open review <ArrowRight />
+          </button>
         )}
       </div>
       {tab !== "runtime" && <MatterPicker id={id} tab={tab} />}
@@ -94,12 +123,25 @@ function MatterPicker({ id, tab }) {
       <label>
         {tab === "board" ? "Review a matter" : "Matter"}
         <select value={id || ""} onChange={(e) => navigate("approvals", { id: e.target.value, tab: target })}>
-          {!selected && <option value={id || ""} disabled>{id && doc?.id === id ? doc.title : "Select a matter"}</option>}
-          {matters.data?.map((item) => <option key={item.id} value={item.id}>{item.title}</option>)}
+          {!selected && (
+            <option value={id || ""} disabled>
+              {id && doc?.id === id ? matterName(doc.title) : "Select a matter"}
+            </option>
+          )}
+          {matters.data?.map((item) => (
+            <option key={item.id} value={item.id}>
+              {matterName(item.title)}
+            </option>
+          ))}
         </select>
       </label>
       {tab === "board" && (
-        <button type="button" className="outline" disabled={!id} onClick={() => navigate("approvals", { id, tab: target })}>
+        <button
+          type="button"
+          className="outline"
+          disabled={!id}
+          onClick={() => navigate("approvals", { id, tab: target })}
+        >
           View decisions <ArrowRight />
         </button>
       )}
@@ -127,7 +169,13 @@ function Board({ revision }) {
     <>
       <div className="clmKpiGrid" role="group" aria-label="Filter approval steps">
         {filters.map(([key, label, test]) => (
-          <button type="button" key={key} className="clmKpi" aria-pressed={filter === key} onClick={() => setFilter(key)}>
+          <button
+            type="button"
+            key={key}
+            className="clmKpi"
+            aria-pressed={filter === key}
+            onClick={() => setFilter(key)}
+          >
             <small>{label}</small>
             <span className="kpiVal">{items.filter(test).length}</span>
           </button>
@@ -135,14 +183,22 @@ function Board({ revision }) {
       </div>
       <div className="clmCardHead">
         <h2>Across all matters</h2>
-        <button type="button" onClick={board.reload}><RefreshCw /> Refresh board</button>
+        <button type="button" onClick={board.reload}>
+          <RefreshCw /> Refresh board
+        </button>
       </div>
       {!items.some(matches) ? (
         <div className="clmCard wpEmpty">
           <ShieldCheck />
           <h3>{items.length ? "No steps match this filter" : "No open approval steps"}</h3>
-          {items.length ? <button type="button" onClick={() => setFilter("all")}>Show all steps</button> : (
-            <p className="clmSub">Select a matter above to check who needs to approve it or start a review.</p>
+          {items.length ? (
+            <button type="button" onClick={() => setFilter("all")}>
+              Show all steps
+            </button>
+          ) : (
+            <p className="clmSub">
+              Select a matter above to check who needs to approve it or start a review.
+            </p>
           )}
         </div>
       ) : (
@@ -158,9 +214,20 @@ function Board({ revision }) {
                 </div>
                 <span className="clmSub">{col.assignee}</span>
                 {visible.map((item) => (
-                  <button key={item.stepId} type="button" className="boardCard"
-                    onClick={() => navigate("approvals", { id: item.reviewId, tab: "approvals" })}>
-                    <span className="clmCardHead"><strong>{item.title}</strong><ArrowRight /></span>
+                  <a
+                    key={item.stepId}
+                    className="boardCard"
+                    href={locationFor("approvals", { id: item.reviewId, tab: "approvals" })}
+                    onClick={(e) => {
+                      if (e.metaKey || e.ctrlKey || e.shiftKey || e.altKey) return;
+                      e.preventDefault();
+                      navigate("approvals", { id: item.reviewId, tab: "approvals" });
+                    }}
+                  >
+                    <span className="clmCardHead">
+                      <strong>{matterName(item.title)}</strong>
+                      <ArrowRight />
+                    </span>
                     <span className="clmSub">{reason(item.logicCondition)}</span>
                     <span className="clmCardHead">
                       <Status status={item.status} />
@@ -168,7 +235,7 @@ function Board({ revision }) {
                         {item.waitingDays}d waiting{item.overdue ? " · Past due" : ""}
                       </span>
                     </span>
-                  </button>
+                  </a>
                 ))}
               </div>
             );
@@ -195,20 +262,23 @@ function Matter({ id, revision, tab }) {
   const open = steps.filter((s) => s.status !== "approved");
   // GET previews current rules. Decisions and reminders can only target saved steps.
   const saved = board.data.columns.flatMap((c) => c.items).filter((item) => item.reviewId === id);
-  const needsRouting = open.length !== saved.length || open.some(
-    (s) => !saved.some((item) => item.stepId === s.id && item.status === s.status),
-  );
+  const needsRouting =
+    open.length !== saved.length ||
+    open.some((s) => !saved.some((item) => item.stepId === s.id && item.status === s.status));
 
   async function run(endpoint, body, message) {
     if (!canEdit || busy) return;
     setBusy(true);
     setError("");
-    const post = (name, payload) => response(`/api/${name}${query}`, {
-      method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(payload),
-    });
+    const post = (name, payload) =>
+      response(`/api/${name}${query}`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify(payload),
+      });
     try {
       await post(endpoint, body);
-      if (body.to === "approval") {
+      if (body.to === "approval" && needsRouting) {
         try {
           await post("approvals", { type: "evaluate" });
         } catch (e) {
@@ -231,30 +301,56 @@ function Matter({ id, revision, tab }) {
   const controls = { busy, canEdit, run };
   return (
     <>
-      {error && <p className="wpError" role="alert">{error}</p>}
+      {error && (
+        <p className="wpError" role="alert">
+          {error}
+        </p>
+      )}
       {!canEdit && <p className="clmSub">View only · Reviewers and owners can update this matter.</p>}
       {tab === "approvals" ? (
         <>
           <div className="clmCardHead">
             <div>
               <h2>Approval steps</h2>
-              <p className="clmSub">{STATE_LABELS[lifecycle.data.lifecycle.state]} · {open.length} open · {steps.length - open.length} approved</p>
+              <p className="clmSub">
+                {STATE_LABELS[lifecycle.data.lifecycle.state]} · {open.length} open ·{" "}
+                {steps.length - open.length} approved
+              </p>
             </div>
             {canEdit && (
-              <button type="button" className={needsRouting ? "primary" : "outline"} disabled={busy}
-                onClick={() => run("approvals", { type: "evaluate" }, "Approval routing updated")}>
+              <button
+                type="button"
+                className={needsRouting ? "primary" : "outline"}
+                disabled={busy}
+                onClick={() => run("approvals", { type: "evaluate" }, "Approval routing updated")}
+              >
                 <RefreshCw /> {needsRouting ? "Save routing" : "Re-evaluate routing"}
               </button>
             )}
           </div>
-          {needsRouting && <p className="wpNotice">The current requirements differ from the board. A reviewer must save routing before decisions can be recorded.</p>}
-          {!steps.length && <div className="clmCard wpEmpty"><ShieldCheck />No approvals required for the current terms.</div>}
+          {needsRouting && (
+            <p className="wpNotice">
+              The current requirements differ from the board. A reviewer must save routing before decisions
+              can be recorded.
+            </p>
+          )}
+          {!steps.length && (
+            <div className="clmCard wpEmpty">
+              <ShieldCheck />
+              No approvals required for the current terms.
+            </div>
+          )}
           {steps.map((step) => (
             <Decision key={step.id} step={step} {...controls} canEdit={canEdit && !needsRouting} />
           ))}
         </>
       ) : (
-        <Lifecycle id={id} data={lifecycle.data} approvalsOpen={open.length > 0 || needsRouting} {...controls} />
+        <Lifecycle
+          id={id}
+          data={lifecycle.data}
+          approvalsOpen={open.length > 0 || needsRouting}
+          {...controls}
+        />
       )}
     </>
   );
@@ -263,32 +359,59 @@ function Matter({ id, revision, tab }) {
 function Decision({ step, canEdit, busy, run }) {
   const [note, setNote] = useState("");
   const pending = step.status === "pending";
-  const decide = (decision) => run("approvals", { type: "decide", stepId: step.id, decision, note: note.trim() },
-    decision === "approved" ? `${step.approverLabel} approval recorded` : "Revision requested");
+  const decide = (decision) =>
+    run(
+      "approvals",
+      { type: "decide", stepId: step.id, decision, note: note.trim() },
+      decision === "approved" ? `${step.approverLabel} approval recorded` : "Revision requested",
+    );
   return (
     <article className="clmCard">
       <div className="clmCardHead">
-        <h3>{step.approverLabel} · {step.assignee}</h3>
+        <h3>
+          {step.approverLabel} · {step.assignee}
+        </h3>
         <Status status={step.status} />
       </div>
       <p>{reason(step.logicCondition)}</p>
       {step.decidedBy ? (
-        <p className="clmSub">{step.decidedBy} · {shortTime(step.decidedAt)}{step.decisionNote && ` · ${step.decisionNote}`}</p>
-      ) : step.slaDueAt && <p className="clmSub">Due {shortTime(step.slaDueAt)}</p>}
+        <p className="clmSub">
+          {step.decidedBy} · {shortTime(step.decidedAt)}
+          {step.decisionNote && ` · ${step.decisionNote}`}
+        </p>
+      ) : (
+        step.slaDueAt && <p className="clmSub">Due {shortTime(step.slaDueAt)}</p>
+      )}
       {canEdit && (pending || step.status === "revision_requested") && (
         <div className="wpActions">
-          <input aria-label={`Decision note for ${step.approverLabel}`} placeholder="Decision note (optional)"
-            value={note} maxLength={1000} disabled={busy} onChange={(e) => setNote(e.target.value)} />
+          <input
+            aria-label={`Decision note for ${step.approverLabel}`}
+            placeholder="Decision note (optional)"
+            value={note}
+            maxLength={1000}
+            disabled={busy}
+            onChange={(e) => setNote(e.target.value)}
+          />
           <button type="button" className="primary" disabled={busy} onClick={() => decide("approved")}>
             <Check /> Approve
           </button>
           {pending && (
             <>
-              <button type="button" className="outline" disabled={busy} onClick={() => decide("revision_requested")}>
+              <button
+                type="button"
+                className="outline"
+                disabled={busy}
+                onClick={() => decide("revision_requested")}
+              >
                 <RotateCcw /> Request revision
               </button>
-              <button type="button" disabled={busy}
-                onClick={() => run("approvals", { type: "nudge", stepId: step.id }, "Reminder logged · No email sent")}>
+              <button
+                type="button"
+                disabled={busy}
+                onClick={() =>
+                  run("approvals", { type: "nudge", stepId: step.id }, "Reminder logged · No email sent")
+                }
+              >
                 <Bell /> Log reminder ({step.nudgeCount || 0})
               </button>
             </>
@@ -319,13 +442,20 @@ function Lifecycle({ id, data, approvalsOpen, canEdit, busy, run }) {
   const { state } = lifecycle;
   const current = stages.indexOf(state === "counterparty_review" ? "internal_review" : state);
   const [to, label] = nextStage[state] || [];
-  const blocked = (to === "active" && !gate.canActivate) || (["active", "signature"].includes(to) && approvalsOpen);
+  const blocked =
+    (to === "active" && !gate.canActivate) || (["active", "signature"].includes(to) && approvalsOpen);
   const disabled = busy || !canEdit;
   function save(e) {
     e.preventDefault();
-    run("lifecycle", {
-      businessUnitId: unit || null, vendorId: vendor || null, dealVariables: { contractValueUsd: Number(value) },
-    }, "Matter details saved");
+    run(
+      "lifecycle",
+      {
+        businessUnitId: unit || null,
+        vendorId: vendor || null,
+        dealVariables: { contractValueUsd: Number(value) },
+      },
+      "Matter details saved",
+    );
   }
   return (
     <>
@@ -333,14 +463,18 @@ function Lifecycle({ id, data, approvalsOpen, canEdit, busy, run }) {
         <div className="clmCardHead">
           <h2>{STATE_LABELS[state]}</h2>
           <span className="clmSub">
-            Next action: {words(lifecycle.ballInCourt)}{lifecycle.slaDueAt && ` · Due ${shortTime(lifecycle.slaDueAt)}`}
+            Next action: {words(lifecycle.ballInCourt)}
+            {lifecycle.slaDueAt && ` · Due ${shortTime(lifecycle.slaDueAt)}`}
           </span>
         </div>
         {current >= 0 && (
           <div className="fsmStepper" aria-label="Contract lifecycle">
             {stages.map((stage, i) => (
-              <div key={stage} className={`fsmStep ${i < current ? "done" : i === current ? "active" : ""}`}
-                aria-current={i === current ? "step" : undefined}>
+              <div
+                key={stage}
+                className={`fsmStep ${i < current ? "done" : i === current ? "active" : ""}`}
+                aria-current={i === current ? "step" : undefined}
+              >
                 <span className="stepDot">{i < current ? "✓" : i + 1}</span>
                 {i === current ? STATE_LABELS[state] : STATE_LABELS[stage]}
               </div>
@@ -352,44 +486,86 @@ function Lifecycle({ id, data, approvalsOpen, canEdit, busy, run }) {
         )}
         <div className="wpActions">
           {canEdit && to && (
-            <button type="button" className="primary" disabled={busy || blocked}
-              onClick={() => run("lifecycle", { to }, `Moved to ${STATE_LABELS[to]}`)}>
+            <button
+              type="button"
+              className="primary"
+              disabled={busy || blocked}
+              onClick={() => run("lifecycle", { to }, `Moved to ${STATE_LABELS[to]}`)}
+            >
               {label} <ArrowRight />
             </button>
           )}
           {canEdit && ["approval", "signature"].includes(state) && (
-            <button type="button" className="outline" disabled={busy}
-              onClick={() => run("lifecycle", { reversibleAction: state === "approval" ? "cancel_approval" : "revoke_signature" }, "Returned to internal review")}>
+            <button
+              type="button"
+              className="outline"
+              disabled={busy}
+              onClick={() =>
+                run(
+                  "lifecycle",
+                  { reversibleAction: state === "approval" ? "cancel_approval" : "revoke_signature" },
+                  "Returned to internal review",
+                )
+              }
+            >
               <RotateCcw /> {state === "approval" ? "Cancel approval" : "Return to internal review"}
             </button>
           )}
-          <button type="button" onClick={() => navigate("approvals", { id, tab: "approvals" })}>View decisions <ArrowRight /></button>
+          <button type="button" onClick={() => navigate("approvals", { id, tab: "approvals" })}>
+            View decisions <ArrowRight />
+          </button>
         </div>
       </div>
-      {!units.data || !vendors.data ? <LoadState source={!units.data ? units : vendors} /> : (
+      {!units.data || !vendors.data ? (
+        <LoadState source={!units.data ? units : vendors} />
+      ) : (
         <form className="clmCard" onSubmit={save}>
           <div className="clmCardHead">
             <h3>Matter details</h3>
             <span className="clmSub">Policy: {reason(data.policy?.inheritedFrom) || "Global"}</span>
           </div>
           <div className="govGrid">
-            <label>Business unit
+            <label>
+              Business unit
               <select value={unit} disabled={disabled} onChange={(e) => setUnit(e.target.value)}>
                 <option value="">Global policy</option>
-                {units.data.map((b) => <option key={b.id} value={b.id}>{b.name} ({b.code})</option>)}
+                {units.data.map((b) => (
+                  <option key={b.id} value={b.id}>
+                    {b.name} ({b.code})
+                  </option>
+                ))}
               </select>
             </label>
-            <label>Vendor
+            <label>
+              Vendor
               <select value={vendor} disabled={disabled} onChange={(e) => setVendor(e.target.value)}>
                 <option value="">Unassigned</option>
-                {vendors.data.map((v) => <option key={v.id} value={v.id}>{v.legalName} · Risk {v.riskScore} ({v.criticality})</option>)}
+                {vendors.data.map((v) => (
+                  <option key={v.id} value={v.id}>
+                    {v.legalName} · Risk {v.riskScore} ({v.criticality})
+                  </option>
+                ))}
               </select>
             </label>
-            <label>Contract value (USD)
-              <input type="number" min="0" step="0.01" value={value} disabled={disabled} onChange={(e) => setValue(e.target.value)} />
+            <label>
+              Contract value (USD)
+              <input
+                type="number"
+                min="0"
+                step="0.01"
+                value={value}
+                disabled={disabled}
+                onChange={(e) => setValue(e.target.value)}
+              />
             </label>
           </div>
-          {canEdit && <div><button type="submit" className="outline" disabled={busy}>Save details</button></div>}
+          {canEdit && (
+            <div>
+              <button type="submit" className="outline" disabled={busy}>
+                Save details
+              </button>
+            </div>
+          )}
         </form>
       )}
       <div className="clmCard">
@@ -399,8 +575,12 @@ function Lifecycle({ id, data, approvalsOpen, canEdit, busy, run }) {
             {gate.canActivate && !approvalsOpen ? "All checks passed" : "Action needed"}
           </span>
         </div>
-        {gate.blockers.map((blocker) => <p key={blocker}>{blocker}</p>)}
-        {approvalsOpen && gate.approvalsComplete && <p>Check the latest approval routing and complete all required decisions.</p>}
+        {gate.blockers.map((blocker) => (
+          <p key={blocker}>{blocker}</p>
+        ))}
+        {approvalsOpen && gate.approvalsComplete && (
+          <p>Check the latest approval routing and complete all required decisions.</p>
+        )}
       </div>
     </>
   );
@@ -415,25 +595,39 @@ function Runtime() {
     <div className="clmCard">
       <div className="clmCardHead">
         <h2>Workspace activity</h2>
-        <span className="clmPill info">{words(runtime.kind)} · {runtime.durable ? "Saved history" : "Temporary history"}</span>
-        <button type="button" onClick={source.reload}><RefreshCw /> Refresh</button>
+        <span className="clmPill info">
+          {words(runtime.kind)} · {runtime.durable ? "Saved history" : "Temporary history"}
+        </span>
+        <button type="button" onClick={source.reload}>
+          <RefreshCw /> Refresh
+        </button>
       </div>
       {!workflows.length && <p className="clmSub">No workflow activity yet.</p>}
       {workflows.map((wf) => (
         <div className="clmFeedRow" key={wf.workflowId}>
           <div>
-            <strong>{wf.input?.title || words(wf.workflowType)}</strong>
+            <strong>{matterName(wf.input?.title) || words(wf.workflowType)}</strong>
             <p className="clmSub">
-              {wf.input?.title && `${words(wf.workflowType)} · `}{wf.updatedAt && `${shortTime(wf.updatedAt)} · `}
+              {wf.input?.title && `${words(wf.workflowType)} · `}
+              {wf.updatedAt && `${shortTime(wf.updatedAt)} · `}
               Events: {wf.signals?.length || 0} · Timers: {wf.timers?.length || 0}
             </p>
           </div>
           <div className="wpActions">
             <span className={`clmPill ${wf.status === "completed" ? "ok" : "info"}`}>{words(wf.status)}</span>
             {wf.input?.reviewId && (
-              <button type="button" onClick={() => navigate("approvals", { id: wf.input.reviewId, tab: "approvals" })}>Decisions <ArrowRight /></button>
+              <button
+                type="button"
+                onClick={() => navigate("approvals", { id: wf.input.reviewId, tab: "approvals" })}
+              >
+                Decisions <ArrowRight />
+              </button>
             )}
-            {wf.input?.sessionId && <button type="button" onClick={() => navigate("intake", { tab: "sessions" })}>Sessions <ArrowRight /></button>}
+            {wf.input?.sessionId && (
+              <button type="button" onClick={() => navigate("intake", { tab: "sessions" })}>
+                Sessions <ArrowRight />
+              </button>
+            )}
           </div>
         </div>
       ))}
@@ -449,66 +643,123 @@ function VendorDirectory() {
   const [unitId, setUnitId] = useState("");
   const [criticality, setCriticality] = useState("");
   const showUnits = route.tab === "units";
-  const filtered = vendors.data?.filter((v) =>
-    (!unitId || v.primaryBusinessUnitIds.includes(unitId)) &&
-    (!criticality || criticality === v.criticality) &&
-    [v.legalName, v.category, v.vendorOwner, ...v.aliases].join(" ").toLowerCase().includes(search.toLowerCase().trim()),
+  const filtered = vendors.data?.filter(
+    (v) =>
+      (!unitId || v.primaryBusinessUnitIds?.includes(unitId)) &&
+      (!criticality || criticality === v.criticality) &&
+      [v.legalName, v.category, v.vendorOwner, ...(v.aliases || [])]
+        .join(" ")
+        .toLowerCase()
+        .includes(search.toLowerCase().trim()),
   );
   return (
     <div className="clmWrap workflowPage">
       <nav className="clmTabs" aria-label="Vendor directory">
-        <button type="button" aria-current={!showUnits ? "page" : undefined} onClick={() => navigate("vendors", { tab: "vendors" })}>
+        <button
+          type="button"
+          aria-current={!showUnits ? "page" : undefined}
+          onClick={() => navigate("vendors", { tab: "vendors" })}
+        >
           <Building2 /> Vendors {vendors.data && <span className="clmTabBadge">{vendors.data.length}</span>}
         </button>
-        <button type="button" aria-current={showUnits ? "page" : undefined} onClick={() => navigate("vendors", { tab: "units" })}>
-          <ShieldCheck /> Business units {units.data && <span className="clmTabBadge">{units.data.length}</span>}
+        <button
+          type="button"
+          aria-current={showUnits ? "page" : undefined}
+          onClick={() => navigate("vendors", { tab: "units" })}
+        >
+          <ShieldCheck /> Business units{" "}
+          {units.data && <span className="clmTabBadge">{units.data.length}</span>}
         </button>
       </nav>
-      {showUnits ? !units.data ? <LoadState source={units} /> : (
-        <div className="wpProfiles">
-          {units.data.map((unit) => {
-            const policy = resolveEffectivePolicy(undefined, unit);
-            return (
-              <article key={unit.id} className="clmCard">
-                <div className="clmCardHead"><h3>{unit.name}</h3><span className="clmPill info">{unit.code}</span></div>
-                <dl className="wpFacts">
-                  <dt>Cost center</dt><dd>{unit.costCenter}</dd>
-                  <dt>Legal lead</dt><dd>{unit.legalLead}</dd>
-                  <dt>Vendor manager</dt><dd>{unit.vendorManager}</dd>
-                  <dt>Review target</dt><dd>{policy.turnaroundTargetBusinessDays} business days</dd>
-                  <dt>Use standard terms below</dt><dd>{money(policy.paperDeflectionThresholdUsd)}</dd>
-                  <dt>Escalate at</dt><dd>{money(policy.earlyEscalationValueUsd)} or risk {policy.earlyEscalationRiskScore}</dd>
-                </dl>
-                <LinkedMatters query={`buId=${encodeURIComponent(unit.id)}`} />
-              </article>
-            );
-          })}
-          {!units.data.length && <p className="clmSub">No business units recorded.</p>}
-        </div>
-      ) : !vendors.data ? <LoadState source={vendors} /> : (
+      {showUnits ? (
+        !units.data ? (
+          <LoadState source={units} />
+        ) : (
+          <div className="wpProfiles">
+            {units.data.map((unit) => {
+              const policy = resolveEffectivePolicy(undefined, unit);
+              return (
+                <article key={unit.id} className="clmCard">
+                  <div className="clmCardHead">
+                    <h3>{unit.name}</h3>
+                    <span className="clmPill info">{unit.code}</span>
+                  </div>
+                  <dl className="wpFacts">
+                    <dt>Cost center</dt>
+                    <dd>{unit.costCenter}</dd>
+                    <dt>Legal lead</dt>
+                    <dd>{unit.legalLead}</dd>
+                    <dt>Vendor manager</dt>
+                    <dd>{unit.vendorManager}</dd>
+                    <dt>Review target</dt>
+                    <dd>{policy.turnaroundTargetBusinessDays} business days</dd>
+                    <dt>Use standard terms below</dt>
+                    <dd>{money(policy.paperDeflectionThresholdUsd)}</dd>
+                    <dt>Escalate at</dt>
+                    <dd>
+                      {money(policy.earlyEscalationValueUsd)} or risk {policy.earlyEscalationRiskScore}
+                    </dd>
+                  </dl>
+                  <LinkedMatters query={`buId=${encodeURIComponent(unit.id)}`} />
+                </article>
+              );
+            })}
+            {!units.data.length && <p className="clmSub">No business units recorded.</p>}
+          </div>
+        )
+      ) : !vendors.data ? (
+        <LoadState source={vendors} />
+      ) : (
         <>
           <div className="clmCard wpToolbar">
-            <label>Search vendors
-              <input type="search" value={search} onChange={(e) => setSearch(e.target.value)} placeholder="Name, category or owner" />
+            <label>
+              Search vendors
+              <input
+                type="search"
+                value={search}
+                onChange={(e) => setSearch(e.target.value)}
+                placeholder="Name, category or owner"
+              />
             </label>
-            <label>Business unit
+            <label>
+              Business unit
               <select value={unitId} onChange={(e) => setUnitId(e.target.value)}>
                 <option value="">All business units</option>
-                {units.data?.map((b) => <option key={b.id} value={b.id}>{b.name}</option>)}
+                {units.data?.map((b) => (
+                  <option key={b.id} value={b.id}>
+                    {b.name}
+                  </option>
+                ))}
               </select>
             </label>
-            <label>Criticality
+            <label>
+              Criticality
               <select value={criticality} onChange={(e) => setCriticality(e.target.value)}>
                 <option value="">All levels</option>
-                {["critical", "high", "medium", "low"].map((level) => <option key={level} value={level}>{words(level)}</option>)}
+                {["critical", "high", "medium", "low"].map((level) => (
+                  <option key={level} value={level}>
+                    {words(level)}
+                  </option>
+                ))}
               </select>
             </label>
-            <button type="button" onClick={() => { setSearch(""); setCriticality(""); setUnitId(""); }}>Clear filters</button>
+            <button
+              type="button"
+              onClick={() => {
+                setSearch("");
+                setCriticality("");
+                setUnitId("");
+              }}
+            >
+              Clear filters
+            </button>
           </div>
           {units.error && <LoadState source={units} />}
           <div className="clmCardHead">
             <h2>Vendor profiles ({filtered.length})</h2>
-            <span className="clmSub">Annual spend: {money(filtered.reduce((sum, v) => sum + v.annualizedSpendUsd, 0))}</span>
+            <span className="clmSub">
+              Annual spend: {money(filtered.reduce((sum, v) => sum + (v.annualizedSpendUsd ?? 0), 0))}
+            </span>
           </div>
           <div className="wpProfiles">
             {!filtered.length && <p className="clmCard wpEmpty">No vendors match these filters.</p>}
@@ -516,17 +767,35 @@ function VendorDirectory() {
               <article key={v.id} className="clmCard">
                 <div className="clmCardHead">
                   <h3>{v.legalName}</h3>
-                  <span className={`clmPill ${v.riskScore >= 70 ? "high" : v.riskScore >= 45 ? "warning" : "ok"}`}>Risk {v.riskScore}/100</span>
+                  <span
+                    className={`clmPill ${v.riskScore >= 70 ? "high" : v.riskScore >= 45 ? "warning" : "ok"}`}
+                  >
+                    Risk {v.riskScore}/100
+                  </span>
                 </div>
-                <p className="clmSub">{v.category} · {v.jurisdiction}</p>
+                <p className="clmSub">
+                  {v.category} · {v.jurisdiction}
+                </p>
                 <dl className="wpFacts">
-                  <dt>Owner</dt><dd>{v.vendorOwner}</dd>
-                  <dt>Criticality</dt><dd>{words(v.criticality)}</dd>
-                  <dt>Security review</dt><dd>{words(v.infoSec?.status)}</dd>
-                  <dt>SOC 2 expiry</dt><dd>{v.infoSec?.soc2Expiry || "Not recorded"}</dd>
-                  <dt>Data processing agreement</dt><dd>{v.infoSec?.dpaRequired ? "Required" : "Not required"}</dd>
-                  <dt>Annual spend</dt><dd>{money(v.annualizedSpendUsd)}</dd>
-                  <dt>Business units</dt><dd>{units.data?.filter((b) => v.primaryBusinessUnitIds.includes(b.id)).map((b) => b.name).join(", ") || "—"}</dd>
+                  <dt>Owner</dt>
+                  <dd>{v.vendorOwner}</dd>
+                  <dt>Criticality</dt>
+                  <dd>{words(v.criticality)}</dd>
+                  <dt>Security review</dt>
+                  <dd>{words(v.infoSec?.status)}</dd>
+                  <dt>SOC 2 expiry</dt>
+                  <dd>{v.infoSec?.soc2Expiry || "Not recorded"}</dd>
+                  <dt>Data processing agreement</dt>
+                  <dd>{v.infoSec?.dpaRequired ? "Required" : "Not required"}</dd>
+                  <dt>Annual spend</dt>
+                  <dd>{v.annualizedSpendUsd == null ? "Not recorded" : money(v.annualizedSpendUsd)}</dd>
+                  <dt>Business units</dt>
+                  <dd>
+                    {units.data
+                      ?.filter((b) => v.primaryBusinessUnitIds?.includes(b.id))
+                      .map((b) => b.name)
+                      .join(", ") || "—"}
+                  </dd>
                 </dl>
                 <LinkedMatters query={`vendorId=${encodeURIComponent(v.id)}`} />
               </article>
@@ -556,10 +825,16 @@ function MatterList({ query }) {
   return (
     <>
       {!results.length && <p className="clmSub">No matters linked yet.</p>}
-      {total > results.length && <p className="clmSub">Showing {results.length} of {total} matters</p>}
+      {total > results.length && (
+        <p className="clmSub">
+          Showing {results.length} of {total} matters
+        </p>
+      )}
       {results.map((matter) => (
         <div className="clmFeedRow" key={matter.docId}>
-          <button type="button" onClick={() => openDoc(matter.docId)}>{matter.title}</button>
+          <button type="button" onClick={() => openDoc(matter.docId)}>
+            {matterName(matter.title)}
+          </button>
           <button type="button" onClick={() => navigate("approvals", { id: matter.docId, tab: "lifecycle" })}>
             {STATE_LABELS[matter.lifecycleState]} <ArrowRight />
           </button>

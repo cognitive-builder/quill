@@ -65,6 +65,16 @@ export function records(points, columns, obligations) {
   return docs;
 }
 
+export function matchesRenewal(r, { month, focus }) {
+  return (!month || r.renewalDate?.slice(0, 7) === month) && (focus !== "auto" || r.autoRenew);
+}
+
+export function matchesApproval(s, { approver, focus }) {
+  return (!approver || s.role === approver) &&
+    (focus !== "pending" || s.status === "pending") &&
+    (focus !== "overdue" || s.overdue);
+}
+
 export function matches(d, filters) {
   const { bu, stage, owner, vendor, risk, value, q, focus, approver, month } = filters;
   if (bu && d.unit !== bu) return false;
@@ -78,16 +88,10 @@ export function matches(d, filters) {
     if (!fold(q).split(/\s+/).every((word) => text.includes(word))) return false;
   }
   if (month || focus === "renewals" || focus === "auto") {
-    if (!d.renewals.some((r) =>
-      (!month || (r.renewalDate || "").slice(0, 7) === month) && (focus !== "auto" || r.autoRenew)
-    )) return false;
+    if (!d.renewals.some((r) => matchesRenewal(r, filters))) return false;
   }
   if (approver || ["pending", "approvals", "overdue"].includes(focus)) {
-    if (!d.approvals.some((s) =>
-      (!approver || s.role === approver) &&
-      (focus !== "pending" || s.status === "pending") &&
-      (focus !== "overdue" || s.overdue)
-    )) return false;
+    if (!d.approvals.some((s) => matchesApproval(s, filters))) return false;
   }
   if (focus === "changes") return d.openChangeCount > 0;
   if (focus === "walkaway") return d.walkAwayCount > 0;
