@@ -22,6 +22,8 @@ See Microsoft's [sideloading instructions](https://learn.microsoft.com/office/de
 
 ## Select, comment and review
 
+The Word pane uses the same 3-mode review scope as the web desk: **Review Entire Document**, **Review Tracked Changes**, or **Review Changes Since Version** against a prior saved round. Scope filtering is deterministic and still runs with AI off. If a returned copy changes text outside Word Track Changes, Quill shows a **Hidden/Untracked Redline Alert**.
+
 Highlight unique plain text in **one** untracked Word paragraph and press **Check selection**. Check the quote before running review. Use up to 250 UTF-16 code units, without control characters, caret or backslash. Repeated wording requires more context. Word's search result must equal the live selection. Changing the saved revision invalidates the quote. Focusing evidence selects just that exact match; stale or ambiguous evidence never selects a whole paragraph instead.
 
 Only threads explicitly marked `audience: "word"` and their individually Word-marked replies can be sent to Word. Word readers can see them. Internal, private, unmarked and external-only notes are excluded, including from comparisons. Word imports are tagged `word`. New shared threads anchor to paragraph content. Native updates retain Quill-only conversation; deleting a native thread with private replies leaves an internal copy. Edit or remove existing native messages in Word. Mentions, rich comment markup and exact comment offsets are not transferred.

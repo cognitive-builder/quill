@@ -18,6 +18,7 @@ import { readDocx } from "../domain/docx.js";
 import { answerQuestion, buildBrief, detectParties } from "../domain/brief.js";
 import { missingPlaybookTerms } from "../domain/redlines.js";
 import { definedTerms } from "../domain/projects.js";
+import { ReviewScope } from "./review-scope.jsx";
 import "./guidance.css";
 
 const roles = ["Client", "Provider"];
@@ -842,7 +843,9 @@ export function Settings() {
     }),
     clientName: doc.settings.clientName || names.clientName,
     providerName: doc.settings.providerName || names.providerName,
-    changedOnly: Boolean(doc.rounds?.at(-1)?.returns?.length),
+    reviewScopeMode: doc.settings.reviewScopeMode || (doc.settings.changedOnly ? "since_version" : "entire"),
+    changedOnly: Boolean(doc.settings.changedOnly),
+    baselineRoundId: doc.settings.baselineRoundId || null,
   }));
   const [confirmed, confirm] = useState(false);
   const [ruleId, setRule] = useState(modal.ruleId || "");
@@ -1122,50 +1125,10 @@ export function Settings() {
               />
               Add reasoning as comments when applying
             </label>
-            <label>
-              Review scope
-              <select
-                value={s.reviewScopeMode || (s.changedOnly ? "since_version" : "entire")}
-                onChange={(e) => {
-                  const mode = e.target.value;
-                  update({
-                    reviewScopeMode: mode,
-                    changedOnly: mode === "since_version",
-                    baselineRoundId:
-                      mode === "since_version"
-                        ? s.baselineRoundId || doc.rounds?.at(-1)?.id || null
-                        : null,
-                  });
-                }}
-              >
-                <option value="entire">Entire document</option>
-                <option
-                  value="tracked_changes"
-                  disabled={!doc.changes?.some((c) => c.status === "tracked")}
-                >
-                  Tracked changes only ({doc.changes?.filter((c) => c.status === "tracked").length || 0})
-                </option>
-                <option value="since_version" disabled={!doc.rounds?.length}>
-                  Changes since sent round ({doc.rounds?.length || 0})
-                </option>
-              </select>
-            </label>
-            {(s.reviewScopeMode === "since_version" || (!s.reviewScopeMode && s.changedOnly)) &&
-            doc.rounds?.length ? (
-              <label>
-                Baseline sent round
-                <select
-                  value={s.baselineRoundId || doc.rounds.at(-1).id}
-                  onChange={(e) => update({ baselineRoundId: e.target.value })}
-                >
-                  {doc.rounds.map((r) => (
-                    <option key={r.id} value={r.id}>
-                      {r.name} (v{r.revision})
-                    </option>
-                  ))}
-                </select>
-              </label>
-            ) : null}
+            <div>
+              <b>Review scope</b>
+              <ReviewScope doc={doc} settings={s} update={update} disabled={!!busy} />
+            </div>
             <small>
               Playbook rules run first. Tracked changes and manual proposals are preserved.
               {ai.enabled

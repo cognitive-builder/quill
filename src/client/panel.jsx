@@ -32,7 +32,8 @@ import { computePlaybookScorecard, starterMsa } from "../domain/playbook.js";
 import { formatUsd, reviewFindings, riskTone, scoreDocumentRisk } from "../domain/risk.js";
 import { postureLabel, reviewTriage } from "../domain/posture.js";
 import { valueSourceLabel } from "./insights-data.js";
-import { hiddenRedlines } from "../domain/rounds.js";
+import { hiddenRedlines, reviewScopeLabel, scopeSettings } from "../domain/rounds.js";
+import { ReviewScope } from "./review-scope.jsx";
 
 function Comment({ item }) {
   const { doc, focus, act, selected, role } = useDesk();
@@ -568,15 +569,32 @@ export default function Review() {
           {doc.settings.party}
           <span className="tiny" /> {postureLabel(doc.settings.style)}
           <span className="tiny" />{" "}
-          {doc.settings.reviewScopeMode === "tracked_changes"
-            ? "Tracked only"
-            : doc.settings.reviewScopeMode === "since_version" || doc.settings.changedOnly
-              ? "Since round"
-              : doc.settings.scope
-                ? "Selection"
+          {doc.settings.scope
+            ? "Selection"
+            : doc.settings.reviewScopeMode === "tracked_changes"
+              ? "Tracked only"
+              : doc.settings.reviewScopeMode === "since_version" || doc.settings.changedOnly
+                ? "Since round"
                 : "Full document"}
           <ChevronRight size={14} />
         </button>
+        <ReviewScope
+          doc={doc}
+          settings={doc.settings}
+          compact
+          disabled={role === "viewer"}
+          apply
+          onApply={async (patch) => {
+            await act(
+              {
+                type: "run",
+                settings: { ...doc.settings, ...scopeSettings(patch.reviewScopeMode, doc, patch) },
+                expectedRevision: doc.revision,
+              },
+              reviewScopeLabel(patch),
+            );
+          }}
+        />
         <Coverage />
       </div>
       <div className="tabs">
@@ -654,11 +672,10 @@ export default function Review() {
       {hidden.count > 0 && (
         <div className="hiddenRedlineAlert" role="alert">
           <div>
-            <strong>
-              {hidden.count} hidden {hidden.count === 1 ? "redline" : "redlines"} detected
-            </strong>
+            <strong>{hidden.title || "Hidden/Untracked Redline Alert"}</strong>
             <small>
-              Untracked counterparty edits found in {hidden.returnName} ({hidden.roundName}).
+              {hidden.count} counterparty {hidden.count === 1 ? "edit" : "edits"} changed text outside Word
+              Track Changes in {hidden.returnName} ({hidden.roundName}).
             </small>
           </div>
           <button className="outline" onClick={() => show({ type: "rounds" })}>

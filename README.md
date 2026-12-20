@@ -25,7 +25,8 @@ Quill helps legal and commercial teams inspect a draft, apply playbook-driven pr
 | Policy & rules | Which party you represent, Light / Balanced / Aggressive posture, governing-law preference, scoped selection checks, preferred/fallback wording, escalation and approval routing. Light avoids low-priority nitpicks. Aggressive pushes toward Standard using only the playbook and the contract. Fallback 1 wording is marked Accept? and is not auto-redlined |
 | Playbooks | Owner-authored MSA, NDA, and DPA starters plus custom rules with a four-rung ladder (Standard, Fallback 1, Fallback 2, Walk-away), approved wording, and named approvers. Existing preferred/fallback/unacceptable playbooks still load. Generate a draft from TXT or DOCX; the draft stays inert until saved. Run all rules or one rule. Each review shows a compact scorecard of rules checked, rules that need changes, and Passed or Failed pills. Off-standard percentages come only from workspace history. Outcomes include Passed, Fallback acceptable, Flagged, Missing, and Needs review |
 | Compare & export | Version compare; Counterparty (tracked-only by default), Clean, Accepted text only, Internal |
-| Returns | Sent-round snapshots, returned-DOCX intake, demo return for walkthroughs |
+| Review scope | Review Entire Document, Review Tracked Changes, or Review Changes Since Version against a prior saved round, on the web desk and Word pane. Deterministic scope filtering works with AI off |
+| Returns | Sent-round snapshots, returned-DOCX intake, demo return for walkthroughs. A Hidden/Untracked Redline Alert appears when a counterparty changes text outside Word Track Changes |
 | Redlines | Summarize tracked or returned markup. Playbook review recommends Accept, Reject, or Revise. Uncovered redlines are listed with no automatic action. Missing playbook terms can be proposed as insertions. Clause rewrite stays a proposal. Comment drafts are labeled Internal, Client, or Counterparty; Internal text never enters a counterparty draft |
 | Brief | Accepted-text Q&A and missing-term checks with citations. Optional cited AI answers stay off until enabled; local quotes remain the default |
 | Projects | Matter projects keep standing instructions and deal-file attachments. Word and the web desk share the same project. First-pass findings can cite an attachment |
@@ -33,7 +34,7 @@ Quill helps legal and commercial teams inspect a draft, apply playbook-driven pr
 | First pass | Review document collects party, posture, jurisdiction, context, and instructions. Playbook rules run first. Fallback 1 clauses show a blue Accept? badge, and matching clauses collapse into a playbook-match count. Optional AI findings appear only with verified spans and stay proposals until Track |
 | Intake and routing | Resume a saved intake, assemble the packet and open its linked review. In protected mode, owners assign work to eligible accounts and only an assigned account can decide its approval or update its obligation |
 | Deadlines | Renewal notices and invoice clocks use accepted terms and confirmed dates. Missing or conflicting inputs stay unresolved. Review the source before relying on a deadline |
-| Word add-in | Office.js task pane: import open document, bidirectional sync, selection check, Word-audience comments |
+| Word add-in | Office.js task pane: import open document, bidirectional sync, selection check, Word-audience comments, and the same 3-mode review scope as the web desk |
 | Workspace access | Loopback demo mode, or protected local workspace with roles, sessions, encryption, retention, and activity log — see [docs/ACCESS.md](docs/ACCESS.md) |
 
 ## Workflow
