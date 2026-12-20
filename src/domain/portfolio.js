@@ -10,7 +10,16 @@ function docRiskSummary(doc, playbook) {
   const risk = scoreDocumentRisk(doc, { playbook: pb });
   const metrics = risk.dealMetrics || extractDealMetrics(doc);
   const hidden = hiddenRedlines(doc);
-  return { risk, metrics, hiddenCount: hidden.length };
+  return { risk, metrics, hiddenCount: hidden.count };
+}
+
+function contractRef(doc) {
+  return {
+    docId: doc.id,
+    title: doc.title || doc.matter || doc.id,
+    matter: doc.matter || doc.title || doc.id,
+    owner: doc.owner || doc.lifecycle?.owner || null,
+  };
 }
 
 function quadrantFor(valueUsd, riskScore) {
@@ -35,9 +44,7 @@ export function buildPortfolioRiskMap(docs = [], { vendors = [], businessUnits =
     const vendorId = doc.vendorId || doc.settings?.vendorId || null;
     const vendor = vendorId ? vendorById.get(vendorId) : null;
     points.push({
-      docId: doc.id,
-      title: doc.title || doc.matter || doc.id,
-      matter: doc.matter || doc.title || doc.id,
+      ...contractRef(doc),
       buId,
       buName: buId ? buById.get(buId)?.name || buId : "Unassigned",
       vendorId,
@@ -71,75 +78,85 @@ export function buildPortfolioRiskMap(docs = [], { vendors = [], businessUnits =
     totalEstimatedExposureUsd: points.reduce((s, p) => s + p.estimatedExposureUsd, 0),
     averageRiskScore: points.length
       ? Math.round(points.reduce((s, p) => s + p.overallRiskScore, 0) / points.length)
-      : 0,
+      : null,
     quadrants,
     points,
   };
 }
 
+const CLOSED_STATES = new Set(["active", "cancelled", "canceled", "terminated", "expired", "archived"]);
+const normalizeLabel = (text) => String(text).trim().replace(/\s+/g, " ").toLowerCase();
+
 export function buildHorizonBrief(docs = [], { now = new Date() } = {}) {
   const nowMs = now instanceof Date ? now.getTime() : Date.parse(now);
-  const urgent = [];
+  const groups = new Map();
+  const urgentIds = new Set();
+  const reviewDocs = [];
   const waitingInternal = [];
   const waitingCounterparty = [];
   const readyToActivate = [];
 
+  // Group presentation, not contracts. Changing ages/scores belong to each affected
+  // document; different clause families or approval requirements stay separate.
+  function flag(doc, kind, priority, issue, summary) {
+    const ref = contractRef(doc);
+    const key = JSON.stringify([normalizeLabel(ref.title), kind, normalizeLabel(issue)]);
+    if (!groups.has(key)) {
+      groups.set(key, { kind, priority, issue, affected: new Map() });
+    }
+    groups.get(key).affected.set(ref.docId, { ...ref, summary });
+    urgentIds.add(ref.docId);
+  }
+
   for (const doc of docs) {
-    const { risk, metrics, hiddenCount } = docRiskSummary(doc);
     const state = doc.lifecycle?.state || "draft";
-    const ball = doc.lifecycle?.ballInCourt || "legal";
-    const pendingSteps = (doc.approvals || []).filter((s) => s.status === "pending");
+    if (CLOSED_STATES.has(state)) continue;
 
-    if (hiddenCount > 0) {
-      urgent.push({
-        priority: "critical",
-        kind: "hidden_redline",
-        docId: doc.id,
-        title: doc.title || doc.matter || doc.id,
-        summary: `${hiddenCount} unannounced/hidden counterparty redline(s) detected in returned draft.`,
-      });
-    }
-
-    const walkAways = (risk.clauseScores || []).filter((c) => c.rung === "walk_away");
-    if (walkAways.length > 0 && state !== "active" && state !== "archived") {
-      urgent.push({
-        priority: "high",
-        kind: "walk_away_risk",
-        docId: doc.id,
-        title: doc.title || doc.matter || doc.id,
-        summary: `${walkAways.length} clause(s) breach walk-away threshold (risk ${risk.overallScore}/100).`,
-      });
-    }
-
-    for (const step of pendingSteps) {
-      const requestedMs = Date.parse(step.requestedAt || doc.updatedAt || nowMs);
-      const ageHours = Math.max(0, Math.round((nowMs - requestedMs) / 3_600_000));
-      if (ageHours >= 24 || (step.slaDueAt && nowMs > Date.parse(step.slaDueAt))) {
-        urgent.push({
-          priority: "high",
-          kind: "approval_sla",
-          docId: doc.id,
-          title: doc.title || doc.matter || doc.id,
-          summary: `${step.approverLabel || step.approverRole} approval pending for ${ageHours}h (${step.logicCondition || step.approverRole}).`,
-        });
-      }
-    }
-
-    const terminal = state === "active" || state === "cancelled" || state === "terminated" || state === "expired" || state === "archived";
+    const { risk, metrics, hiddenCount } = docRiskSummary(doc);
     if (state === "signature" || state === "executed") {
       readyToActivate.push({
         docId: doc.id,
         title: doc.title || doc.matter || doc.id,
         contractValueUsd: metrics.contractValueUsd || 0,
       });
-    } else if (ball === "counterparty" || state === "counterparty_review") {
+      if (state === "executed") continue;
+    }
+    reviewDocs.push(doc);
+    const ball = doc.lifecycle?.ballInCourt || "legal";
+    const pendingSteps = (doc.approvals || []).filter((s) => s.status === "pending");
+
+    if (hiddenCount > 0) {
+      flag(doc, "hidden_redline", "critical", "Unresolved hidden redlines",
+        `${hiddenCount} unresolved hidden counterparty redline(s) in the returned draft.`);
+    }
+
+    const walkAways = (risk.clauseScores || []).filter((c) => c.rung === "walk_away");
+    if (walkAways.length > 0) {
+      const rules = [...new Set(walkAways.map((c) => c.ruleId))].sort().join(", ").replaceAll("_", " ");
+      flag(doc, "walk_away_risk", "high", `Walk-away risk: ${rules}`,
+        `${walkAways.length} clause(s) breach the walk-away threshold for ${rules} (risk ${risk.overallScore}/100).`);
+    }
+
+    for (const step of pendingSteps) {
+      const ageHours = Math.floor((nowMs - Date.parse(step.requestedAt)) / 3_600_000);
+      if (ageHours >= 24 || nowMs > Date.parse(step.slaDueAt)) {
+        const approver = step.approverLabel || step.approverRole || step.assignee;
+        const issue = `${approver ? `${approver} approval` : "Approval"} pending${
+          step.logicCondition ? ` (${step.logicCondition})` : ""
+        }`;
+        flag(doc, "approval_sla", "high", issue, `${issue} · ${ageHours >= 0 ? `${ageHours}h waiting` : "overdue"}`);
+      }
+    }
+
+    if (state === "signature") continue;
+    if (ball === "counterparty" || state === "counterparty_review") {
       waitingCounterparty.push({
         docId: doc.id,
         title: doc.title || doc.matter || doc.id,
         state,
         contractValueUsd: metrics.contractValueUsd || 0,
       });
-    } else if (!terminal) {
+    } else {
       waitingInternal.push({
         docId: doc.id,
         title: doc.title || doc.matter || doc.id,
@@ -150,14 +167,31 @@ export function buildHorizonBrief(docs = [], { now = new Date() } = {}) {
     }
   }
 
-  const bottlenecks = buildApproverBoard(docs, nowMs);
+  const urgent = [...groups.values()].map(({ kind, priority, issue, affected }) => {
+    const contracts = [...affected.values()];
+    const first = contracts[0];
+    return {
+      kind,
+      priority,
+      docId: first.docId,
+      title: first.title,
+      summary: contracts.length === 1 ? first.summary : issue,
+      count: contracts.length,
+      docIds: [...affected.keys()],
+      affected: contracts,
+    };
+  });
+  const bottlenecks = buildApproverBoard(reviewDocs, nowMs);
 
   return {
     generatedAt: new Date(nowMs).toISOString(),
     headline: urgent.length
-      ? `${urgent.length} urgent item(s) need attention today; ${waitingInternal.length} internal, ${waitingCounterparty.length} with counterparty.`
+      ? `${urgent.length} urgent ${urgent.length === 1 ? "issue" : "issues"} across ${urgentIds.size} ${
+          urgentIds.size === 1 ? "contract" : "contracts"
+        }; ${waitingInternal.length} internal, ${waitingCounterparty.length} with counterparty.`
       : `All clear on urgent blockers; ${waitingInternal.length} matter(s) in internal queue, ${readyToActivate.length} ready to activate.`,
     urgent,
+    urgentContractCount: urgentIds.size,
     waitingInternal,
     waitingCounterparty,
     readyToActivate,
@@ -225,9 +259,7 @@ export function searchRepository(docs = [], query = "", filters = {}) {
     }
 
     results.push({
-      docId: doc.id,
-      title: doc.title || doc.matter || doc.id,
-      matter: doc.matter || doc.title || doc.id,
+      ...contractRef(doc),
       buId,
       vendorId,
       lifecycleState: state,
@@ -240,7 +272,7 @@ export function searchRepository(docs = [], query = "", filters = {}) {
   }
 
   results.sort((a, b) => b.score - a.score || b.overallRiskScore - a.overallRiskScore);
-  const limit = Number(filters.limit) > 0 ? Number(filters.limit) : 25;
+  const limit = Number(filters.limit) > 0 ? Number(filters.limit) : results.length;
   return {
     query: String(query || ""),
     total: results.length,

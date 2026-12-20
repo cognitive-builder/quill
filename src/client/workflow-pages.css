@@ -1,0 +1,259 @@
+.workflowPage.clmWrap {
+  --line: #e1e6ef;
+  --blue: #315bdb;
+  --teal: #128477;
+  container-type: inline-size;
+  max-width: 1460px;
+  width: 100%;
+  margin-inline: auto;
+  gap: 18px;
+  overflow-wrap: anywhere;
+}
+.workflowPage button {
+  white-space: normal;
+}
+.workflowPage .clmTabs {
+  align-self: flex-start;
+  max-width: 100%;
+}
+.workflowPage .clmTabs button[aria-current="page"] {
+  background: white;
+  border-color: var(--line);
+  color: var(--blue);
+  font-weight: 630;
+  box-shadow: 0 1px 3px #10244a14;
+}
+.workflowPage .clmCard {
+  margin: 0;
+  padding: clamp(14px, 2cqi, 22px);
+  gap: 14px;
+  min-inline-size: 0;
+  box-shadow: 0 1px 3px #10244a05;
+}
+.workflowPage .clmSub {
+  font-size: 12.5px;
+  font-weight: 430;
+}
+.workflowPage .clmPill.ok {
+  color: #106e63;
+  background: #e6f7f3;
+}
+.workflowPage .clmFeedRow,
+.workflowPage .wpActions,
+.workflowPage .wpToolbar {
+  display: flex;
+  flex-flow: row wrap;
+  align-items: center;
+  gap: 10px;
+}
+.workflowPage .wpActions > input {
+  flex: 1 1 225px;
+}
+.workflowPage .wpToolbar {
+  align-items: end;
+  padding-block: 15px;
+  gap: 14px;
+}
+.workflowPage .wpToolbar label {
+  flex: 1 1 170px;
+}
+.workflowPage .wpToolbar label:first-child {
+  flex: 2 1 225px;
+}
+.workflowPage .wpToolbar button {
+  min-height: 39px;
+}
+.workflowPage .govGrid {
+  grid-template-columns: repeat(auto-fit, minmax(min(230px, 100%), 1fr));
+  gap: 15px;
+}
+.workflowPage label,
+.workflowPage .govGrid label {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  font-size: 12.5px;
+  color: #44516a;
+  font-weight: 560;
+}
+.workflowPage textarea {
+  resize: vertical;
+}
+.workflowPage .wpError,
+.workflowPage .wpNotice {
+  padding: 12px 15px;
+  border-radius: 9px;
+  color: #962d24;
+  background: #fff1ef;
+}
+.workflowPage .wpNotice {
+  color: #805010;
+  background: #fff6e5;
+}
+.workflowPage .wpEmpty {
+  text-align: center;
+  align-items: center;
+  padding-block: 34px;
+  gap: 8px;
+}
+.workflowPage .wpEmpty > svg,
+.workflowPage .wpResult > strong {
+  color: var(--teal);
+}
+
+/* Approval board and lifecycle */
+.workflowPage .clmKpiGrid {
+  grid-template-columns: repeat(5, minmax(0, 1fr));
+}
+.workflowPage .clmKpi {
+  align-items: flex-start;
+  text-align: left;
+  justify-content: space-between;
+  background: white;
+  padding: 14px 16px;
+}
+.workflowPage .clmKpi:hover,
+.workflowPage .boardCard:hover,
+.workflowPage .wpStarters button:hover {
+  background: #f8faff;
+  border-color: #aac0fa;
+}
+.workflowPage button[aria-pressed="true"] {
+  background: #f5f8ff;
+  border-color: var(--blue);
+  box-shadow: inset 0 0 0 1px var(--blue);
+}
+.workflowPage button[aria-pressed="true"] :is(small, .kpiVal, strong, svg) {
+  color: var(--blue);
+}
+.workflowPage .boardCols {
+  grid-template-columns: repeat(auto-fit, minmax(min(290px, 100%), 1fr));
+  gap: 14px;
+  align-items: start;
+}
+.workflowPage .boardCol {
+  padding: 16px;
+  background: #f1f4f9;
+  gap: 9px;
+}
+.workflowPage .boardCard {
+  display: flex;
+  flex-direction: column;
+  align-items: stretch;
+  gap: 10px;
+  padding: 14px;
+  text-align: left;
+}
+.workflowPage .boardCard .clmCardHead:first-child,
+.workflowPage .wpStarters .clmCardHead {
+  flex-wrap: nowrap;
+}
+.workflowPage .boardCard svg,
+.workflowPage .wpStarters svg {
+  color: var(--blue);
+}
+.workflowPage .fsmStep.done .stepDot {
+  background: #daf1ed;
+  color: var(--teal);
+}
+
+/* Directory and intake */
+.workflowPage .wpProfiles,
+.workflowPage .wpStarters {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(min(340px, 100%), 1fr));
+  gap: 14px;
+  align-items: start;
+}
+.workflowPage .wpFacts {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(0, 1.15fr);
+  gap: 9px 12px;
+  margin: 0;
+  font-size: 12.5px;
+}
+.workflowPage .wpFacts dt {
+  color: var(--muted);
+}
+.workflowPage .wpFacts dd {
+  margin: 0;
+  text-align: right;
+  font-weight: 550;
+}
+.workflowPage .wpDetails,
+.workflowPage .wpResult {
+  border-top: 1px solid var(--line);
+  padding-top: 12px;
+}
+.workflowPage .wpDetails summary {
+  color: var(--blue);
+  font-weight: 560;
+  cursor: pointer;
+}
+.workflowPage .wpDetails > :not(summary) {
+  margin-top: 10px;
+}
+.workflowPage .wpDetails .clmFeedRow button {
+  text-align: left;
+  padding: 3px;
+}
+.workflowPage .wpStarters {
+  grid-template-columns: repeat(auto-fit, minmax(min(225px, 100%), 1fr));
+  align-items: stretch;
+}
+.workflowPage .wpStarters button {
+  justify-content: flex-start;
+  align-items: stretch;
+  text-align: left;
+  gap: 7px;
+}
+.workflowPage .wpIntake {
+  display: grid;
+  grid-template-columns: minmax(0, 2fr) minmax(300px, 1fr);
+  align-items: start;
+  gap: 18px;
+}
+.workflowPage .wpIntake .govGrid {
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+}
+.workflowPage .wpIntake .wpFull {
+  grid-column: 1 / -1;
+}
+.workflowPage .wpResult {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+.workflowPage .wpResult > strong {
+  display: flex;
+  gap: 7px;
+  align-items: center;
+}
+@container (max-width: 810px) {
+  .workflowPage .wpIntake {
+    grid-template-columns: minmax(0, 1fr);
+  }
+  .workflowPage .clmKpiGrid {
+    grid-template-columns: repeat(auto-fit, minmax(min(130px, 100%), 1fr));
+  }
+}
+@container (max-width: 540px) {
+  .workflowPage .wpIntake .govGrid,
+  .workflowPage .wpStarters,
+  .workflowPage .fsmStepper {
+    grid-template-columns: minmax(0, 1fr);
+  }
+  .workflowPage .fsmStep {
+    flex-direction: row;
+    gap: 8px;
+    padding-block: 4px;
+  }
+  .workflowPage .clmTabs button {
+    flex: 1 1 115px;
+    padding-inline: 6px;
+  }
+  .workflowPage .wpActions > input,
+  .workflowPage .wpToolbar > label {
+    flex-basis: 100%;
+  }
+}
