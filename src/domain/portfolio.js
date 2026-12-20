@@ -99,13 +99,13 @@ export function buildHorizonBrief(docs = [], { now = new Date() } = {}) {
 
   // Group presentation, not contracts. Changing ages/scores belong to each affected
   // document; different clause families or approval requirements stay separate.
-  function flag(doc, kind, priority, issue, summary) {
+  function flag(doc, kind, priority, issue, summary, reason) {
     const ref = contractRef(doc);
-    const key = JSON.stringify([normalizeLabel(ref.title), kind, normalizeLabel(issue)]);
+    const key = JSON.stringify([normalizeLabel(ref.title), kind, normalizeLabel(issue), normalizeLabel(reason || "")]);
     if (!groups.has(key)) {
       groups.set(key, { kind, priority, issue, affected: new Map() });
     }
-    groups.get(key).affected.set(ref.docId, { ...ref, summary });
+    groups.get(key).affected.set(ref.docId, { ...ref, summary, ...(reason && { reason }) });
     urgentIds.add(ref.docId);
   }
 
@@ -128,24 +128,23 @@ export function buildHorizonBrief(docs = [], { now = new Date() } = {}) {
 
     if (hiddenCount > 0) {
       flag(doc, "hidden_redline", "critical", "Unresolved hidden redlines",
-        `${hiddenCount} unresolved hidden counterparty redline(s) in the returned draft.`);
+        `${hiddenCount} unresolved hidden counterparty redline${hiddenCount === 1 ? "" : "s"} in the returned draft.`);
     }
 
     const walkAways = (risk.clauseScores || []).filter((c) => c.rung === "walk_away");
     if (walkAways.length > 0) {
       const rules = [...new Set(walkAways.map((c) => c.ruleId))].sort().join(", ").replaceAll("_", " ");
       flag(doc, "walk_away_risk", "high", `Walk-away risk: ${rules}`,
-        `${walkAways.length} clause(s) breach the walk-away threshold for ${rules} (risk ${risk.overallScore}/100).`);
+        `${walkAways.length} ${walkAways.length === 1 ? "clause breaches" : "clauses breach"} the walk-away threshold for ${rules} (risk ${risk.overallScore}/100).`);
     }
 
     for (const step of pendingSteps) {
       const ageHours = Math.floor((nowMs - Date.parse(step.requestedAt)) / 3_600_000);
       if (ageHours >= 24 || nowMs > Date.parse(step.slaDueAt)) {
         const approver = step.approverLabel || step.approverRole || step.assignee;
-        const issue = `${approver ? `${approver} approval` : "Approval"} pending${
-          step.logicCondition ? ` (${step.logicCondition})` : ""
-        }`;
-        flag(doc, "approval_sla", "high", issue, `${issue} · ${ageHours >= 0 ? `${ageHours}h waiting` : "overdue"}`);
+        const issue = `${approver ? `${approver} approval` : "Approval"} pending`;
+        const reason = step.logicCondition?.replaceAll("Auto-route triggered: ", "");
+        flag(doc, "approval_sla", "high", issue, `${issue} · ${ageHours >= 0 ? `${ageHours}h waiting` : "overdue"}`, reason);
       }
     }
 

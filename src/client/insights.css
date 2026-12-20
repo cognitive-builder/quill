@@ -444,7 +444,9 @@
   .insHeading { margin: 0; gap: 12px; }
   .insHeading h1 { font-size: 25px; }
   .insTools { max-width: 100%; }
-  .insHeading .insSelect { max-width: calc(100% - 51px); }
+  .insTools:has(.insSelect) { width: 100%; flex-wrap: nowrap; }
+  .insHeading .insSelect { flex: 1; max-width: none; }
+  .insHeading .insSelect span { flex: 1; white-space: normal; }
   .insHeading .insBtn, .insHeading .insSegments button { font-size: 12px; padding-inline: 10px; }
   .insMetrics, .insDetails, .insCharts { gap: 10px; }
   .insPage .insMetric { padding: 13px; }

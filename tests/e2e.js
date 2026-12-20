@@ -11,6 +11,7 @@ const errors = [];
 async function open(url, width, height) {
   const page = await browser.newPage({
     viewport: { width, height },
+    hasTouch: width < 500,
     ignoreHTTPSErrors: url.startsWith("https:"),
   });
   page.setDefaultTimeout(8000);
@@ -123,7 +124,15 @@ try {
     assert.equal(a.url(), portfolioUrl);
     await heading(a, "Portfolio");
   };
-  await openFromPortfolio(a.locator('main button[aria-label^="Open "]').first());
+  const { horizon, riskMap } = await (await fetch(`${origin}/api/portfolio`)).json();
+  if (horizon.urgent.length > 3) {
+    await visible(a.locator(".pfBrief > button"));
+    assert.equal(await a.locator(".pfBrief > :not(button)").count(), 3);
+    await click(a, `Show all ${horizon.urgent.length} urgent items`);
+    assert.equal(await a.locator(".pfBrief > :not(button)").count(), horizon.urgent.length);
+    await click(a, "Show fewer");
+  }
+  await openFromPortfolio(a.locator('.pfBrief button[aria-label^="Open "]').first());
   await openFromPortfolio(a.locator('main circle[role="button"]').first());
   await a.goForward();
   await visible(a.locator(".desk .stage"));
@@ -148,6 +157,10 @@ try {
   await citation.click();
   await visible(a.locator(".paper mark"));
   assert.equal(await a.locator(".paper mark").innerText(), quote);
+  await visible(a.locator(".desk .reviewWrap .aqTurn").nth(1));
+  for (const action of ["Share", "Compare", "Export"]) await button(a, action).click({ trial: true });
+  await click(a, "Close Ask Quill");
+  await visible(a.locator(".desk .reviewWrap .review"));
   await click(a, "Workspace navigation");
   await nav("Dashboard");
   await a.locator(".insMetric").filter({ hasText: "High risk" }).click();
@@ -165,6 +178,43 @@ try {
   await nav("Dashboard");
   await heading(a, "Dashboard");
   await noOverflow(a);
+  const unit = a.locator(".insHeading .insSelect span");
+  assert.ok(await unit.evaluate((el) => el.scrollWidth <= el.clientWidth), "Business unit label clipped");
+  if (riskMap.points.some((pt) => pt.docId === "demo-insights")) {
+    const phone = await open(portfolioUrl, 390, 844);
+    const tableFits = () =>
+      phone
+        .locator(".pfTable")
+        .evaluate((el) => el.scrollWidth <= el.clientWidth && el.scrollHeight <= el.clientHeight);
+    const marker = phone.locator('circle[role="button"][aria-label*="demo-insights"]');
+    await visible(marker);
+    assert.ok(await tableFits(), "Nested mobile risk table overflow");
+    await noOverflow(phone);
+    await marker.tap();
+    await phone.waitForURL((url) => url.searchParams.get("id") === "demo-insights");
+    await button(phone, "Ask Quill").tap();
+    await phone.getByLabel("Question for Quill").fill(question);
+    await button(phone, "Send question").tap();
+    const source = phone.locator(".aqSource").first();
+    await visible(source);
+    assert.match(await source.innerText(), /three \(3\) months/);
+    assert.doesNotMatch(await source.innerText(), /twelve \(12\) months/);
+    await visible(phone.locator(".aqPending").filter({ hasText: /Not accepted.*twelve \(12\)/ }));
+    await source.tap();
+    await visible(phone.locator("#clause-liability mark"));
+    assert.equal(await phone.locator(".aqPanel").count(), 0);
+    await noOverflow(phone);
+    await phone.goto(portfolioUrl);
+    await phone.getByRole("tab", { name: /Tabular Matrix/ }).tap();
+    const cell = phone.locator(".pfTable td[data-label]").first();
+    await visible(cell.or(phone.getByText(/No matrix yet/)));
+    if (!(await cell.count())) await click(phone, "Build Matrix Across Workspace");
+    await visible(cell);
+    assert.ok(await tableFits(), "Nested mobile matrix overflow");
+    await noOverflow(phone);
+    await phone.close();
+    console.log("Mobile risk map tap, accepted text versus pending redline, source and matrix fit ✓");
+  }
   await a.setViewportSize({ width: 1440, height: 900 });
   await nav("Contracts");
   await click(a, "Fresh sample");

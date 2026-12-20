@@ -627,9 +627,10 @@ export function Contracts() {
     navigate("contracts", params({ ...filters, sort: route.sort, dir: route.dir, ...patch }), { replace });
   const clear = () => navigate("contracts");
   const scope = selectRows(docs, { ...filters, focus: "", month: "", approver: "" });
+  const limited = scope.length !== docs.length;
   const rows = sortDocs(selectRows(scope, filters), sort, direction);
   const tabs = quickFilters.map((focus) => [
-    focus, focusLabels[focus] || "All contracts",
+    focus, focusLabels[focus] || (limited ? "All matching" : "All contracts"),
     missingSource({ focus }, data?.errors || []) ? null : selectRows(scope, { focus }).length,
   ]);
   async function sample() {
@@ -642,7 +643,9 @@ export function Contracts() {
   }
   return (
     <Page title="Contracts" data={data} refresh={refresh}
-      caption={data?.docs && `${qty(docs.length, "contract")} in your repository`}
+      caption={data?.docs && (limited
+        ? `Activity counts reflect the filtered contracts · ${scope.length} of ${docs.length}`
+        : `${qty(docs.length, "contract")} in your repository`)}
       controls={role !== "viewer" && (
         <>
           <button className="insBtn" disabled={busy} onClick={sample}><Plus />Fresh sample</button>

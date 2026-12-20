@@ -1,0 +1,100 @@
+.pfBrief {
+  display: grid;
+  gap: 6px;
+}
+.pfBrief > button {
+  justify-self: start;
+}
+.pfSummary {
+  flex: 1;
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+.pfSummary details {
+  color: var(--muted);
+  font-size: 12px;
+}
+.pfSummary summary {
+  color: var(--blue);
+  cursor: pointer;
+  width: fit-content;
+}
+.pfBrief > details > .pfIssue + .pfIssue {
+  margin-top: 6px;
+}
+.clmScatterWrap .clmSub {
+  overflow-wrap: anywhere;
+}
+@media (min-width: 721px) {
+  .pfTable {
+    max-height: 420px;
+    overflow-y: auto;
+  }
+  .pfRiskTable {
+    max-height: 260px;
+  }
+}
+@media (max-width: 720px) {
+  .pfBrief .pfIssue {
+    display: grid;
+    grid-template-columns: 1fr auto;
+    gap: 5px;
+  }
+  .pfIssue .clmPill {
+    justify-self: start;
+  }
+  .pfIssue .pfSummary {
+    grid-column: 1 / -1;
+  }
+  .pfIssue > button {
+    grid-column: 2;
+    grid-row: 1;
+  }
+  .clmTableWrap.pfTable {
+    overflow: clip;
+  }
+  .pfTable .clmTable,
+  .pfTable tbody,
+  .pfTable tr,
+  .pfTable td {
+    display: block;
+    overflow-wrap: anywhere;
+  }
+  .pfTable thead {
+    position: absolute;
+    clip-path: inset(50%);
+    width: 1px;
+    height: 1px;
+    overflow: hidden;
+  }
+  .pfTable tr + tr {
+    border-top: 2px solid var(--line);
+  }
+  .pfTable .clmTable td {
+    padding: 7px 12px;
+    text-align: left;
+    border: none;
+    white-space: normal;
+  }
+  .pfTable .clmTable td:first-child {
+    background: #f6f8fc;
+  }
+  .pfTable td[data-label]::before {
+    content: attr(data-label);
+    display: block;
+    font-size: 12px;
+    color: var(--muted);
+    margin-bottom: 3px;
+  }
+  .pfRiskTable tbody tr {
+    display: grid;
+    grid-template-columns: 1fr 1fr;
+  }
+  .pfRiskTable td:first-child,
+  .pfRiskTable td:last-child {
+    grid-column: 1 / -1;
+  }
+  .pfRiskTable .clmPill {
+    white-space: normal;
+  }
+}

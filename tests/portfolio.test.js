@@ -1,6 +1,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import { buildHorizonBrief, buildPortfolioRiskMap, searchRepository } from "../src/domain/portfolio.js";
+import { riskLayout } from "../src/client/risk-layout.js";
 
 const now = "2026-05-04T12:00:00Z";
 
@@ -63,6 +64,36 @@ test("Approval flags group varying ages, deduplicate an ID and preserve separate
   assert.match(urgent[0].affected[1].summary, /24h/);
   assert.deepEqual(urgent[1].docIds, ["a"]);
   assert.match(urgent[1].summary, /privacy/);
+});
+
+test("compact approval summaries preserve distinct routing reasons", () => {
+  const step = { status: "pending", approverLabel: "Finance", requestedAt: "2026-05-02T12:00:00Z" };
+  const approvals = ["High value", "High value", "Risk score"].map((reason) => ({
+    ...step, logicCondition: `Auto-route triggered: ${reason}`,
+  }));
+  const { urgent } = buildHorizonBrief([{ id: "a", title: "MSA", approvals }], { now });
+  assert.deepEqual(urgent.map((u) => u.affected[0].reason), ["High value", "Risk score"]);
+  assert.ok(urgent.every((u) => u.summary === "Finance approval pending · 48h waiting"));
+});
+
+test("risk markers separate coincident points without crossing thresholds on desktop and phone", () => {
+  const points = [0, 99_999, 100_000, 2_400_000].flatMap((contractValueUsd) =>
+    [0, 64, 65, 100, 100, 100].map((overallRiskScore) => ({ contractValueUsd, overallRiskScore })),
+  );
+  for (const phone of [true, false]) {
+    const { markers, radius, splitX, splitY, pad, W, H } = riskLayout(points, phone);
+    assert.equal(markers.length, points.length);
+    assert.deepEqual(markers, riskLayout(points, phone).markers);
+    for (const [i, { cx, cy }] of markers.entries()) {
+      assert.equal(cx >= splitX, points[i].contractValueUsd >= 100_000);
+      assert.equal(cy <= splitY, points[i].overallRiskScore >= 65);
+      assert.ok(cx - radius >= pad.l && cx + radius <= W - pad.r);
+      assert.ok(cy - radius >= pad.t && cy + radius <= H - pad.b);
+      for (const other of markers.slice(i + 1)) {
+        assert.ok(Math.hypot(cx - other.cx, cy - other.cy) > 2 * radius);
+      }
+    }
+  }
 });
 
 const returnedDraft = {

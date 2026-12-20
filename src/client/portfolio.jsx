@@ -12,6 +12,8 @@ import {
   ShieldCheck,
 } from "lucide-react";
 import { response, useDesk } from "./ui.jsx";
+import { riskLayout } from "./risk-layout.js";
+import "./portfolio.css";
 
 const QUADRANT_META = {
   critical_high_value: { label: "Critical · High Value", pill: "high", color: "#d93848" },
@@ -46,11 +48,18 @@ function OpenContract({ contract }) {
 function UrgentIssue({ issue }) {
   const priority = <span className={`clmPill ${issue.priority}`}>{issue.priority.toUpperCase()}</span>;
   const rows = issue.affected.map((contract) => (
-    <div className="clmFeedRow" key={contract.docId}>
+    <div className="clmFeedRow pfIssue" key={contract.docId}>
       {issue.count === 1 && priority}
-      <div style={{ flex: 1, minWidth: 0, overflowWrap: "anywhere" }}>
-        <strong>{contract.title}</strong> — {contract.summary}
-        <div className="clmSub">{contractDetail(contract)}</div>
+      <div className="pfSummary">
+        <strong>{contract.title}</strong>
+        <div className="clmSub">{contract.summary}</div>
+        {issue.count > 1 && <div className="clmSub">{contractDetail(contract)}</div>}
+        {contract.reason && (
+          <details>
+            <summary>Why this approval?</summary>
+            {contract.reason}
+          </details>
+        )}
       </div>
       <OpenContract contract={contract} />
     </div>
@@ -63,6 +72,23 @@ function UrgentIssue({ issue }) {
       </summary>
       {rows}
     </details>
+  );
+}
+
+function MorningBrief({ urgent }) {
+  const [expanded, setExpanded] = useState(false);
+  const initial = 3;
+  return (
+    <div className="pfBrief">
+      {(expanded ? urgent : urgent.slice(0, initial)).map((issue) => (
+        <UrgentIssue key={JSON.stringify([issue.kind, issue.docId, issue.summary, issue.affected[0].reason])} issue={issue} />
+      ))}
+      {urgent.length > initial && (
+        <button className="blueText" aria-expanded={expanded} onClick={() => setExpanded(!expanded)}>
+          {expanded ? "Show fewer" : `Show all ${urgent.length} urgent items`}
+        </button>
+      )}
+    </div>
   );
 }
 
@@ -79,17 +105,17 @@ function CitationLinks({ citations = [] }) {
 function RiskScatterPlot({ points = [], openDoc }) {
   const [focused, setFocused] = useState(null);
   const [active, setActive] = useState(0);
-  const maxVal = points.reduce((max, p) => Math.max(max, p.contractValueUsd || 0), 250_000);
-  const W = 680;
-  const H = 175;
-  const pad = { l: 48, r: 22, t: 16, b: 28 };
-  const innerW = W - pad.l - pad.r;
-  const innerH = H - pad.t - pad.b;
-
-  const xFor = (val) => pad.l + Math.min(1, (val || 0) / maxVal) * innerW;
-  const yFor = (risk) => pad.t + (1 - Math.min(100, Math.max(0, risk || 0)) / 100) * innerH;
-  const splitX = xFor(Math.min(100_000, maxVal * 0.4));
-  const splitY = yFor(65);
+  const [compact, setCompact] = useState(() => globalThis.innerWidth <= 720);
+  useEffect(() => {
+    const phone = matchMedia("(max-width: 720px)");
+    const resize = () => setCompact(phone.matches);
+    phone.addEventListener("change", resize);
+    return () => phone.removeEventListener("change", resize);
+  }, []);
+  const { W, H, pad, innerW, innerH, maxVal, splitX, splitY, radius, markers } = riskLayout(points, compact);
+  const maximum = maxVal.toLocaleString("en-US", {
+    style: "currency", currency: "USD", notation: "compact", maximumFractionDigits: 2,
+  });
 
   function navigatePoint(event, idx) {
     if (event.key === "Enter" || event.key === " ") {
@@ -129,26 +155,21 @@ function RiskScatterPlot({ points = [], openDoc }) {
         <text x={pad.l - 8} y={splitY + 3} fontSize="10" fill="#647188" textAnchor="end">65</text>
         <text x={pad.l - 8} y={pad.t + innerH} fontSize="10" fill="#647188" textAnchor="end">0</text>
         <text x={pad.l + 4} y={H - 8} fontSize="10" fill="#647188">$0</text>
-        <text x={pad.l + innerW / 2} y={H - 8} fontSize="10" fill="#647188" textAnchor="middle">
-          Contract Value (USD)
-        </text>
+        <text x={splitX} y={H - 8} fontSize="10" fill="#647188" textAnchor="middle">$100K</text>
         <text x={pad.l + innerW} y={H - 8} fontSize="10" fill="#647188" textAnchor="end">
-          ${Math.round(maxVal / 1000)}k+
+          {maximum}
         </text>
-        <text x={pad.l + innerW - 6} y={pad.t + 13} fontSize="10" fill="#b42318" textAnchor="end" fontWeight="600">
-          Critical High-Value
-        </text>
-
+        <g stroke="#8d9eb4" strokeWidth="1" pointerEvents="none">
+          {markers.map(({ x, y, cx, cy }, i) => (
+            <line key={points[i].docId} x1={x} y1={y} x2={cx} y2={cy} />
+          ))}
+        </g>
         <g>
           {points.map((pt, idx) => {
             const meta = QUADRANT_META[pt.quadrant] || QUADRANT_META.standard;
             const value = pt.contractValueUsd ? `$${pt.contractValueUsd.toLocaleString("en-US")}` : "Value unknown";
             const label = `${contractLabel(pt)} · ${value} · Risk ${pt.overallRiskScore}/100`;
-            // Offset coincident points; keyboard navigation can still reach every ID.
-            const jx = ((idx % 5) - 2) * 3.5;
-            const jy = ((Math.floor(idx / 5) % 3) - 1) * 2.5;
-            const cx = Math.max(pad.l + 6, Math.min(pad.l + innerW - 6, xFor(pt.contractValueUsd) + jx));
-            const cy = Math.max(pad.t + 6, Math.min(pad.t + innerH - 6, yFor(pt.overallRiskScore) + jy));
+            const { cx, cy } = markers[idx];
             return (
               <circle
                 key={pt.docId}
@@ -157,7 +178,7 @@ function RiskScatterPlot({ points = [], openDoc }) {
                 aria-label={`Open ${label}`}
                 cx={cx}
                 cy={cy}
-                r={5.5}
+                r={radius}
                 fill={meta.color}
                 fillOpacity="0.82"
                 stroke={focused === label ? "#142955" : "#fff"}
@@ -177,6 +198,7 @@ function RiskScatterPlot({ points = [], openDoc }) {
           })}
         </g>
       </svg>
+      <div className="clmSub">Risk score by contract value · Scale changes at $100K. Unknown values plot at $0. Lines connect offset dots to their exact values.</div>
       {focused && <div className="clmSub">{focused}</div>}
       <div className="clmScatterLegend">
         {Object.entries(QUADRANT_META).map(([k, m]) => (
@@ -464,22 +486,16 @@ export default function PortfolioPage() {
                 </span>
               </div>
               <p className="clmSub" style={{ margin: 0 }}>{portfolio.horizon.headline}</p>
-              {portfolio.horizon.urgent.length > 0 && (
-                <div className="clmScrollFeed">
-                  {portfolio.horizon.urgent.map((issue) => (
-                    <UrgentIssue key={`${issue.kind}:${issue.docId}:${issue.summary}`} issue={issue} />
-                  ))}
-                </div>
-              )}
+              {portfolio.horizon.urgent.length > 0 && <MorningBrief urgent={portfolio.horizon.urgent} />}
             </div>
 
             <div className="clmCard">
               <div className="clmCardHead">
-                <strong>2D Portfolio Risk Map (Value × Risk Score)</strong>
-                <span className="clmSub">Choose a dot or use the arrow keys, then Enter to open. Unknown values plot at $0.</span>
+                <strong>Portfolio Risk Map</strong>
+                <span className="clmSub">Select a dot or use the arrow keys, then Enter to open.</span>
               </div>
               <RiskScatterPlot points={portfolio.riskMap.points} openDoc={openDoc} />
-              <div className="clmTableWrap" style={{ maxHeight: 260, overflowY: "auto" }}>
+              <div className="clmTableWrap pfTable pfRiskTable">
                 <table className="clmTable">
                   <thead>
                     <tr>
@@ -500,16 +516,16 @@ export default function PortfolioPage() {
                             <strong>{pt.title}</strong>
                             <div className="clmSub">{contractDetail(pt)}</div>
                           </td>
-                          <td>
+                          <td data-label="State">
                             <span className="clmPill neutral">{pt.lifecycleState}</span>
                           </td>
-                          <td className="num">{pt.contractValueUsd ? `$${pt.contractValueUsd.toLocaleString("en-US")}` : "—"}</td>
-                          <td className="num">
-                            <span className={`clmPill ${pt.overallRiskScore >= 70 ? "high" : pt.overallRiskScore >= 45 ? "warning" : "ok"}`}>
+                          <td className="num" data-label="Value">{pt.contractValueUsd ? `$${pt.contractValueUsd.toLocaleString("en-US")}` : "—"}</td>
+                          <td className="num" data-label="Risk">
+                            <span className={`clmPill ${pt.overallRiskScore >= 65 ? "high" : pt.overallRiskScore >= 45 ? "warning" : "ok"}`}>
                               {pt.overallRiskScore}/100
                             </span>
                           </td>
-                          <td>
+                          <td data-label="Quadrant">
                             <span className={`clmPill ${qm.pill}`}>{qm.label}</span>
                           </td>
                           <td className="num">
@@ -565,7 +581,7 @@ export default function PortfolioPage() {
               </div>
             </div>
             {activeMatrix ? (
-              <div className="clmTableWrap" style={{ maxHeight: 420, overflowY: "auto" }}>
+              <div className="clmTableWrap pfTable">
                 <table className="clmTable">
                   <thead>
                     <tr>
@@ -592,7 +608,7 @@ export default function PortfolioPage() {
                               : String(cell.value);
                           const st = cell?.status || "extracted";
                           return (
-                            <td key={col.id} title={cell?.citation?.quote ? `Citation: "${cell.citation.quote}"` : ""}>
+                            <td key={col.id} data-label={col.label} title={cell?.citation?.quote ? `Citation: "${cell.citation.quote}"` : ""}>
                               <div style={{ fontWeight: 500, marginBottom: 4 }}>{val}</div>
                               <div style={{ display: "flex", alignItems: "center", gap: 6 }}>
                                 <span

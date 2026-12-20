@@ -303,7 +303,7 @@ function Home() {
       tone: "amber",
       icon: CheckCheck,
       approval: true,
-      detail: `${item.approver} · ${item.waitingDays} days in queue`,
+      detail: `${item.approver} · ${item.waitingDays} ${item.waitingDays === 1 ? "day" : "days"} in queue`,
     });
   }
   for (const p of horizon.waitingInternal) {
@@ -366,7 +366,7 @@ function Home() {
         {[
           [horizon.urgent.length, "Urgent items", "portfolio", { tab: "risk" }],
           [pending.length, "Pending approvals", "approvals"],
-        [horizon.waitingCounterparty.length, "With counterparties", "work", { scope: "all", stage: "counterparty_review" }],
+          [horizon.waitingCounterparty.length, "With counterparties", "work", { scope: "all", stage: "counterparty_review" }],
           [renewals.length, "Open renewals", "obligations"],
         ].map(([value, title, view, params]) => (
           <button key={title} onClick={() => navigate(view, params)}>
