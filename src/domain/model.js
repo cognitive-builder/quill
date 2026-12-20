@@ -296,10 +296,6 @@ export async function complete(
   }
 }
 
-function snippet(quote) {
-  return quote.length > 220 ? `${quote.slice(0, 217).trimEnd()}…` : quote;
-}
-
 function firstPassTarget(data) {
   const blocked = new Set(
     (data?.regex || [])
@@ -524,7 +520,7 @@ export function fakeProvider({ mode = "cite", delayMs = 0 } = {}) {
       if (mode === "empty") return { answer: "No citation.", citations: [] };
       if (mode === "schema") return { text: "unstructured" };
       return {
-        answer: `The accepted contract language states: “${snippet(span.quote)}”`,
+        answer: span.quote,
         citations: [
           {
             clauseId: span.clauseId,

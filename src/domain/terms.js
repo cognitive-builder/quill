@@ -64,21 +64,43 @@ export function contractDates(rows, variables = {}) {
 }
 
 const automatic =
-  /\b(?:automatically (?:be )?renew(?:s|ed)?|renew(?:s|ed)? automatically|auto[- ‐‑–]?renew(?:s|ed|al)?|automatic renewal|renew(?:s)? for successive)\b/i;
+  /\b(?:automatically (?:be )?renew(?:s|ed)?|renew(?:s|ed)? automatically|auto[- ‐‑–]?renew(?:s|ed|al)?|automatic renewal|renewal is automatic|renew(?:s)? for successive)\b/i;
 const negative =
-  /\b(?:not|never|no|without|cannot|doesn['’]t|won['’]t|isn['’]t)\s+(?:be )?(?:automatically (?:be )?renew(?:ed)?|renew automatically|auto[- ‐‑–]?renew(?:al)?|automatic renewal|renew for successive)\b|\b(?:automatic renewal|auto[- ‐‑–]?renewal) (?:is |shall be )?(?:not permitted|prohibited|disabled|excluded|does not apply)\b/i;
+  /\b(?:not|never|no|without|cannot|doesn['’]t|won['’]t|isn['’]t)\s+(?:be )?(?:automatically (?:be )?renew(?:ed)?|renew automatically|auto[- ‐‑–]?renew(?:al)?|automatic renewal|renew for successive)\b|\b(?:automatic renewal|auto[- ‐‑–]?renewal) (?:is |shall be )?(?:not (?:permitted|allowed|enabled)|prohibited|disabled|excluded|does not apply)\b/i;
 const positive =
-  /\b(?:automatically (?:be )?renew(?:s|ed)?|renew(?:s|ed)? automatically|auto[- ‐‑–]?renew(?:s|ed)?|renew(?:s)? for successive|(?:automatic renewal|auto[- ‐‑–]?renewal) (?:applies|is required|is enabled))\b/i;
+  /\b(?:automatically (?:be )?renew(?:s|ed)?|renew(?:s|ed)? automatically|auto[- ‐‑–]?renew(?:s|ed)?|renewal is automatic|renew(?:s)? for successive|(?:automatic renewal|auto[- ‐‑–]?renewal) (?:applies|is required|is enabled))\b/i;
 const contingent =
   /\b(?:may|might|could|option(?:al)?|if|subject to|provided (?:that|both)|on condition|consent|mutual agreement|approval|only (?:on|with|upon)|example)\b/i;
 
+// Only answer a single, unqualified yes/no or enumeration question. A
+// question about dates, a named party or "X or Y" needs separate retrieval.
+export function automaticRenewalQuery(question) {
+  const query = question.toLowerCase().replace(/['’]t\b/g, "t").replace(/[-‐‑–]/g, " ");
+  if (!/\b(?:automatic(?:ally)? +renew\w*|renew\w* +automatically|auto *renew\w*)\b/.test(query)) return null;
+  const rest = query.replace(
+    /\b(?:please|list|show|me|find|which|what|are|the|all|of|our|my|this|these|ones?|do|does|will|would|that|is|have|has|with|contain|include|there|any|how|many|in|portfolio|workspace|contracts?|agreements?|documents?|deals?|provisions?|clauses?|terms?|auto|automatic|automatically|(?:auto)?renew(?:al|als|ed|ing|s)?|not|no|never|without|dont|doesnt|wont)\b/g,
+    "",
+  );
+  if (/[^\s?.!]/.test(rest)) return null;
+  const negatives = query.match(/\b(?:not|no|without|never|dont|doesnt|wont)\b/g) || [];
+  return negatives.length > 1 ? null : negatives.length === 0;
+}
+
 function polarity(row) {
   const text = row.body.replace(/\s+/g, " ");
-  if (!automatic.test(text)) return;
+  if (!automatic.test(text)) {
+    if (automatic.test(row.previous) && /\b(?:this|the (?:above|preceding)) (?:clause|provision|section|paragraph) (?:is|shall be) (?:hereby )?(?:deleted|superseded|removed|void)\b/i.test(text))
+      return null;
+    if (/\brenewal (?:is subject to|requires|depends on|is conditional on)\b/i.test(text) &&
+        /\b(?:consent|approval|agreement|amendment)\b/i.test(text)) return null;
+    if (!row.question && !row.qualified && !contingent.test(text) &&
+        /\b(?:agreement|contract|term) (?:will|shall|does) not renew(?:\s*$| (?:at|after|upon) )/i.test(text)) return false;
+    return;
+  }
   // Opt-out exceptions don't negate automatic renewal. A consent condition
   // or conflicting statement, on the other hand, needs a human reading.
   if (row.question || row.qualified || contingent.test(text)) return null;
-  if (negative.test(text)) return automatic.test(text.replace(negative, "")) ? null : false;
+  if (negative.test(text)) return automatic.test(text.replace(negative, "")) || /\b(?:unless|except)\b/i.test(text) ? null : false;
   if (/\b(?:not|without|never|no|cannot|would|whether|prohibit\w*)\b/i.test(text.split(/\bunless\b/i)[0]))
     return null;
   return positive.test(text) ? true : null;
@@ -123,6 +145,8 @@ export function renewalTerms(rows) {
   return {
     autoRenew: unique(decisions.map((d) => d.value)),
     citation: decisions[0]?.citation ?? null,
+    citations: decisions.map((d) => d.citation),
+    conflicting: decisions.some((d) => d.value === true) && decisions.some((d) => d.value === false),
     noticeDays: unique(notices.map((n) => n.value)),
     noticeCitation: notices[0]?.citation ?? null,
   };

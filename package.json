@@ -11,6 +11,7 @@
     "cert": "office-addin-dev-certs install",
     "e2e": "node tests/e2e.js",
     "check:word": "tsc --allowJs --checkJs --noEmit --target es2022 --module nodenext --skipLibCheck --strict false --types office-js src/word/word.js",
+    "check:openai": "node scripts/check-openai.js",
     "proof": "node scripts/proof.js",
     "eval": "node quill-eval/run.js",
     "mcp": "node src/server/mcp.js"

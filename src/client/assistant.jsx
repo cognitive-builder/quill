@@ -36,7 +36,7 @@ const scopes = {
   clause: [
     "Clause",
     TextSelect,
-    "Explain this clause in plain language.",
+    "Show the accepted wording of this clause.",
     "Who is responsible for what?",
     "What deadlines apply here?",
   ],
@@ -56,7 +56,7 @@ const scopes = {
   ],
 };
 const promptIcons = [ListChecks, Scale, CalendarClock];
-const sources = { ai: "Provider", local: "Local", fallback: "Local fallback", fake: "Test provider" };
+const sources = { ai: "Provider-ranked evidence", local: "Local", fallback: "Local fallback", fake: "Test provider" };
 const usableClause = (c) => c?.kind === "p" && !c.pendingInsert && c.text.trim();
 
 function useResource(url) {
@@ -241,7 +241,7 @@ function Evidence({ item, number }) {
           <ArrowUpRight />
         </span>
         <small>
-          Accepted text{item.revision && ` · v${item.revision}`}
+          Accepted text{item.excerpt && " · Excerpt"}{item.revision && ` · v${item.revision}`}
           {stale && ` · Now v${doc.revision}. Ask again to refresh.`}
         </small>
         <span className="aqQuote">{item.quote}</span>
@@ -261,9 +261,14 @@ function Evidence({ item, number }) {
 }
 
 function Turn({ turn, latest, go }) {
-  const { doc } = useDesk();
+  const { doc, role, show } = useDesk();
   const { scope, docId, question, message, evidence = [], source } = turn;
   const title = evidence.find((e) => e.docId === docId)?.title || (docId === doc.id ? doc.title : docId);
+  const [first] = evidence;
+  const canDraft = latest && (role === "owner" || role === "reviewer") &&
+    (scope === "document" || scope === "clause") && evidence.length === 1 &&
+    first.docId === doc.id && first.revision === doc.revision && !first.excerpt &&
+    doc.clauses.some((c) => usableClause(c) && c.id === first.clauseId && c.text === first.quote);
   return (
     <div className="aqTurn">
       <small>
@@ -280,6 +285,11 @@ function Turn({ turn, latest, go }) {
       ))}
       {latest && (
         <div className="aqActions">
+          {canDraft && (
+            <button onClick={() => show({ type: "comment", clauseId: first.clauseId, assistantSource: first })}>
+              <MessageSquare /> Draft internal comment
+            </button>
+          )}
           {scope !== "portfolio" && (
             <button onClick={() => go("approvals", { id: docId, tab: "approvals" })}>
               <CheckCheck /> View approvals

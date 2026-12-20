@@ -146,7 +146,7 @@ export async function assistant({ store, actor, body, provider, timeoutMs, secre
 
   const local = localAnswer({ doc, docs, clause, file, question, history });
   let result = local;
-  if (local.evidence.length && store.aiEnabled() && provider?.complete) {
+  if (!local.structured && local.evidence.length && store.aiEnabled() && provider?.complete) {
     result = await citedAnswer(local, { provider, timeoutMs, secrets, question, scope, history });
     // Do not catch authorization or concurrency errors as provider failures.
     const current = await authorize();
@@ -156,8 +156,21 @@ export async function assistant({ store, actor, body, provider, timeoutMs, secre
       401,
     );
     checkCurrentSources(store, docId, revision, local.evidence);
+    if (docs) {
+      // Portfolio counts and rankings also depend on contracts that didn't
+      // match. Recheck the scanned population, not only the displayed quotes.
+      const currentDocs = portfolioDocuments(store);
+      check(currentDocs.size === docs.size && [...docs].every(([id, original]) =>
+        currentDocs.has(id) && currentDocs.get(id).revision === original.revision),
+        "The portfolio changed. Ask again using the latest contracts.", 409);
+    }
     rows = store.readCollection("assistant", []);
-    if (thread) thread = findThread(store, rows, owner, threadId);
+    if (thread) {
+      const currentThread = findThread(store, rows, owner, threadId);
+      check(currentThread.updatedAt === thread.updatedAt && currentThread.turns.length === thread.turns.length,
+        "This conversation changed. Refresh and ask again.", 409);
+      thread = currentThread;
+    }
     if (!store.aiEnabled()) result = local;
     rememberUsage(actor, "AI Ask Quill", docId, ASSISTANT_VERSION);
   }
@@ -168,8 +181,9 @@ export async function assistant({ store, actor, body, provider, timeoutMs, secre
     ...(clause && { clauseId }),
     ...(file && { attachmentId }),
     ...result,
-    // Even an uncited model input can influence the answer. Keep its access dependency private.
-    contextDocIds: result.generated ? local.evidence.map((item) => item.docId) : [],
+    // Even a non-match contributes to the denominator. Hide the whole
+    // conversation if access to one of those contracts is revoked.
+    contextDocIds: result.coverage ? [...docs.keys()] : [],
   };
   const turns = [...(thread?.turns || []), turn].slice(-MAX_TURNS);
   const next = {

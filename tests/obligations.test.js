@@ -147,6 +147,10 @@ test("conflicting or missing renewal facts are flagged, never converted into def
     lead + clause.replace("Automatically", "Subject to mutual consent, automatically"),
     lead + "It automatically renews provided that both parties agree. Renewal requires 30 days’ notice.",
     lead + "It automatically renews only with prior written consent unless terminated on 30 days’ notice.",
+    lead + clause + " This clause is deleted in its entirety.",
+    lead + clause + " Renewal requires separate written approval.",
+    lead + "The agreement does not auto-renew, but renewal is automatic after year 3.",
+    lead + "The agreement does not renew automatically unless directed.",
   ]) {
     const [item] = extractObligations(renewal(text));
     assert.equal(item.needsReview, true, text);

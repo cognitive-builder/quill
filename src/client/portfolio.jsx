@@ -47,7 +47,7 @@ function OpenContract({ contract }) {
       className="outline"
       style={{ padding: "4px 9px", fontSize: 12 }}
       aria-label={`Open ${contractLabel(contract)}`}
-      onClick={() => openDoc(contract.docId)}
+      onClick={() => openDoc(contract.docId, contract.clauseId && contract.quote ? contract : undefined)}
     >
       Open <ArrowUpRight size={13} />
     </button>
@@ -102,10 +102,12 @@ function MorningBrief({ urgent }) {
 }
 
 function CitationLinks({ citations = [] }) {
-  const contracts = new Map(citations.map((c) => [c.docId, c]));
-  return [...contracts.values()].map((contract) => (
-    <div className="clmFeedRow" key={contract.docId}>
-      <span>{contractLabel(contract)}</span>
+  return citations.map((contract) => (
+    <div className="clmFeedRow" key={[contract.docId, contract.clauseId, contract.start].join(":")}>
+      <span className="pfSummary">
+        <strong>{contractLabel(contract)}</strong>
+        <span className="clmSub">{contract.excerpt && "Excerpt · "}{contract.quote}</span>
+      </span>
       <OpenContract contract={contract} />
     </div>
   ));
@@ -901,7 +903,7 @@ export default function PortfolioPage() {
                     aria-label="Ask a portfolio question"
                     value={qaQ}
                     onChange={(e) => setQaQ(e.target.value)}
-                    placeholder="Which contracts auto-renew or specify Delaware law?"
+                    placeholder="Which contracts renew automatically?"
                   />
                   <button className="outline" disabled={busy || !qaQ.trim()}>Ask Portfolio</button>
                 </div>

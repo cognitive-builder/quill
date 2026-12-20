@@ -114,3 +114,37 @@ test("the board, lifecycle and BU SLA agree for every routed demo step; re-extra
   assert.equal(roi.playbookAdherence.totalClausesEvaluated, dashboard.total);
   assert.equal(roi.playbookAdherence.withinPlaybookClauses, dashboard.within);
 });
+
+test("Ask Quill, Portfolio and Deal Desk find exactly the same 13 renewals out of 22", async (t) => {
+  const call = await setup(t);
+  const question = "Which contracts renew automatically?";
+  const docId = "demo-insights";
+  const ask = async (scope, question) => (await call("assistant", { type: "ask", scope, docId, question })).threads[0].turns[0];
+  const portfolio = await call("portfolio/qa", { question });
+  const assistant = await ask("portfolio", question);
+  const copilot = await call("copilot", { docId, question });
+  const expected = [
+    "demo-archive", "demo-compute", "demo-continuity", "demo-exam-hosting", "demo-insights", "demo-item-bank",
+    "demo-kit-delivery", "demo-overflow", "demo-recruiting", "demo-speech-corpus", "demo-storage", "demo-voice", "sample",
+  ];
+  for (const rows of [portfolio.citations, assistant.evidence, copilot.citations]) {
+    assert.deepEqual(rows.map((item) => item.docId).sort(), expected);
+    for (const span of rows) {
+      const { clauses } = await call(`doc?id=${span.docId}`);
+      const text = clauses.find((c) => c.id === span.clauseId).text;
+      assert.equal(text.slice(span.start, span.end), span.quote);
+      assert.doesNotMatch(span.quote, /not automatically renew/i);
+    }
+  }
+  const others = await ask("portfolio", "Which contracts do not auto-renew?");
+  assert.equal(others.coverage.matchedDocs, 9);
+  assert.equal(others.evidence.some((e) => expected.includes(e.docId)), false);
+  const page = await call("portfolio/qa", { question, limit: 3 });
+  assert.equal(page.matchedDocs, 13);
+  assert.equal(page.scannedDocs, 22);
+  assert.equal(page.citations.length, 3);
+  assert.match(page.answer, /Showing 3 of 13/);
+  const value = await ask("document", "What is the total contract value?");
+  assert.match(value.message, /USD 2,400,000/);
+  assert.match(value.evidence[0].quote, /Fees for the initial term total USD 2,400,000/);
+});

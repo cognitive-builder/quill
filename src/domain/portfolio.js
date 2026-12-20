@@ -4,6 +4,7 @@ import { extractDealMetrics, scoreDocumentRisk } from "./risk.js";
 import { hiddenRedlines } from "./rounds.js";
 import { starterMsa } from "./playbook.js";
 import { buildApproverBoard } from "./approvals.js";
+import { automaticRenewalQuery, renewalTerms, termStatements } from "./terms.js";
 
 function docRiskSummary(doc, playbook) {
   const pb = playbook || doc?.settings?.playbook || starterMsa();
@@ -301,42 +302,86 @@ export function searchRepository(docs = [], query = "", filters = {}) {
   };
 }
 
-export function answerPortfolioQuestion(docs = [], question = "", { limit = 6 } = {}) {
+function resultPage(question, docs, hits, limit, details = {}) {
+  const size = Number.isInteger(limit) && limit > 0 ? Math.min(100, limit) : 100;
+  const citations = hits.slice(0, size).map(({ score, matchedCount, ...hit }) => hit);
+  const scannedDocs = docs.length;
+  const matchedDocs = hits.length;
+  const truncated = citations.length < matchedDocs;
+  const summary = details.mode === "automatic_renewal"
+    ? `${matchedDocs} of ${scannedDocs} accessible contracts ${details.positive ? "provide for automatic renewal" : "explicitly rule out automatic renewal"}. ` +
+      `${details.oppositeDocs} state the opposite; ${details.unresolvedDocs} need review (including ${details.conflictingDocs} with conflicting language).`
+    : `Text matches in ${matchedDocs} of ${scannedDocs} accessible contracts. Check the wording and exceptions; a text match alone does not establish a term.`;
+  return {
+    question, mode: "text", ...details, scannedDocs, matchedDocs, truncated, citations,
+    answer: `${summary}${truncated ? ` Showing ${citations.length} of ${matchedDocs} matches.` : ""}`,
+  };
+}
+
+function provisionWord(word) {
+  if (/^(?:payments?|pays?|paid|payable|invoices?|invoicing)$/.test(word)) return "pay";
+  if (/^(?:renew(?:al|als|s|ing|ed)?|autorenew(?:al|s)?)$/.test(word)) return "renew";
+  if (/^(?:caps?|capped|limits?|limited|exceed)$/.test(word)) return "cap";
+  return word;
+}
+
+export function answerPortfolioQuestion(docs = [], question = "", { limit } = {}) {
+  const positive = automaticRenewalQuery(question);
+  const hits = [];
+  if (positive != null) {
+    let oppositeDocs = 0, unresolvedDocs = 0, conflictingDocs = 0;
+    for (const doc of docs) {
+      const terms = renewalTerms(termStatements(doc));
+      if (terms.autoRenew == null) {
+        unresolvedDocs++;
+        if (terms.conflicting) conflictingDocs++;
+      } else if (terms.autoRenew !== positive) oppositeDocs++;
+      else hits.push({ ...contractRef(doc), revision: doc.revision, ...terms.citation });
+    }
+    hits.sort((a, b) => a.title.localeCompare(b.title) || a.docId.localeCompare(b.docId));
+    return resultPage(question, docs, hits, limit, {
+      mode: "automatic_renewal", positive, oppositeDocs, unresolvedDocs, conflictingDocs,
+    });
+  }
   const stop = new Set([
     "what", "which", "where", "when", "who", "how", "does", "have", "with", "that", "this",
     "from", "into", "about", "there", "their", "across", "contracts", "contract", "agreements",
     "agreement", "show", "find", "list", "give", "tell", "our", "the", "and", "for", "are",
     "specify", "specifies", "contain", "contains", "include", "includes", "mention", "mentions",
+    "is", "it", "do", "has", "in", "of", "to", "portfolio", "workspace", "terms", "clauses",
   ]);
-  const tokens = tokenize(question).filter((t) => !stop.has(t));
+  const tokens = [...new Set(tokenize(question).filter((t) => !stop.has(t)).map(provisionWord))];
   if (!tokens.length) {
     return {
-      question,
+      ...resultPage(question, docs, [], limit),
       answer: "Please ask a specific question about contract provisions, renewals, liability caps, or governing law.",
-      citations: [],
-      matchedDocs: 0,
     };
   }
 
-  const hits = [];
   for (const doc of docs) {
     let best = null;
     for (const clause of doc.clauses || []) {
-      if (!clause?.text || clause.kind === "title") continue;
-      const lower = clause.text.toLowerCase();
-      const matched = tokens.filter((t) => lower.includes(t));
+      if (!clause?.text || clause.pendingInsert || (clause.kind && clause.kind !== "p")) continue;
+      const words = new Set(tokenize(clause.text).map(provisionWord));
+      const matched = tokens.filter((t) => words.has(t));
       if (!matched.length) continue;
       const score = matched.length + (matched.length === tokens.length ? 3 : 0);
       if (!best || score > best.score) {
-        const at = lower.indexOf(matched[0]);
-        const start = Math.max(0, at - 35);
-        const end = Math.min(clause.text.length, at + 165);
+        // Keep the complete provision whenever possible, not a fragment
+        // beginning in the middle of a negation or ending before an exception.
+        const at = clause.text.length > 4000
+          ? [...clause.text.matchAll(/[a-z0-9]{2,}/gi)].find((m) => matched.includes(provisionWord(m[0].toLowerCase())))?.index || 0
+          : 0;
+        const start = Math.max(0, at - 1500);
+        const end = Math.min(clause.text.length, start + 4000);
         best = {
           score,
           matchedCount: matched.length,
           docId: doc.id,
           title: doc.title || doc.matter || doc.id,
+          revision: doc.revision,
           clauseId: clause.id,
+          ...(end - start < clause.text.length && { excerpt: true }),
           start,
           end,
           quote: clause.text.slice(start, end),
@@ -354,25 +399,5 @@ export function answerPortfolioQuestion(docs = [], question = "", { limit = 6 } 
       : hits;
 
   filtered.sort((a, b) => b.score - a.score || a.docId.localeCompare(b.docId));
-  const citations = filtered.slice(0, limit).map(({ score, matchedCount, ...c }) => c);
-
-  if (!citations.length) {
-    return {
-      question,
-      answer: `No verified clauses across ${docs.length} workspace contract(s) matched "${question}".`,
-      citations: [],
-      matchedDocs: 0,
-    };
-  }
-
-  const summaryLines = citations.map(
-    (c, i) => `${i + 1}. ${c.title} [${c.clauseId}]: "${c.quote.replace(/\s+/g, " ").trim()}"`,
-  );
-
-  return {
-    question,
-    answer: `Found ${citations.length} verified provision(s) across ${docs.length} workspace contract(s):\n${summaryLines.join("\n")}`,
-    citations,
-    matchedDocs: citations.length,
-  };
+  return resultPage(question, docs, filtered, limit);
 }

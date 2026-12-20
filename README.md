@@ -72,9 +72,13 @@ QUILL_DATA="$(mktemp -d)" QUILL_DEMO=1 PORT=4180 node server.js
 
 Open **Ask Quill** from the sidebar for the full conversation, or from the top bar / Review Desk for the assistant panel. Scope a question to a document, a clause or selection, the portfolio, or a linked project attachment. Open a citation to inspect its wording. Actions require an explicit click; asking a question does not edit a contract. History stores up to 20 conversations of 20 turns per protected account, including questions, answers and quoted sources. The unprotected demo has one shared history. Delete a conversation from history to remove it.
 
+For a single automatic-renewal question, Quill checks the accessible accepted text and separates affirmative, negative and unresolved terms. A document price answer uses the written price, not an internal override. Other portfolio queries are **text searches**, not legal conclusions. Counts cover the scanned population; at most 100 source links are returned. A provider can rank up to five retrieved passages but cannot replace their wording with a free-form assertion. Multiple relevant passages stay visible. Review conditions, amendments and exceptions in the original documents. For one current, complete contract paragraph, **Draft internal comment** opens an editable draft; posting requires confirmation.
+
 Set the two **server runtime secrets** `QUILL_AI_ENDPOINT` and `QUILL_AI_KEY`. For OpenAI the Chat Completions endpoint is `https://api.openai.com/v1/chat/completions`. No other secrets or key file are needed. Alternatively, `OPENAI_API_KEY` alone selects that fixed endpoint; it is never sent to a custom gateway. `QUILL_AI_MODEL` defaults to `gpt-5.4`. Grok Build injects runtime secrets into **new agents**; they do not transfer to a local Mac or a running agent. For local development `npm run demo` also accepts a private `.env.quill-ai` file, ignored by Git. Never put credentials in the client or in Git.
 
 Review the model and opt in as an owner from Ask Quill before using AI. “Configured” describes server configuration, not a successful provider call. Opt-in also applies to other AI-assisted features, including first pass. Only use material you are authorized to share with that provider. Without credentials or consent, local retrieval remains available.
+
+`npm run check:openai` is a separate **opt-in, billable** connectivity check. It sends one synthetic invoice provision to the fixed OpenAI endpoint using the same server keys or local `.env.quill-ai` as `npm run demo`. It reads no workspace data, changes no settings and fails if unconfigured, if the response drops the exception, or if Quill falls back locally. It is not run by `npm test` or CI.
 
 **Protected workspace** (optional):
 
@@ -158,7 +162,7 @@ npm run e2e
 
 - `npm run e2e` creates fresh local test reviews (`CHROME`, `QUILL_URL` optional). `WORD_CHECK=1` adds an HTTPS pane check with Office.js outside Word.
 - `npm run proof` (Python 3.9+) runs the offline `quill-proof/` facilitator kit against temporary outputs. The kit is never hosted by the server. See `quill-proof/README.md`.
-- `npm run eval` scores frozen fixtures for citation validity, occupancy, and abstention with the fake provider. It prints counts only. See `quill-eval/README.md`.
+- `npm run eval` checks citation validity, occupancy, abstention, meaning and portfolio coverage offline. See `quill-eval/README.md`.
 
 Verified on Linux for two-browser collaboration, scoped rules, conflict and role guards, returned rounds, DOCX package checks, compact panes, Office.js load, and shared HTTPS/HTTP state. The development manifest passed Microsoft’s validator. Office unit tests use an API double, not a live Word host. No Windows / macOS / Word-on-the-web user study, assistive-technology study, or counsel-scored benchmark is claimed here.
 

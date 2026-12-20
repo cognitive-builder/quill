@@ -95,6 +95,11 @@ export function formatReport(score) {
     `  expected ${score.abstention.expected}`,
     `  held ${score.abstention.held}`,
     `  missed ${score.abstention.missed}`,
+    ...(score.meaning ? [
+      "", "Meaning and coverage",
+      `  checked ${score.meaning.checked}`,
+      `  failed ${score.meaning.failed.length}`,
+    ] : []),
   ].join("\n");
 }
 
@@ -105,6 +110,7 @@ export function scoreHeld(score) {
     score.occupancy.runs > 0 &&
     score.occupancy.violations === 0 &&
     score.abstention.expected > 0 &&
-    score.abstention.missed === 0
+    score.abstention.missed === 0 &&
+    (!score.meaning || (score.meaning.checked > 0 && score.meaning.failed.length === 0))
   );
 }

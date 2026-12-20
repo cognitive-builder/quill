@@ -1,3 +1,6 @@
+import { extractDealMetrics } from "./risk.js";
+import { automaticRenewalQuery, renewalTerms, termStatements } from "./terms.js";
+
 // Only use the underlying paragraph text. A proposal or tracked edit is not
 // part of that text until accepted, even when it is visible in the editor.
 export function detectParties(doc) {
@@ -137,7 +140,8 @@ const topics = [
 function paragraphs(doc) {
   let heading = "";
   const sources = [];
-  doc.clauses.forEach(({ kind, id, text }, index) => {
+  doc.clauses.forEach(({ kind, id, text, pendingInsert }, index) => {
+    if (pendingInsert) return;
     if (kind === "heading") heading = text;
     else if (kind !== "title" && text.trim())
       sources.push({
@@ -239,11 +243,6 @@ const adviceAsk =
   /\b(?:should (?:we|i|you|the client|counsel)|would you recommend|do you recommend|give me (?:a |your )?(?:recommendation|opinion)|what should|counsel should|okay for us|ok for us|live with|acceptable|recommend(?:ed|ation|s)?|sign this|accept this|reject this|compare to other)\b/i;
 const recommendation =
   /\b(?:you should|i recommend|we recommend|i advise|i suggest|should accept|should reject|ought to accept|do not accept|don't accept|do not reject|don't reject|accept this|reject this|accept the|reject the|this cap is acceptable|ok to accept|okay to accept|should be accepted|should agree|sign as-is|counsel should|i'd reject|i would reject|we should|yes,? accept|accept it)\b/i;
-const writtenNumbers =
-  "zero one two three four five six seven eight nine ten eleven twelve thirteen fourteen fifteen sixteen seventeen eighteen nineteen twenty thirty forty fifty sixty seventy eighty ninety".split(
-    " ",
-  );
-
 export function adviceQuestion(input) {
   const text = String(input || "");
   return advice.test(text) || adviceAsk.test(text);
@@ -269,35 +268,23 @@ export function claimedAdvice(source, value) {
   return recommendation.test(text) && !recommendation.test(String(source || ""));
 }
 
-function numbersIn(value) {
-  const text = String(value || "").toLowerCase();
-  const found = new Set(text.match(/\d+/g) || []);
-  for (const word of writtenNumbers) {
-    if (new RegExp(`\\b${word}\\b`, "i").test(text)) found.add(word);
-  }
-  return found;
-}
-
-export function groundedAnswer(answer, evidence = []) {
-  const cited = evidence.map((item) => item.quote || "").join("\n");
-  if (!String(answer || "").trim() || !cited.trim()) return false;
-  if (claimedAdvice(cited, answer)) return false;
-  const allowed = numbersIn(cited);
-  for (const token of numbersIn(answer)) {
-    if (!allowed.has(token) && !cited.toLowerCase().includes(token)) return false;
-  }
-  const tokens = (String(answer).toLowerCase().match(/[\p{L}\d]+/gu) || []).filter(
-    (word) => word.length > 2 && !stop.has(word),
+// A provider can rank retrieved evidence, not assert a conclusion. Validate
+// the entire span (including qualifiers), and render from the source. Even a
+// verbatim substring can say the opposite of the paragraph it came from.
+export function selectedSpan(output, spans) {
+  const { answer, citations } = output || {};
+  if (typeof answer !== "string" || !answer.trim() || !Array.isArray(citations) || citations.length !== 1) return -1;
+  const [citation] = citations;
+  return spans.findIndex((span) =>
+    span.clauseId === citation?.clauseId && span.start === citation.start && span.end === citation.end &&
+    span.quote === citation.quote && span.quote.trim() === answer.trim(),
   );
-  if (!tokens.length) return false;
-  const citedTokens = new Set(cited.toLowerCase().match(/[\p{L}\d]+/gu) || []);
-  return tokens.some((word) => citedTokens.has(word));
 }
 
 export function locateCitation(doc, citation) {
   const index = doc.clauses.findIndex((clause) => clause.id === citation?.clauseId);
   const clause = doc.clauses[index];
-  if (!clause || clause.kind === "heading" || clause.kind === "title" || !clause.text?.trim()) return null;
+  if (!clause || clause.pendingInsert || clause.kind === "heading" || clause.kind === "title" || !clause.text?.trim()) return null;
   const start = citation.start;
   const end = citation.end;
   if (!Number.isInteger(start) || !Number.isInteger(end) || start < 0 || end > clause.text.length || start >= end)
@@ -343,6 +330,31 @@ export function answerQuestion(doc, input) {
       evidence: [],
     };
   const sources = paragraphs(doc);
+  if (automaticRenewalQuery(question) != null) {
+    const { autoRenew, citations, conflicting } = renewalTerms(termStatements(doc));
+    const relevant = new Set(citations.map((c) => c.clauseId));
+    const evidence = sources.filter((s) => relevant.has(s.clauseId));
+    const message = conflicting
+      ? "The accepted provisions conflict about automatic renewal. Review them together before relying on either."
+      : autoRenew == null
+        ? "I couldn't establish whether renewal is automatic. Check for conditions or missing terms."
+        : autoRenew
+          ? "The accepted text provides for automatic renewal. Check the cited language for opt-out requirements."
+          : "The accepted text rules out automatic renewal.";
+    return { message, evidence, structured: true };
+  }
+  if (/\b(?:(?:contract|deal|agreement|order) (?:value|price|amount)|total (?:contract )?(?:fees?|amount|price|value))\b/i.test(question)) {
+    // A metadata override can drive routing but is not evidence of the
+    // contract's wording. Never present a standalone fee as a computed total.
+    const { contractValueCitation } = extractDealMetrics({ clauses: doc.clauses });
+    const evidence = sources.filter((s) => s.clauseId === contractValueCitation?.clauseId);
+    return {
+      message: evidence.length
+        ? `The stated price is ${contractValueCitation.quote}. Check the cited term and billing period; no additional periods or line items are assumed.`
+        : "I couldn't verify a single price from the accepted text. Check the fee schedule for separate amounts or missing terms.",
+      evidence, structured: true,
+    };
+  }
   if (/\b(?:summar\w*|overview|brief|key terms|obligations)\b/i.test(question))
     return summary(doc, question, sources);
   const intents = topics.filter(({ question: pattern }) => pattern.test(question));
@@ -376,28 +388,23 @@ function localResult(result, source = "local") {
 
 export async function assistBrief(doc, input, { enabled = false, complete } = {}) {
   const local = answerQuestion(doc, input);
-  if (adviceQuestion(input) || !enabled || !complete || !local.evidence.length) return localResult(local);
+  if (local.structured || adviceQuestion(input) || !enabled || !complete || !local.evidence.length) return localResult(local);
   try {
+    const spans = local.evidence.slice(0, 5).map(({ clauseId, heading, paragraph, quote, start, end }) => ({
+      clauseId, heading, paragraph, quote, start, end,
+    }));
     const output = await complete({
       question: input.trim(),
       party: doc.settings?.party || "Client",
-      spans: local.evidence.map(({ clauseId, heading, paragraph, quote, start, end }) => ({
-        clauseId,
-        heading,
-        paragraph,
-        quote,
-        start,
-        end,
-      })),
+      spans,
     });
-    const evidence = validateCitations(
-      doc,
-      output?.citations,
-      local.evidence.map((item) => item.clauseId),
-    );
-    if (!evidence.length || !groundedAnswer(output?.answer, evidence)) return localResult(local, "fallback");
+    const index = selectedSpan(output, spans);
+    if (index < 0 || !local.evidence.every((item) => locateCitation(doc, item))) return localResult(local, "fallback");
+    const evidence = [local.evidence[index], ...local.evidence.filter((_, i) => i !== index)];
     return {
-      message: output.answer.trim(),
+      message: evidence.length === 1
+        ? `The accepted contract language states: “${evidence[0].quote}”`
+        : "Several provisions may qualify or conflict with one another. Review the cited wording together.",
       evidence,
       source: "ai",
       generated: true,

@@ -24,7 +24,12 @@ import { Issue, Rules, Rename } from "./issues.jsx";
 function Write({ comment }) {
   const { doc, modal, act, setTab, filterBy, focus, setDrawer } = useDesk();
   const c = doc.clauses.find((c) => c.id === modal.clauseId);
-  const [value, set] = useState(comment ? "" : (modal.change?.after ?? c?.text ?? ""));
+  const source = comment && modal.assistantSource;
+  const [value, set] = useState(
+    source
+      ? `Please review this wording and confirm whether any exceptions apply:\n“${source.quote}”`
+      : comment ? "" : (modal.change?.after ?? c?.text ?? ""),
+  );
   const [audience, setAudience] = useState("internal");
   const [style, setStyle] = useState("internal");
   const [reason, why] = useState(modal.change?.reason || "");
@@ -39,8 +44,11 @@ function Write({ comment }) {
   const [revision] = useState(doc.revision);
   const [base] = useState(c?.text);
   const live = doc.changes.find((v) => v.clauseId === c?.id && ["tracked", "proposed"].includes(v.status));
-  const changed = !comment && revision !== doc.revision;
+  const changed = source
+    ? source.revision !== doc.revision || source.docId !== doc.id || source.quote !== c?.text
+    : !comment && revision !== doc.revision;
   const safe =
+    !comment &&
     changed &&
     base === c?.text &&
     (!modal.change || live) &&
@@ -60,9 +68,10 @@ function Write({ comment }) {
       await act({
         ...action,
         clauseId: c.id,
+        ...(source && { expectedRevision: source.revision }),
         ...(!comment && { expectedRevision: safe ? doc.revision : revision }),
         ...(competing && { alternative: true, base, baseRevision: revision }),
-      })
+      }, source ? "Internal comment posted" : undefined)
     ) {
       setTab(comment ? "Comments" : "Suggestions");
       filterBy("All priorities");
@@ -76,7 +85,10 @@ function Write({ comment }) {
       <form onSubmit={submit} className="form">
         <b>{headingFor(doc, c.id).text.slice(0, 65)}</b>
         <div className="quote">{comment ? c.text : <Diff before={c.text} after={value} />}</div>
-        {comment && (
+        {source && (
+          <p>Internal only · Review this draft before posting. It does not include your question or chat history.</p>
+        )}
+        {comment && !source && (
           <label>
             Comment style
             <select
@@ -120,7 +132,7 @@ function Write({ comment }) {
             </small>
           </label>
         )}
-        {comment && (
+        {comment && !source && (
           <label>
             Audience
             <select
@@ -196,7 +208,9 @@ function Write({ comment }) {
         )}
         {changed && (
           <div className="info" role="alert">
-            {competing ? (
+            {source ? (
+              "This review changed. Ask again to draft from the current source."
+            ) : competing ? (
               <>
                 <b>{live.author} also proposed wording</b>
                 <div className="quote">
@@ -213,8 +227,8 @@ function Write({ comment }) {
             )}
           </div>
         )}
-        <button className="primary" disabled={comment ? !value.trim() : value === c.text || blocked}>
-          {comment
+        <button className="primary" disabled={blocked || (comment ? !value.trim() : value === c.text)}>
+          {source ? "Post internal comment" : comment
             ? "Post comment"
             : competing
               ? "Keep both proposals"

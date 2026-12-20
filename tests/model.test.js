@@ -5,6 +5,7 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { once } from "node:events";
+import { checkOpenAI } from "../scripts/check-openai.js";
 import { sample } from "../src/domain/review.js";
 import { create } from "../src/server/state.js";
 import { Workspace } from "../src/server/access.js";
@@ -16,6 +17,7 @@ import {
   DEFAULT_AI_TIMEOUT_MS,
   fakeProvider,
   httpProvider,
+  OPENAI_ENDPOINT,
   redact,
   resolveProvider,
   supportsTemperature,
@@ -24,6 +26,31 @@ import {
 import { briefSystem, PROMPT_VERSION } from "../src/domain/prompts.js";
 
 const doc = { ...sample(), revision: 4 };
+
+test("OpenAI check requires an exact synthetic response; configuration, substitutes and fallback never count", async () => {
+  for (const provider of [null, fakeProvider(), httpProvider({ endpoint: "https://example.test" })])
+    await assert.rejects(checkOpenAI(provider), /No request sent/);
+  let count = 0;
+  const provider = httpProvider({
+    endpoint: OPENAI_ENDPOINT,
+    key: "fixture-only",
+    model: DEFAULT_AI_MODEL,
+    async fetchImpl(url, request) {
+      assert.equal(url, OPENAI_ENDPOINT);
+      const input = JSON.parse(JSON.parse(request.body).messages[1].content);
+      assert.deepEqual(input.history, []);
+      assert.equal(input.spans.length, 1);
+      const span = input.spans[0];
+      assert.equal(span.title, "Example only");
+      const answer = ++count === 1 ? span.quote : "Supplier must pay all taxes.";
+      const content = JSON.stringify({ answer, citations: [span] });
+      return Response.json({ choices: [{ message: { content } }] });
+    },
+  });
+  await checkOpenAI(provider);
+  await assert.rejects(checkOpenAI(provider), /not a successful check/);
+  assert.equal(count, 2);
+});
 
 test("schema validation accepts cited JSON and rejects unstructured output", () => {
   const span = {
