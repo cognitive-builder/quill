@@ -23,7 +23,9 @@ export async function meaningChecks() {
   ].map((doc) => [doc.id, doc]));
   for (const [question, expected] of [
     ["Which contracts auto-renew?", 8],
+    ["Which contracts renew?", 8],
     ["Which contracts do not renew automatically?", 1],
+    ["Which contracts do not renew?", 1],
   ]) {
     const result = localAnswer({ doc: docs.get("no"), docs, question });
     record(question, result.coverage?.matchedDocs === expected && result.evidence.length === expected &&
@@ -35,6 +37,8 @@ export async function meaningChecks() {
         : docId === "no" && quote.includes("not renew automatically")));
   }
   const conflict = localAnswer({ doc: docs.get("disputed"), question: "Does this contract renew automatically?" });
+  const nearbyConflict = localAnswer({ doc: docs.get("disputed"), question: "Is renewal automatic?" });
+  record("nearby renewal question keeps both conflicting terms", /conflict/i.test(nearbyConflict.message) && nearbyConflict.evidence.length === 2);
   record("retain both contradictory terms", /conflict/i.test(conflict.message) && conflict.evidence.length === 2);
   const price = localAnswer({
     doc: contract("price", "Supplier must maintain insurance of $5,000,000.", "Fees for the initial term total $50,000."),

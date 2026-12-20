@@ -142,6 +142,18 @@ test("Ask Quill, Portfolio and Deal Desk find exactly the same 13 renewals out o
   }
   const external = await call("copilot", { docId, question, audience: "external" });
   assert.doesNotMatch(JSON.stringify(external), /pendingStatus|Not accepted|oppositeCitations/);
+  const nearby = await ask("portfolio", "Which contracts renew?");
+  assert.equal(nearby.coverage.mode, "automatic_renewal");
+  assert.deepEqual(nearby.evidence.map((item) => item.docId).sort(), expected);
+  assert.equal(nearby.evidence.some((item) => /shall not automatically renew/i.test(item.quote)), false);
+  const nearbyNo = await ask("portfolio", "Which contracts do not renew?");
+  assert.equal(nearbyNo.coverage.matchedDocs, 9);
+  assert.equal(nearbyNo.evidence.some((item) => expected.includes(item.docId)), false);
+  const voiceRenewal = await ask("document", "Is renewal automatic?");
+  assert.match(voiceRenewal.message, /automatic renewal/);
+  assert.deepEqual(voiceRenewal.evidence.map((item) => item.clauseId), ["term"]);
+  assert.match(voiceRenewal.evidence[0].quote, /ninety \(90\) days/);
+  assert.doesNotMatch(voiceRenewal.evidence[0].quote, /thirty \(30\)/);
   const others = await ask("portfolio", "Which contracts do not auto-renew?");
   assert.equal(others.coverage.matchedDocs, 9);
   assert.equal(others.evidence.some((e) => expected.includes(e.docId)), false);

@@ -76,7 +76,12 @@ const contingent =
 // question about dates, a named party or "X or Y" needs separate retrieval.
 export function automaticRenewalQuery(question) {
   const query = question.toLowerCase().replace(/['’]t\b/g, "t").replace(/[-‐‑–]/g, " ");
-  if (!/\b(?:automatic(?:ally)? +renew\w*|renew\w* +automatically|auto *renew\w*)\b/.test(query)) return null;
+  const automatic = /\b(?:automatic(?:ally)? +renew\w*|renew\w* +automatically|auto *renew\w*|automatic +renewal|renewal +(?:is|be) +automatic)\b/.test(query);
+  const renewal = automatic || /\b(?:renew|renews|renewed|renewing|renewal)\b/.test(query);
+  if (!renewal) return null;
+  // Clause, notice and "mention" questions ask for wording, not a yes/no renewal population.
+  if (!automatic && /\b(?:terms?|clauses?|provisions?|notice|notices|deadline|deadlines|days?|mention\w*|search|wording)\b/.test(query))
+    return null;
   const rest = query.replace(
     /\b(?:please|list|show|me|find|which|what|are|the|all|of|our|my|this|these|ones?|do|does|will|would|that|is|have|has|with|contain|include|there|any|how|many|in|portfolio|workspace|contracts?|agreements?|documents?|deals?|provisions?|clauses?|terms?|auto|automatic|automatically|(?:auto)?renew(?:al|als|ed|ing|s)?|not|no|never|without|dont|doesnt|wont)\b/g,
     "",
