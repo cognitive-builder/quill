@@ -7,8 +7,9 @@ import path from "node:path";
 import { createCipheriv, createDecipheriv, randomBytes, randomUUID } from "node:crypto";
 
 export class LocalDurableRuntime {
-  constructor({ journalFile = null, cipherKey = null, aad = "quill-workflow-journal", now = () => new Date().toISOString() } = {}) {
-    this.kind = "local";
+  constructor({ journalFile = null, journal = null, cipherKey = null, aad = "quill-workflow-journal", now = () => new Date().toISOString() } = {}) {
+    this.kind = journal ? "postgres" : "local";
+    this.journal = journal;
     this.journalFile = journalFile;
     this.cipherKey = cipherKey ? Buffer.from(cipherKey) : null;
     this.aad = Buffer.from(String(aad || "quill-workflow-journal"), "utf8");
@@ -16,6 +17,7 @@ export class LocalDurableRuntime {
     this.workflows = new Map();
     this.idempotencyIndex = new Map();
     this.handlers = new Map();
+    if (journal) for (const event of journal.events) this._apply(event);
     if (journalFile) this._replay();
   }
 
@@ -48,6 +50,7 @@ export class LocalDurableRuntime {
   }
 
   _append(event) {
+    if (this.journal) return this.journal.append(event);
     if (!this.journalFile) return;
     fs.mkdirSync(path.dirname(this.journalFile), { recursive: true });
     fs.appendFileSync(this.journalFile, `${this._encodeLine(event)}\n`, { encoding: "utf8", mode: 0o600 });
@@ -305,8 +308,8 @@ export class LocalDurableRuntime {
 
   info() {
     return {
-      kind: "local",
-      durable: Boolean(this.journalFile),
+      kind: this.kind,
+      durable: Boolean(this.journalFile || this.journal),
       journalFile: this.journalFile ? path.basename(this.journalFile) : null,
       workflowCount: this.workflows.size,
       runningCount: [...this.workflows.values()].filter((w) => w.status === "running").length,

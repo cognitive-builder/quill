@@ -123,19 +123,25 @@ export class Workspace {
     return workspace;
   }
 
-  constructor({ folder, protectedMode = false, keyFile, now = Date.now }, initialOwner) {
+  constructor({ folder, protectedMode = false, keyFile, now = Date.now, databaseUrl }, initialOwner) {
     this.now = now;
     this.protectedMode = protectedMode;
     fs.mkdirSync(folder, { recursive: true, mode: 0o700 });
     this.folder = fs.realpathSync(folder);
     check(!inside(path.resolve("dist"), this.folder), "Keep workspace data outside dist.");
+    const postgres = path.join(this.folder, ".quill-postgres");
+    const migrated = fs.existsSync(postgres);
+    check(
+      databaseUrl || !(migrated || fs.existsSync(postgres + ".pending")),
+      "This workspace uses PostgreSQL. Set QUILL_DATABASE_URL before opening it.",
+    );
     const marker = path.join(this.folder, "workspace.id");
     if (!protectedMode) {
       check(
         !fs.existsSync(marker) && !fs.existsSync(path.join(this.folder, "access.enc")),
         "Protected workspace. Restart with --protected.",
       );
-      this.ai = this.readAiFile();
+      if (!migrated) this.ai = this.readAiFile();
       return;
     }
     if (initialOwner) {
@@ -153,12 +159,11 @@ export class Workspace {
       this.id = fs.readFileSync(marker, "utf8");
       check(/^[a-f0-9-]{36}$/.test(this.id), "Invalid workspace ID.");
       this.key = fs.readFileSync(keyPath(this.folder, this.id, keyFile));
-      this.meta = this.read("access.enc");
+      if (!migrated) this.meta = this.read("access.enc");
     }
   }
 
-  read(name) {
-    const data = fs.readFileSync(path.join(this.folder, name));
+  decode(name, data) {
     if (!this.protectedMode) return JSON.parse(data);
     const decipher = createDecipheriv("aes-256-gcm", this.key, data.subarray(0, 12));
     decipher.setAAD(Buffer.from(this.id + "/" + name));
@@ -166,15 +171,42 @@ export class Workspace {
     return JSON.parse(Buffer.concat([decipher.update(data.subarray(28)), decipher.final()]));
   }
 
-  write(name, value) {
-    const file = path.join(this.folder, name);
+  encode(name, value) {
     const data = JSON.stringify(value);
-    if (!this.protectedMode) return write(file, data);
+    if (!this.protectedMode) return Buffer.from(data);
     const iv = randomBytes(12);
     const cipher = createCipheriv("aes-256-gcm", this.key, iv);
     cipher.setAAD(Buffer.from(this.id + "/" + name));
     const payload = Buffer.concat([cipher.update(data), cipher.final()]);
-    write(file, Buffer.concat([iv, cipher.getAuthTag(), payload]));
+    return Buffer.concat([iv, cipher.getAuthTag(), payload]);
+  }
+
+  read(name) {
+    if (this.storage) return this.storage.read(name);
+    return this.decode(name, fs.readFileSync(path.join(this.folder, name)));
+  }
+
+  write(name, value) {
+    if (this.storage) return this.storage.write(name, value);
+    write(path.join(this.folder, name), this.encode(name, value));
+  }
+
+  files() {
+    return this.storage ? this.storage.files() : fs.readdirSync(this.folder);
+  }
+
+  exists(name) {
+    return this.storage ? this.storage.has(name) : fs.existsSync(path.join(this.folder, name));
+  }
+
+  removeFile(name) {
+    if (this.storage) return this.storage.remove(name);
+    fs.rmSync(path.join(this.folder, name), { force: true });
+  }
+
+  afterCommit(action) {
+    if (this.storage) this.storage.afterCommit(action);
+    else action();
   }
 
   docFile(id) {
@@ -183,7 +215,7 @@ export class Workspace {
   }
 
   has(id) {
-    return fs.existsSync(path.join(this.folder, this.docFile(id)));
+    return this.exists(this.docFile(id));
   }
 
   load(id) {
@@ -193,7 +225,7 @@ export class Workspace {
 
   *documents() {
     const pattern = this.protectedMode ? /^doc-([a-z0-9-]{1,60})\.enc$/ : /^([a-z0-9-]{1,60})\.json$/;
-    for (const file of fs.readdirSync(this.folder)) {
+    for (const file of this.files()) {
       if (/^(project-|attach-|col-|ai\.)/.test(file)) continue;
       const match = file.match(pattern);
       if (match) yield this.load(match[1]);
@@ -207,7 +239,7 @@ export class Workspace {
 
   readCollection(name, fallback) {
     const file = this.collectionFile(name);
-    if (!fs.existsSync(path.join(this.folder, file))) {
+    if (!this.exists(file)) {
       return typeof fallback === "function" ? fallback() : structuredClone(fallback);
     }
     return this.read(file);
@@ -254,7 +286,7 @@ export class Workspace {
   }
 
   hasProject(id) {
-    return fs.existsSync(path.join(this.folder, this.projectFile(id)));
+    return this.exists(this.projectFile(id));
   }
 
   loadProject(id) {
@@ -271,7 +303,7 @@ export class Workspace {
     const pattern = this.protectedMode
       ? /^project-([a-z0-9-]{1,60})\.enc$/
       : /^project-([a-z0-9-]{1,60})\.json$/;
-    for (const file of fs.readdirSync(this.folder)) {
+    for (const file of this.files()) {
       const match = file.match(pattern);
       if (match) yield this.loadProject(match[1]);
     }
@@ -284,7 +316,7 @@ export class Workspace {
 
   loadAttachment(projectId, attachmentId) {
     const name = this.attachFile(projectId, attachmentId);
-    check(fs.existsSync(path.join(this.folder, name)), "Attachment not found", 404);
+    check(this.exists(name), "Attachment not found", 404);
     return this.read(name);
   }
 
@@ -300,11 +332,9 @@ export class Workspace {
   deleteProjectFiles(project) {
     if (!project) return;
     for (const item of project.attachments || []) {
-      const file = path.join(this.folder, this.attachFile(project.id, item.id));
-      if (fs.existsSync(file)) fs.unlinkSync(file);
+      this.removeFile(this.attachFile(project.id, item.id));
     }
-    const record = path.join(this.folder, this.projectFile(project.id));
-    if (fs.existsSync(record)) fs.unlinkSync(record);
+    this.removeFile(this.projectFile(project.id));
   }
 
   unlinkReview(reviewId, { keepOrphans = false } = {}) {
@@ -322,10 +352,9 @@ export class Workspace {
 
   readUsage() {
     if (this.protectedMode) return this.meta?.usage || [];
-    const file = path.join(this.folder, this.usageFile());
-    if (!fs.existsSync(file)) return [];
+    if (!this.exists(this.usageFile())) return [];
     try {
-      const rows = JSON.parse(fs.readFileSync(file, "utf8"));
+      const rows = this.read(this.usageFile());
       return Array.isArray(rows) ? rows : [];
     } catch {
       return [];
@@ -346,15 +375,14 @@ export class Workspace {
       this.log(actor, action, documentId, { usage });
       return entry;
     }
-    write(path.join(this.folder, this.usageFile()), JSON.stringify(usage));
+    this.write(this.usageFile(), usage);
     return entry;
   }
 
   readAiFile() {
-    const file = path.join(this.folder, "ai.settings");
-    if (!fs.existsSync(file)) return { enabled: false };
+    if (!this.exists("ai.settings")) return { enabled: false };
     try {
-      return { enabled: Boolean(JSON.parse(fs.readFileSync(file, "utf8")).enabled) };
+      return { enabled: Boolean(this.read("ai.settings").enabled) };
     } catch {
       return { enabled: false };
     }
@@ -374,7 +402,7 @@ export class Workspace {
       return { enabled };
     }
     this.ai = { enabled };
-    write(path.join(this.folder, "ai.settings"), JSON.stringify(this.ai));
+    this.write("ai.settings", this.ai);
     return { enabled };
   }
 

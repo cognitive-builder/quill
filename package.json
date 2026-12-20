@@ -4,6 +4,8 @@
   "scripts": {
     "test": "node --test",
     "start": "node scripts/build.js && node server.js",
+    "demo": "node scripts/build.js && node scripts/demo.js",
+    "demo:stop": "docker compose --env-file .env.quill-db -f deploy/docker-compose.postgres.yml stop postgres",
     "build": "node scripts/build.js",
     "word": "node scripts/build.js && node server.js --word",
     "cert": "office-addin-dev-certs install",
@@ -22,6 +24,7 @@
     "jszip": "^3.10.2",
     "lucide-react": "^1.93.0",
     "office-addin-dev-certs": "^3.0.1",
+    "pg": "^8.23.1",
     "react": "^19.3.1",
     "react-dom": "^19.3.1"
   },

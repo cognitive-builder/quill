@@ -136,8 +136,8 @@ function Settings({ session, close, signOut }) {
               </button>
             </div>
             <p>
-              All accounts are internal. Everyone can read every matter and its internal comments. Internal
-              comments stay out of exports.
+              Workspace members can read shared matters and their internal comments. Owners can restrict
+              individual matters in Administration.
             </p>
             {owner && (
               <div className="choice">
@@ -324,8 +324,8 @@ function Settings({ session, close, signOut }) {
                   {ai.enabled ? "" : " · deterministic desk stays available"}
                 </small>
                 <small>
-                  Usage log is metadata only: actor, action, review id, provider, and prompt version. Questions
-                  and contract text are not stored.
+                  The usage log contains metadata only. Ask Quill saves questions, answers and quotes
+                  separately in the account’s conversation history.
                 </small>
                 <div className="access-list">
                   {(ai.usage || []).map((entry, i) => (

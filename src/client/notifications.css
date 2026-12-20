@@ -1,0 +1,78 @@
+.notificationBell {
+  position: relative;
+  flex: none;
+}
+.notificationBell span {
+  position: absolute;
+  top: -3px;
+  right: -6px;
+  background: var(--blue);
+  color: white;
+  border: 2px solid white;
+  border-radius: 12px;
+  padding: 0 4px;
+  min-width: 18px;
+  font-size: 10px;
+  font-weight: 650;
+  line-height: 14px;
+}
+.notificationInbox {
+  inset: 56px 24px auto auto;
+  margin: 0;
+  padding: 0;
+  width: min(382px, 100vw - 48px);
+  max-height: min(520px, 100dvh - 72px);
+  color: var(--text);
+  background: white;
+  border: 1px solid var(--line);
+  border-radius: 12px;
+  box-shadow: 0 12px 36px #15254424;
+  overflow-wrap: anywhere;
+}
+.notificationInbox:popover-open {
+  display: flex;
+  flex-direction: column;
+}
+.notificationInbox > .row {
+  padding: 10px 12px 10px 17px;
+  border-bottom: 1px solid var(--line);
+}
+.notificationInbox p {
+  padding: 24px 16px;
+  color: var(--muted);
+  text-align: center;
+}
+.notificationItems {
+  padding: 5px;
+  overflow: auto;
+  overscroll-behavior: contain;
+}
+.notificationItems button {
+  display: flex;
+  width: 100%;
+  white-space: normal;
+  text-align: left;
+  gap: 10px;
+  padding: 11px 12px;
+}
+.notificationItems svg {
+  color: var(--blue);
+}
+.notificationItems button > span:first-of-type {
+  display: grid;
+  gap: 2px;
+  flex: 1;
+}
+.notificationDot {
+  height: 7px;
+  width: 7px;
+  background: var(--blue);
+  border-radius: 50%;
+  flex: none;
+}
+@media (max-width: 720px) {
+  .notificationInbox {
+    inset: 50px 8px auto auto;
+    width: min(382px, 100vw - 16px);
+  }
+}

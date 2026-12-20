@@ -1,7 +1,6 @@
 import { useEffect, useState } from "react";
 import {
   ArrowRight,
-  Bell,
   BookOpen,
   Building2,
   CalendarClock,
@@ -35,6 +34,8 @@ import { Avatar, Icon, response, useDesk } from "./ui.jsx";
 import { locationFor, pageParams } from "./navigation.js";
 import { Contracts, Dashboard, MyWork } from "./insights.jsx";
 import Assistant from "./assistant.jsx";
+import NotificationBell from "./notifications.jsx";
+import MatterAccess from "./matter-access.jsx";
 import Portfolio from "./portfolio.jsx";
 import Operations from "./operations.jsx";
 import Governance from "./governance.jsx";
@@ -202,7 +203,7 @@ export function Workspace() {
               Ask Quill
             </button>
           )}
-          <Icon label="Work queue" icon={Bell} onClick={() => navigate("work")} />
+          <NotificationBell />
         </div>
         <div className="wsScroll">
           <main className="wsContent">
@@ -549,6 +550,7 @@ function Administration() {
           <ChevronRight />
         </button>
       </div>
+      <MatterAccess />
       <Operations />
     </div>
   );

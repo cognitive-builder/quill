@@ -1,13 +1,14 @@
 import http from "node:http";
 import https from "node:https";
 import fs from "node:fs";
-import path from "node:path";
 import { pathToFileURL } from "node:url";
 import { createInterface } from "node:readline/promises";
 import { randomUUID } from "node:crypto";
 import { check, Workspace } from "./access.js";
 import { seedDemoWorkspace } from "./demo.js";
 import { assistant, forgetAssistantDocument } from "./assistant.js";
+import { checkMatterRoute, installMatterAccess, matterPermissions, withMatterAccess } from "./matter-access.js";
+import { inbox, processNotifications } from "./notifications.js";
 import { create, view, update } from "./state.js";
 import { assistBrief } from "../domain/brief.js";
 import { checkConsistency } from "../domain/consistency.js";
@@ -132,6 +133,10 @@ const types = {
   png: "image/png",
   svg: "image/svg+xml",
 };
+const documentReads = new Set([
+  "/api/events", "/api/doc", "/api/version", "/api/consistency", "/api/hygiene",
+  "/api/risk", "/api/lifecycle", "/api/approvals",
+]);
 function describe(doc) {
   const { id, title, revision, versions, matter, owner, rounds } = doc;
   const lastRound = rounds?.at(-1)?.name || "";
@@ -166,11 +171,24 @@ async function requestBody(req, limit) {
   return body;
 }
 
+export async function openHandler(options) {
+  if (!options.databaseUrl) return createHandler(options);
+  const { openPostgres } = await import("./postgres.js");
+  return openPostgres(options, async (store) => {
+    const serve = createHandler({ ...options, store });
+    await store.storage.tx.runtime.fireDueTimers(new Date().toISOString());
+    await processNotifications(store.storage.tx.client, store.storage.tenantId, store);
+    return serve;
+  });
+}
+
 export function createHandler(options) {
-  const store = new Workspace(options);
+  const store = installMatterAccess(options.store || new Workspace(options));
+  const storage = store.storage;
+  check(!options.databaseUrl || storage, "Use openHandler for PostgreSQL workspaces.");
   const clients = new Map();
   const env = options.env || process.env;
-  const workflowRuntime = createWorkflowRuntime({
+  const localRuntime = !storage && createWorkflowRuntime({
     kind: options.workflowRuntime || env.QUILL_WORKFLOW_RUNTIME || "local",
     folder: store.folder,
     cipherKey: store.workflowJournalKey(),
@@ -263,8 +281,10 @@ export function createHandler(options) {
   };
   function save(doc) {
     store.write(store.docFile(doc.id), doc);
-    for (const client of clients.get(doc.id) || [])
-      client.res.write(`event: update\ndata: ${doc.revision}\n\n`);
+    store.afterCommit(() => {
+      for (const client of clients.get(doc.id) || [])
+        client.res.write(`event: update\ndata: ${doc.revision}\n\n`);
+    });
   }
   function emitProgress(docId, stage) {
     const payload = JSON.stringify(stage);
@@ -276,10 +296,15 @@ export function createHandler(options) {
     const file = store.docFile(id);
     store.unlinkReview(id);
     forgetAssistantDocument(store, id);
+    const obligations = getObligations();
+    const keep = obligations.filter((item) => item.docId !== id);
+    if (keep.length !== obligations.length) store.writeCollection("obligations", keep);
     if (id === "sample") store.write(file, sample());
-    else fs.unlinkSync(path.join(store.folder, file));
+    else store.removeFile(file);
     store.log(owner, owner ? "Deleted review" : "Retention expired", id);
-    for (const client of clients.get(id) || []) client.res.end();
+    store.afterCommit(() => {
+      for (const client of clients.get(id) || []) client.res.end();
+    });
   }
   function sweep() {
     if (!store.meta?.days) return;
@@ -289,21 +314,38 @@ export function createHandler(options) {
   if (options.demo && !store.protectedMode) seedDemoWorkspace(store);
   if (!store.has("sample")) save(sample());
   sweep();
-  const maintenance =
-    store.protectedMode &&
-    setInterval(() => {
+  let maintaining = false;
+  let maintenance;
+  if (store.protectedMode || storage) store.afterCommit(() => {
+    maintenance = setInterval(async () => {
+      if (maintaining) return;
+      maintaining = true;
       for (const [token, session] of store.sessions) if (session.expires <= store.now()) store.revoke(token);
       try {
-        sweep();
+        if (storage) await storage.transaction(async () => {
+          sweep();
+          await storage.tx.runtime.fireDueTimers(new Date().toISOString());
+          await processNotifications(storage.tx.client, storage.tenantId, store);
+        });
+        else sweep();
       } catch {
-        console.error("Quill could not apply retention. Check storage and key access.");
+        console.error("Quill could not process scheduled work. Check storage and key access.");
+      } finally {
+        maintaining = false;
       }
-    }, 60_000).unref();
+    }, 30_000).unref();
+  });
 
-  async function serve(req, res) {
+  async function dispatch(req, res, url, tx) {
+    const workflowRuntime = localRuntime || tx?.runtime;
     const json = (data, status = 200) => {
-      res.writeHead(status, { "Content-Type": "application/json" });
-      res.end(JSON.stringify(data));
+      const result = JSON.stringify(data);
+      const send = () => {
+        res.writeHead(status, { "Content-Type": "application/json" });
+        res.end(result);
+      };
+      if (tx) store.afterCommit(send);
+      else send();
     };
     res.setHeader("Cache-Control", "no-store");
     res.setHeader("X-Content-Type-Options", "nosniff");
@@ -311,7 +353,6 @@ export function createHandler(options) {
     try {
       if (!/^(localhost|127\.0\.0\.1)(:\d+)?$/.test(req.headers.host))
         return json({ error: "Open on localhost" }, 403);
-      const url = new URL(req.url, "http://localhost");
       const route = url.pathname;
       if (!route.startsWith("/api/") && route !== "/mcp") {
         if (route !== "/word.html") res.setHeader("X-Frame-Options", "SAMEORIGIN");
@@ -405,6 +446,26 @@ export function createHandler(options) {
         return json({ ok: true, reviewId: doc.id, stepId: step.id, decision, remainingOpen: remaining, approvals: nextApprovals });
       }
       const actor = store.require(req);
+      return await withMatterAccess(store, actor, () => authorized(actor, route, post));
+    } catch (e) {
+      if (tx && !(url.pathname === "/api/login" && e.status === 401)) throw e;
+      return json({ error: e.status ? e.message : "Unable to process document." }, e.status || 400);
+    }
+
+    async function authorized(actor, route, post) {
+      checkMatterRoute(store, actor, route);
+      if (route === "/api/matter-access" && (post || req.method === "GET")) {
+        const body = post ? await requestBody(req, 65_536) : null;
+        const result = matterPermissions(store, store.require(req, true), body);
+        if (body) store.afterCommit(() => {
+          for (const client of clients.get(body.docId) || []) client.res.end();
+        });
+        return json(result);
+      }
+      if (route === "/api/notifications" && (post || req.method === "GET")) {
+        const body = post ? await requestBody(req, 4096) : null;
+        return json(await inbox(tx?.client, storage?.tenantId || store.id || "local", store, store.require(req), body));
+      }
       if (route === "/api/assistant" && (post || req.method === "GET")) {
         const body = post ? await requestBody(req, 65_536) : null;
         const authorize = () => {
@@ -701,7 +762,7 @@ export function createHandler(options) {
         return json({ session: pushed });
       }
       const id = url.searchParams.get("id") || "sample";
-      if (req.method === "GET") {
+      if (req.method === "GET" && documentReads.has(route)) {
         const doc = store.load(id);
         if (route === "/api/events") {
           const set = clients.get(id) || new Set();
@@ -1616,15 +1677,26 @@ export function createHandler(options) {
         );
       }
       return json({ error: "Not found" }, 404);
-    } catch (e) {
-      return json({ error: e.status ? e.message : "Unable to process document." }, e.status || 400);
     }
   }
-  serve.dispose = () => {
+  async function serve(req, res) {
+    try {
+      const url = new URL(req.url, "http://localhost");
+      if (!storage || (!url.pathname.startsWith("/api/") && url.pathname !== "/mcp")) return await dispatch(req, res, url);
+      return await storage.transaction(() => dispatch(req, res, url, storage.tx));
+    } catch (error) {
+      if (res.headersSent) return res.end();
+      res.removeHeader("Set-Cookie");
+      res.writeHead(error.status || 500, { "Content-Type": "application/json" });
+      res.end(JSON.stringify({ error: error.status ? error.message : "Workspace transaction failed." }));
+    }
+  }
+  serve.dispose = async () => {
     clearInterval(maintenance);
-    workflowRuntime.close?.();
+    await localRuntime?.close?.();
+    if (storage) await storage.pool.end();
   };
-  serve.workflowRuntime = workflowRuntime;
+  serve.workflowRuntime = localRuntime;
   return serve;
 }
 
@@ -1654,6 +1726,7 @@ export async function main() {
   const options = {
     folder: process.env.QUILL_DATA || (protectedMode ? "quill-protected-v2" : "quill-demo-v2"),
     demo: process.env.QUILL_DEMO === "1" || (!process.env.QUILL_DATA && process.env.QUILL_DEMO !== "0"),
+    databaseUrl: process.env.QUILL_DATABASE_URL,
     keyFile: process.env.QUILL_KEY_FILE,
     protectedMode,
   };
@@ -1673,13 +1746,13 @@ export async function main() {
     args.every((arg) => ["--protected", "--word"].includes(arg)),
     "Use --protected and/or --word.",
   );
-  const serve = createHandler(options);
+  const serve = await openHandler(options);
   const port = Number(process.env.PORT || 4173);
   http
     .createServer(serve)
     .listen(port, "127.0.0.1", () =>
       console.log(
-        `Quill · ${protectedMode ? "Protected workspace" : "Local demo · no sign-in or encryption"} · http://localhost:${port}`,
+        `Quill · ${protectedMode ? "Protected workspace" : "Local demo · no sign-in or encryption"} · ${options.databaseUrl ? "PostgreSQL" : "files"} · http://localhost:${port}`,
       ),
     );
   if (!args.includes("--word")) return;

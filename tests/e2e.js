@@ -66,6 +66,26 @@ try {
   const nav = (label) =>
     a.getByRole("navigation", { name: "Main" }).getByRole("link", { name: label, exact: true }).click();
   await visible(a.getByRole("heading", { name: /Good (morning|afternoon|evening), Alex/ }));
+  const reminders = async () => (await fetch(`${origin}/api/notifications`)).json();
+  const { notifications } = await reminders();
+  await a.getByRole("button", { name: /^Notifications/ }).click();
+  await visible(a.locator(".notificationInbox"));
+  if (notifications.length) {
+    const item = notifications.find((row) => !row.read) || notifications[0];
+    const view = item.kind === "approval" ? "approvals" : "obligations";
+    const reminder = a.locator(".notificationItems button").nth(notifications.indexOf(item));
+    await visible(reminder.getByText(item.title, { exact: true }));
+    await reminder.click();
+    await a.waitForURL(
+      (url) => url.searchParams.get("view") === view && url.searchParams.get("id") === item.docId,
+    );
+    assert.ok((await reminders()).notifications.find((row) => row.id === item.id)?.read);
+    await nav("Home");
+    console.log("Notification opens its matter and persists the read receipt ✓");
+  } else {
+    await visible(a.getByText("No active reminders."));
+    await click(a, "Close notifications");
+  }
   for (const page of [
     "Dashboard",
     "My Work",
@@ -105,6 +125,35 @@ try {
   await a.goForward();
   await visible(a.locator(".desk .stage"));
   await a.goBack();
+  await nav("Home");
+  await click(a, "Ask Quill");
+  const question = "What is the liability cap?";
+  await a.getByLabel("Question for Quill").fill(question);
+  await click(a, "Send question");
+  const citation = a.getByTitle("Show exact quote in Review Desk").first();
+  await visible(citation);
+  await click(a, "Expand Ask Quill");
+  await heading(a, "Ask Quill");
+  await a.getByLabel("Question for Quill").fill("Any exceptions?");
+  await click(a, "Send question");
+  await visible(a.locator(".aqTurn").nth(1));
+  await a.reload();
+  await click(a, "Chat history");
+  await a.locator(".aqThread").filter({ hasText: question }).first().click();
+  await visible(a.locator(".aqTurn").nth(1));
+  const quote = await citation.locator(".aqQuote").innerText();
+  await citation.click();
+  await visible(a.locator(".paper mark"));
+  assert.equal(await a.locator(".paper mark").innerText(), quote);
+  await click(a, "Workspace navigation");
+  await nav("Dashboard");
+  await a.locator(".insMetric").filter({ hasText: "High risk" }).click();
+  await heading(a, "Contracts");
+  assert.equal(new URL(a.url()).searchParams.get("risk"), "high");
+  await a.reload();
+  await heading(a, "Contracts");
+  assert.equal(new URL(a.url()).searchParams.get("risk"), "high");
+  console.log("Assistant panel, expanded follow-up, saved history and exact quote; Dashboard drill-down ✓");
   await nav("Home");
   await a.setViewportSize({ width: 390, height: 844 });
   await visible(a.locator(".wsBrief"));

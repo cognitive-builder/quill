@@ -378,6 +378,7 @@ function commitments(doc, at) {
 // Workspace.write atomically replaces its destination. Publish a fully written
 // file with an exclusive link instead, so even a concurrent writer cannot lose data.
 function writeNew(store, name, data) {
+  if (store.storage) return store.write(name, data);
   const temp = `.seed-${randomUUID()}.tmp`;
   const file = path.join(store.folder, temp);
   store.write(temp, data);
@@ -389,7 +390,7 @@ function writeNew(store, name, data) {
 }
 
 export function seedDemoWorkspace(store, now = new Date()) {
-  if (store.protectedMode || fs.readdirSync(store.folder).length) return false;
+  if (store.protectedMode || store.files().length) return false;
   const at = (days) => new Date(now.getTime() + days * day).toISOString();
   const units = seedBusinessUnits().map((bu) => ({ ...bu, createdAt: at(-720) }));
   const vendors = vendorDirectory(units, at);
@@ -399,7 +400,7 @@ export function seedDemoWorkspace(store, now = new Date()) {
   ));
   const sessions = records.map(({ session }) => session).sort((a, b) => b.createdAt.localeCompare(a.createdAt));
   const obligations = records.flatMap(({ doc }) => commitments(doc, at));
-  if (fs.readdirSync(store.folder).length) return false;
+  if (store.files().length) return false;
   for (const { doc } of records) writeNew(store, store.docFile(doc.id), doc);
   const collections = {
     "business-units": units, vendors, workflows, "workflow-sessions": sessions, obligations,
