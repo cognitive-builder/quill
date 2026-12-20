@@ -1,6 +1,7 @@
 import { adviceQuestion, answerQuestion, locateCitation, selectedSpan } from "./brief.js";
 import { briefSchema, complete, redact } from "./model.js";
 import { answerPortfolioQuestion, MAX_QUOTE } from "./portfolio.js";
+import { automaticRenewalQuery, renewalTerms, termStatements } from "./terms.js";
 
 export const ASSISTANT_VERSION = "ask-quill-v2";
 export { MAX_QUOTE };
@@ -133,6 +134,15 @@ export async function citedAnswer(local, { provider, timeoutMs, secrets, questio
     const index = selectedSpan(output, spans);
     if (index < 0 || local.evidence[index].excerpt || redact(output.answer, secrets) !== output.answer)
       return fallback;
+    // A verbatim quote can still be the wrong direction for a renewal question.
+    const renewal = automaticRenewalQuery(question);
+    if (renewal != null) {
+      const quote = local.evidence[index];
+      const { autoRenew } = renewalTerms(termStatements({
+        clauses: [{ id: quote.clauseId, kind: "p", text: quote.quote }],
+      }));
+      if (autoRenew !== renewal) return fallback;
+    }
     const evidence = [local.evidence[index], ...local.evidence.filter((_, i) => i !== index)];
     return { ...local, evidence, source: "ai", generated: true };
   } catch {

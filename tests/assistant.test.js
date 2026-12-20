@@ -267,6 +267,14 @@ test("an exact citation never validates a reversed conclusion or a swapped party
     assert.equal(turn.source, "fallback");
     assert.equal(turn.message, `Accepted text: “${text}”`);
   }
+  const echoed = latest(await call({ ...ask, question: "Which contracts renew automatically?" }, {
+    provider: { complete: ({ input }) => {
+      const spans = JSON.parse(input).spans;
+      return { answer: spans[0].quote, citations: [spans[0]] };
+    } },
+  }));
+  assert.equal(echoed.source, "local");
+  assert.match(echoed.message, /rules out automatic renewal/);
 });
 
 test("affirmative, negative, conditional and conflicting renewals remain distinct even with AI on", async () => {
@@ -282,6 +290,7 @@ test("affirmative, negative, conditional and conflicting renewals remain distinc
   denied.add("e");
   for (const [question, expected] of [
     ["Which contracts renew automatically?", "a"], ["Which agreements auto-renew?", "a"],
+    ["Which contracts renew?", "a"], ["Which contracts do not renew?", "b"],
     ["Which contracts don't automatically renew?", "b"], ["List contracts without automatic renewal.", "b"],
   ]) {
     const turn = latest(await call({ ...portfolio, question }));

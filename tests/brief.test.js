@@ -133,6 +133,21 @@ test("a model cannot trim a negation or exception, or drop a competing provision
   assert.match(ranked.message, /conflict/);
 });
 
+test("renewal questions cite the renewal clause, not a fee paragraph that only names the initial term", () => {
+  const source = {
+    clauses: [
+      { id: "term", kind: "p", text: "The initial term is 12 months. This Agreement automatically renews for successive terms." },
+      { id: "fees", kind: "p", text: "Fees for the initial term total USD 315,000. Client shall pay within 30 days of invoice." },
+    ],
+  };
+  for (const question of ["What are the renewal terms?", "Is renewal automatic?", "Does this contract renew?"]) {
+    const result = answerQuestion(source, question);
+    assert.deepEqual(result.evidence.map((item) => item.clauseId), ["term"], question);
+    assert.doesNotMatch(result.evidence.map((item) => item.quote).join("\n"), /USD 315,000/);
+  }
+  assert.match(answerQuestion(source, "Is renewal automatic?").message, /automatic renewal/);
+});
+
 test("a written price answer cannot come from pending edits, stored overrides or insurance limits", () => {
   const question = "What is the contract value?";
   const source = {

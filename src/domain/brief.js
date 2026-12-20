@@ -54,7 +54,7 @@ const topics = [
   [
     "Term & renewal",
     /\b(?:renew\w*|term|duration|expires?|expiration|lasts?|extend\w*)\b/i,
-    /\b(?:renew\w*|initial term|expire[sd]?|continue for|term of (?:this|the) agreement)\b/i,
+    /\b(?:renew\w*|expire[sd]?|continue for|term of (?:this|the) agreement|(?:initial|current) term (?:is|of|shall|will))\b/i,
     "Check duration, automatic extensions and opt-out dates.",
   ],
   [
