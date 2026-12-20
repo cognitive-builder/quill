@@ -2,8 +2,9 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
 import { readFileSync } from "node:fs";
-import { Client } from "pg";
+import { Client, Pool } from "pg";
 import { inbox, processNotifications } from "../src/server/notifications.js";
+import { migrate } from "../src/server/postgres.js";
 
 const alice = { username: "alice", name: "Private reviewer" };
 const bob = { username: "bob", name: "Private reviewer" };
@@ -108,8 +109,49 @@ async function database(t) {
     await client.query(readFileSync(sql, "utf8"));
   });
   t.after(() => transaction("one", (client) => client.query(`DROP SCHEMA ${schema} CASCADE`)));
-  return transaction;
+  return { transaction, schema };
 }
+
+test("PostgreSQL: upgrade early 002 jobs in place without replaying reads or deliveries",
+  { skip: !connectionString }, async (t) => {
+    const { transaction: tx, schema } = await database(t);
+    const { store, doc, step } = fixture();
+    const tick = (tenant) => tx(tenant, (client) => processNotifications(client, tenant, store));
+    const list = (tenant, body) => tx(tenant, (client) => inbox(client, tenant, store, alice, body));
+    assert.equal((await tick("one")).delivered, 2);
+    assert.equal((await tick("two")).delivered, 2);
+    const { notifications } = await list("one");
+    const item = notifications.find(({ kind }) => kind === "obligation");
+    await list("one", { id: item.id });
+    // Reconstruct the early installation in this disposable test schema only.
+    await tx("one", async (client) => {
+      await client.query(`ALTER TABLE quill_notification_jobs DROP COLUMN contract_id;
+        CREATE TABLE quill_migrations (version text PRIMARY KEY);
+        INSERT INTO quill_migrations VALUES ('001-workspaces.sql'), ('002-notifications.sql')`);
+    });
+    const url = new URL(connectionString);
+    url.searchParams.set("options", `-c search_path=${schema}`);
+    const pool = new Pool({ connectionString: url.href });
+    try {
+      await migrate(pool);
+      await migrate(pool);
+    } finally {
+      await pool.end();
+    }
+    step.status = "approved";
+    assert.equal((await tick("one")).delivered, 0);
+    assert.equal((await tick("one")).delivered, 0);
+    assert.deepEqual(await list("one"), { notifications: [{ ...item, read: true }], unread: 0 });
+    assert.deepEqual(await list("two"), empty, "one tenant must not reconcile another tenant's jobs");
+    assert.equal((await tick("two")).delivered, 0);
+    assert.equal((await list("two")).unread, 1);
+    await tx("one", async (client) => {
+      const { rows } = await client.query("SELECT contract_id, cancelled_at FROM quill_notification_jobs");
+      assert.equal(rows.length, 2);
+      assert.equal(rows.find((r) => !r.cancelled_at).contract_id, doc.id);
+      assert.ok(rows.some((r) => r.cancelled_at));
+    });
+  });
 
 test(
   "PostgreSQL: schedule, roll back, retry, restart and cancel without duplicate delivery",
@@ -117,7 +159,7 @@ test(
     skip: !connectionString,
   },
   async (t) => {
-    const tx = await database(t);
+    const { transaction: tx } = await database(t);
     const { doc, step, renewal, store } = fixture();
     const tick = (time, tenant = "one") =>
       tx(tenant, (client) => processNotifications(client, tenant, store, new Date(time)));

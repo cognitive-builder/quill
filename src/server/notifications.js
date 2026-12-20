@@ -46,9 +46,10 @@ export async function processNotifications(client, tenantId, store, now = new Da
        SELECT $1, w.job_id, w.contract_id, w.fire_at FROM wanted w
        WHERE NOT EXISTS (
          SELECT 1 FROM quill_notification_jobs j
-         WHERE j.tenant_id = $1 AND j.job_id = w.job_id AND j.cancelled_at IS NULL
+         WHERE j.tenant_id = $1 AND j.job_id = w.job_id AND j.contract_id = w.contract_id
+           AND j.cancelled_at IS NULL
        )
-       ON CONFLICT (tenant_id, job_id) DO UPDATE SET cancelled_at = NULL
+       ON CONFLICT (tenant_id, job_id) DO UPDATE SET cancelled_at = NULL, contract_id = EXCLUDED.contract_id
      )
      UPDATE quill_notification_jobs j SET cancelled_at = $5
      WHERE tenant_id = $1 AND cancelled_at IS NULL
@@ -83,7 +84,8 @@ export async function inbox(client, tenantId, store, actor, body = null) {
       `SELECT j.job_id, j.contract_id, r.read_at FROM quill_notification_jobs j
        LEFT JOIN quill_notification_reads r
          ON r.tenant_id = j.tenant_id AND r.job_id = j.job_id AND r.user_id = $2
-       WHERE j.tenant_id = $1 AND j.cancelled_at IS NULL AND j.delivered_at IS NOT NULL`,
+       WHERE j.tenant_id = $1 AND j.contract_id IS NOT NULL
+         AND j.cancelled_at IS NULL AND j.delivered_at IS NOT NULL`,
       [tenantId, userId],
     );
     ids = new Set(rows.map((row) => row.contract_id));
