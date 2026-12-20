@@ -62,6 +62,16 @@ const initialName =
   params.get("as") || sessionStorage.getItem(key) || (word ? "Word Reviewer" : "Alex Morgan");
 const url = (id) => "?id=" + encodeURIComponent(id);
 
+function arrayBufferToBase64(buffer) {
+  const bytes = new Uint8Array(buffer);
+  let binary = "";
+  const chunk = 0x8000;
+  for (let i = 0; i < bytes.length; i += chunk) {
+    binary += String.fromCharCode(...bytes.subarray(i, i + chunk));
+  }
+  return btoa(binary);
+}
+
 function App({ role = "owner", protectedMode = false, name: login, manageAccess }) {
   const current = useRef(null),
     bridge = useRef(null),
@@ -363,15 +373,27 @@ function App({ role = "owner", protectedMode = false, name: login, manageAccess 
         type="file"
         hidden
         ref={uploader}
-        accept=".docx"
+        accept=".docx,.pdf"
         onChange={async (e) => {
           const f = e.target.files[0];
           e.target.value = "";
           if (!f) return;
           try {
-            const data = await readDocx(await f.arrayBuffer(), f.name);
-            const next = await act({ type: "import", doc: data }, "Document opened");
-            if (next) show({ type: "settings" });
+            if (/\.pdf$/i.test(f.name)) {
+              const dataBase64 = arrayBufferToBase64(await f.arrayBuffer());
+              const next = await response("/api/import-pdf", {
+                method: "POST",
+                headers: { "Content-Type": "application/json" },
+                body: JSON.stringify({ name: f.name, dataBase64, author: author.current }),
+              });
+              receive(next);
+              toast("PDF opened");
+              show({ type: "settings" });
+            } else {
+              const data = await readDocx(await f.arrayBuffer(), f.name);
+              const next = await act({ type: "import", doc: data }, "Document opened");
+              if (next) show({ type: "settings" });
+            }
           } catch (e) {
             toast(e.message);
           }
@@ -541,6 +563,9 @@ function Header() {
         </button>
         <button disabled={role === "viewer"} onClick={upload}>
           <FileUp /> Open DOCX
+        </button>
+        <button disabled={role === "viewer"} onClick={upload}>
+          <FileUp /> Open PDF
         </button>
         <button onClick={() => show({ type: "word" })}>
           <span className="wordLogo">W</span> Word add-in

@@ -997,14 +997,48 @@ export function Settings() {
               />
               Add reasoning as comments when applying
             </label>
-            {doc.rounds?.at(-1)?.returns?.length ? (
-              <label className="guideCheck">
-                <input
-                  type="checkbox"
-                  checked={!!s.changedOnly}
-                  onChange={(e) => update({ changedOnly: e.target.checked })}
-                />
-                Limit this pass to clauses whose text changed
+            <label>
+              Review scope
+              <select
+                value={s.reviewScopeMode || (s.changedOnly ? "since_version" : "entire")}
+                onChange={(e) => {
+                  const mode = e.target.value;
+                  update({
+                    reviewScopeMode: mode,
+                    changedOnly: mode === "since_version",
+                    baselineRoundId:
+                      mode === "since_version"
+                        ? s.baselineRoundId || doc.rounds?.at(-1)?.id || null
+                        : null,
+                  });
+                }}
+              >
+                <option value="entire">Entire document</option>
+                <option
+                  value="tracked_changes"
+                  disabled={!doc.changes?.some((c) => c.status === "tracked")}
+                >
+                  Tracked changes only ({doc.changes?.filter((c) => c.status === "tracked").length || 0})
+                </option>
+                <option value="since_version" disabled={!doc.rounds?.length}>
+                  Changes since sent round ({doc.rounds?.length || 0})
+                </option>
+              </select>
+            </label>
+            {(s.reviewScopeMode === "since_version" || (!s.reviewScopeMode && s.changedOnly)) &&
+            doc.rounds?.length ? (
+              <label>
+                Baseline sent round
+                <select
+                  value={s.baselineRoundId || doc.rounds.at(-1).id}
+                  onChange={(e) => update({ baselineRoundId: e.target.value })}
+                >
+                  {doc.rounds.map((r) => (
+                    <option key={r.id} value={r.id}>
+                      {r.name} (v{r.revision})
+                    </option>
+                  ))}
+                </select>
               </label>
             ) : null}
             <small>

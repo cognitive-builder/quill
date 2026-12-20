@@ -34,6 +34,7 @@ const allowed = new Set([
   "insertMissing",
   "rewrite",
   "linkProject",
+  "applyConsistencyFix",
 ]);
 
 export function check(ok, message, status = 400) {

@@ -524,11 +524,69 @@ export function applyRound(doc, action, author, role) {
   return decide(doc, round, result, action, author, role);
 }
 
-export function changedClauseIds(doc) {
-  const sent = doc.rounds?.at(-1)?.sent;
+export function changedClauseIds(doc, roundId = null) {
+  const rounds = doc.rounds || [];
+  const target = roundId ? rounds.find((r) => r.id === roundId) : rounds.at(-1);
+  const sent = target?.sent;
   if (!Array.isArray(sent) || !sent.length) return [];
   const before = new Map(sent.map((row) => [row.id, row.base ?? row.text]));
-  return doc.clauses
-    .filter((clause) => !before.has(clause.id) || before.get(clause.id) !== clause.text)
-    .map((clause) => clause.id);
+  const ids = new Set(
+    doc.clauses
+      .filter((clause) => !before.has(clause.id) || before.get(clause.id) !== clause.text)
+      .map((clause) => clause.id),
+  );
+  const latestReturn = target?.returns?.at(-1);
+  for (const issue of latestReturn?.issues || []) {
+    const sentRow = issue.source >= 0 ? sent[issue.source] : null;
+    if (sentRow?.id) ids.add(sentRow.id);
+    const decidedId = issue.decisions?.at(-1)?.clauseId;
+    if (decidedId) ids.add(decidedId);
+  }
+  return [...ids];
+}
+
+export function trackedClauseIds(doc) {
+  return [...new Set((doc.changes || []).filter((c) => c.status === "tracked").map((c) => c.clauseId))];
+}
+
+export function scopedClauseIds(doc, settings = {}) {
+  const mode = settings.reviewScopeMode || (settings.changedOnly ? "since_version" : "entire");
+  if (mode === "tracked_changes") return new Set(trackedClauseIds(doc));
+  if (mode === "since_version") return new Set(changedClauseIds(doc, settings.baselineRoundId || null));
+  return null;
+}
+
+export function hiddenRedlines(doc) {
+  const round = (doc.rounds || []).at(-1);
+  const latest = round?.returns?.at(-1);
+  if (!round || !latest || !Array.isArray(latest.issues)) {
+    return { roundId: null, roundName: null, returnName: null, count: 0, items: [] };
+  }
+  const items = latest.issues
+    .filter((issue) => issue.tracking === "Untracked" || issue.tracking === "Mixed")
+    .map((issue) => {
+      const sentRow = issue.source >= 0 ? round.sent?.[issue.source] : null;
+      const returnRow = issue.target >= 0 ? latest.rows?.[issue.target] : null;
+      const resolved = issue.decisions?.at(-1)?.decision;
+      return {
+        id: issue.id,
+        clauseId: sentRow?.id || issue.decisions?.at(-1)?.clauseId || null,
+        tracking: issue.tracking,
+        priority: issue.priority,
+        tags: issue.tags || [],
+        details: issue.details || [],
+        before: sentRow?.text || "",
+        after: returnRow?.text || "",
+        resolved: Boolean(resolved && resolved !== "escalate"),
+      };
+    });
+  return {
+    roundId: round.id,
+    roundName: round.name,
+    returnId: latest.id,
+    returnName: latest.name,
+    count: items.filter((item) => !item.resolved).length,
+    totalCount: items.length,
+    items,
+  };
 }
