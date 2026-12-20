@@ -707,27 +707,44 @@ export default function Review() {
             </section>
 
             <section className="checksSection">
-              <div className="line">
-                <h4>Playbook Scorecard & Deal Risk</h4>
-                <small>
-                  Score {risk.overallScore}/100 · {scorecard.passRate}% within playbook
-                </small>
+              <div className="scorecardHeader">
+                <h4>Playbook Scorecard &amp; Deal Risk</h4>
+                <span
+                  className={
+                    "riskScorePill " + (risk.overallScore >= 75 ? "high" : risk.overallScore >= 45 ? "med" : "low")
+                  }
+                >
+                  Risk {risk.overallScore}/100
+                </span>
               </div>
               <div className="scorecardBar">
-                <div className="scorecardRow">
+                <div className="scorecardRow" style={{ justifyContent: "space-between" }}>
                   <span>
-                    <strong>{scorecard.withinPlaybook}/{scorecard.evaluated || scorecard.totalRules}</strong> within
-                    playbook
+                    <strong>
+                      {scorecard.withinPlaybook}/{scorecard.evaluated || scorecard.totalRules}
+                    </strong>{" "}
+                    within playbook ({scorecard.passRate}%)
                   </span>
                   {risk.dealMetrics.contractValueUsd > 0 && (
                     <span>
-                      Value: <strong>${risk.dealMetrics.contractValueUsd.toLocaleString()}</strong>
+                      <strong>${risk.dealMetrics.contractValueUsd.toLocaleString()}</strong>
                     </span>
                   )}
-                  {risk.acceptCandidates.length > 0 && (
-                    <span className="acceptPill">{risk.acceptCandidates.length} Accept?</span>
-                  )}
                 </div>
+                <div className="clmBarTrack" aria-label="Playbook adherence">
+                  <div
+                    className={
+                      "clmBarFill " +
+                      (scorecard.passRate >= 80 ? "emerald" : scorecard.passRate >= 50 ? "amber" : "rose")
+                    }
+                    style={{ width: `${Math.max(4, scorecard.passRate)}%` }}
+                  />
+                </div>
+                {risk.acceptCandidates.length > 0 && (
+                  <div className="scorecardRow">
+                    <span className="acceptPill">{risk.acceptCandidates.length} Accept? candidate(s)</span>
+                  </div>
+                )}
                 {risk.escalateEarly && (
                   <p className="scopeMissing">Early escalation recommended based on deal value and clause risk.</p>
                 )}
