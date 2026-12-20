@@ -157,6 +157,77 @@ async function checkDefinedTermConsistency(page) {
   console.log("Defined-term consistency inspector, checked reference, and apply fix ✓");
 }
 
+async function checkDealRiskScoring(page) {
+  await page.setViewportSize({ width: 1440, height: 900 });
+  const imported = await post("action?id=sample", {
+    author: "Review lead",
+    action: {
+      type: "import",
+      doc: {
+        title: "Clinic Hosting MSA",
+        clauses: [
+          { id: "title", kind: "title", text: "Clinic Hosting MSA" },
+          {
+            id: "intro",
+            kind: "p",
+            text: "This Master Services Agreement is entered into by Northstar Labs, Inc. (“Client”) and Meridian Studio LLC (“Provider”).",
+          },
+          { id: "h1", kind: "heading", text: "1. Fees and Payment" },
+          {
+            id: "p1",
+            kind: "p",
+            text: "Fees for the initial term total USD 2,400,000. Client shall pay all undisputed invoices within fifteen (15) days of receipt.",
+          },
+          { id: "h2", kind: "heading", text: "2. Term" },
+          { id: "p2", kind: "p", text: "The initial term is 12 months from the Effective Date." },
+          { id: "h3", kind: "heading", text: "3. Limitation of Liability" },
+          {
+            id: "p3",
+            kind: "p",
+            text: "Each party’s aggregate liability shall not exceed the fees paid in the three (3) months preceding the claim.",
+          },
+          { id: "h4", kind: "heading", text: "4. Indemnification" },
+          {
+            id: "p4",
+            kind: "p",
+            text: "Client shall defend and indemnify Provider against third-party claims resulting from Client’s breach of this Agreement.",
+          },
+          { id: "h5", kind: "heading", text: "5. Governing Law" },
+          {
+            id: "p5",
+            kind: "p",
+            text: "This Agreement shall be governed by the laws of the State of New York.",
+          },
+        ],
+      },
+    },
+  });
+  await page.goto(`${origin}/?id=${imported.id}`);
+  await click(page, "Review settings");
+  const settings = dialog(page);
+  await settings.getByLabel(/^Instructions/).fill("The vendor will host scheduling and process patient data for the clinic program.");
+  await settings.getByRole("checkbox", { name: /I confirm I represent/ }).check();
+  await click(settings, "Run review");
+  await page.locator(".rankedIssues").getByRole("button", { name: /Revise the liability cap/ }).click();
+  await visible(page.locator(".whyItMatters").filter({ hasText: "Why it matters" }).first());
+  await visible(page.getByText(/Dollar exposure from stated figures: \$600,000/));
+  await visible(page.locator(".rankedIssues").getByText("Ranked issues"));
+  const scores = await page.locator(".rankedIssues .riskScorePill").allInnerTexts();
+  assert.ok(scores.length >= 2);
+  const numeric = scores.map((value) => Number(value));
+  assert.ok(numeric.every((score) => score >= 0 && score <= 100));
+  assert.deepEqual(numeric, [...numeric].sort((a, b) => b - a));
+  await visible(page.locator(".riskMinimap"));
+  assert.ok((await page.locator(".riskMinimap .riskTick").count()) >= 4);
+  await page.getByRole("button", { name: /^Checks/ }).click();
+  await visible(page.getByText("Missing health-data or DPA clause"));
+  await visible(page.getByText("Proposed insert"));
+  await click(page, "Propose insert");
+  await visible(page.getByRole("button", { name: /^Suggestions/ }));
+  await visible(page.getByRole("button", { name: "Insert Missing health-data or DPA clause", exact: true }));
+  console.log("Deal exposure, 0-100 ranking, risk minimap, and missing-clause insert ✓");
+}
+
 async function checkNegotiationPosture(page) {
   await page.setViewportSize({ width: 1440, height: 900 });
   const imported = await post("action?id=sample", {
@@ -1057,7 +1128,7 @@ try {
   await click(dialog(a), "Save suggestion");
   await click(b, /^Suggestions \d+/);
   const reviewer = pane || b;
-  await click(reviewer, /Suggested wording/);
+  await reviewer.locator(".cards").getByRole("button", { name: /Suggested wording/ }).click();
   await heading(reviewer, "Suggested wording");
   await click(reviewer, "Track edit");
   await visible(a.locator("#clause-p1.tracked"));
@@ -1146,6 +1217,7 @@ try {
   await checkIntake(a);
   await checkPlaybookLadders(a);
   await checkNegotiationPosture(a);
+  await checkDealRiskScoring(a);
   const mixedId = await checkMixedReturn(a);
   await checkReviewExceptions(a, mixedId);
   assert.deepEqual(errors, []);

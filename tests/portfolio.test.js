@@ -224,7 +224,11 @@ test("no observation differs from a partial estimate; unlimited risk never gets 
   assert.equal(empty.totalEstimatedExposureUsd, null);
   assert.deepEqual(riskLayout(empty.points, false).markers, []);
   const unlimited = { ...contract("uncapped"), clauses: [{ id: "p1", text: "Fees: $90K. Liability is unlimited." }] };
-  const mixed = buildPortfolioRiskMap([unpriced, contract("bounded", "payment"), unlimited]);
+  const bounded = {
+    ...contract("bounded", "payment"),
+    clauses: [{ id: "p1", kind: "p", text: "Annual fees of $120,000. Aggregate liability shall not exceed $18,000." }],
+  };
+  const mixed = buildPortfolioRiskMap([unpriced, bounded, unlimited]);
   assert.equal(mixed.estimatedExposureCount, 1);
   assert.equal(mixed.totalEstimatedExposureUsd, 18_000);
   assert.equal(buildHorizonBrief([unlimited], { now }).urgent.length, 1);

@@ -1,5 +1,6 @@
 import { claimedAdvice } from "./brief.js";
 import { adoptDefinedTerms } from "./consistency.js";
+import { scoreDocumentRisk } from "./risk.js";
 import { analyze, defaults } from "./review.js";
 import {
   evaluatePlaybook,
@@ -484,10 +485,33 @@ export function insertMissingClause(doc, action, author, version) {
   if (doc.clauses.some((clause) => clause.nativeOnly) || doc.changes.some((change) => change.nativeOnly))
     fail("Review this document in Word.", 409);
   const playbook = bookOf(doc, action.playbook);
-  const missing = missingPlaybookTerms(doc, playbook, doc.settings);
-  const finding = missing.find((row) => row.ruleId === action.ruleId) || missing.find((row) => row.id === action.id);
-  if (!finding) fail("No missing playbook term matches this insertion.");
-  const drafted = text(action.after, 100000) && action.after.trim() ? action.after.trim() : finding.insertion;
+  let finding;
+  if (action.hintId) {
+    const hints = scoreDocumentRisk(doc, {
+      playbook,
+      attachments: action.attachments || [],
+      dealContext: action.dealContext || "",
+    }).missingClauseHints;
+    const hint = hints.find((row) => row.id === action.hintId);
+    if (!hint?.proposedInsert) fail("No fact-inferred missing clause matches this insertion.");
+    finding = {
+      id: hint.id,
+      ruleId: hint.ruleId,
+      title: hint.title,
+      reason: hint.reason,
+      insertion: hint.proposedInsert,
+      priority: hint.priority,
+    };
+  } else {
+    const missing = missingPlaybookTerms(doc, playbook, doc.settings);
+    finding = missing.find((row) => row.ruleId === action.ruleId) || missing.find((row) => row.id === action.id);
+    if (!finding) fail("No missing playbook term matches this insertion.");
+  }
+  const drafted = action.hintId
+    ? finding.insertion
+    : text(action.after, 100000) && action.after.trim()
+      ? action.after.trim()
+      : finding.insertion;
   const after = adoptDefinedTerms(doc, drafted);
   if (!after) fail("Provide insertion wording.");
   const occupied = doc.changes.some(

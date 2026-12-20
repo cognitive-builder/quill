@@ -29,9 +29,9 @@ import { Icon, Menu, Diff, Avatar, useDesk, reference, headingFor, shortTime, wo
 import { checkConsistency } from "../domain/consistency.js";
 import { buildScopeDisclosure, checkHygiene } from "../domain/hygiene.js";
 import { computePlaybookScorecard, starterMsa } from "../domain/playbook.js";
-import { reviewFindings, scoreDocumentRisk } from "../domain/risk.js";
+import { formatUsd, reviewFindings, riskTone, scoreDocumentRisk } from "../domain/risk.js";
 import { postureLabel, reviewTriage } from "../domain/posture.js";
-import { riskBand, valueSourceLabel } from "./insights-data.js";
+import { valueSourceLabel } from "./insights-data.js";
 import { hiddenRedlines } from "../domain/rounds.js";
 
 function Comment({ item }) {
@@ -171,6 +171,15 @@ function Suggestion({ item: c, decide, active, riskItem }) {
             </small>
           )}
           {c.reason && <p className="summaryReason">{c.reason}</p>}
+          {riskItem?.whyItMatters && (
+            <div className="whyItMatters">
+              <b>Why it matters</b>
+              <p>{riskItem.whyItMatters}</p>
+              {Number.isFinite(riskItem.exposureUsd) && riskItem.exposureUsd > 0 && (
+                <p className="exposureAmount">Dollar exposure from stated figures: {formatUsd(riskItem.exposureUsd)}</p>
+              )}
+            </div>
+          )}
           {c.attachment?.quote && (
             <p className="summaryReason">
               Cited attachment · {c.attachment.name}: “{c.attachment.quote}”
@@ -378,6 +387,7 @@ export default function Review() {
     highlightId,
     modal,
     toast,
+    risk: deskRisk,
   } = useDesk();
   const [resolved, resolve] = useState(false),
     [past, history] = useState(false);
@@ -402,9 +412,19 @@ export default function Review() {
   const scopeDisclosure = useMemo(() => buildScopeDisclosure(doc), [doc]);
   const hidden = useMemo(() => hiddenRedlines(doc), [doc]);
   const playbook = useMemo(() => doc.settings?.playbook || starterMsa(), [doc.settings?.playbook]);
-  const risk = useMemo(() => scoreDocumentRisk(doc, { playbook }), [doc, playbook]);
+  const risk = useMemo(
+    () =>
+      deskRisk ||
+      scoreDocumentRisk(doc, {
+        playbook,
+        dealContext: [doc.settings?.context, doc.settings?.instructions, doc.settings?.projectInstructions]
+          .filter(Boolean)
+          .join("\n"),
+      }),
+    [deskRisk, doc, playbook],
+  );
   const { contractValueSource, contractValueUsd, contractValueCitation, uncappedCitations } = risk.dealMetrics;
-  const riskTone = { high: "high", medium: "med", low: "low" }[riskBand(risk.overallScore)];
+  const overallTone = riskTone(risk.overallScore);
   const scorecard = useMemo(
     () => computePlaybookScorecard({ ...doc, findings: reviewFindings(doc) }, playbook),
     [doc, playbook],
@@ -807,8 +827,8 @@ export default function Review() {
             <section className="checksSection">
               <div className="scorecardHeader">
                 <h4>Playbook Scorecard &amp; Deal Risk</h4>
-                <span className={riskTone ? `riskScorePill ${riskTone}` : "clmPill neutral"}>
-                  {riskTone ? `Risk ${risk.overallScore}/100` : "Unscored"}
+                <span className={overallTone !== "none" ? `riskScorePill ${overallTone}` : "clmPill neutral"}>
+                  {overallTone !== "none" ? `Risk ${risk.overallScore}/100` : "Unscored"}
                 </span>
               </div>
               <PlaybookScorecard scorecard={scorecard} />
@@ -874,6 +894,32 @@ export default function Review() {
                   </div>
                   <strong>{hint.title}</strong>
                   <p>{hint.reason}</p>
+                  {hint.proposedInsert && (
+                    <div className="proposedInsert">
+                      <b>Proposed insert</b>
+                      <div className="quote">{hint.proposedInsert}</div>
+                    </div>
+                  )}
+                  {role !== "viewer" && hint.proposedInsert && (
+                    <button
+                      className="primary"
+                      onClick={async () => {
+                        const next = await act(
+                          { type: "insertMissing", hintId: hint.id, expectedRevision: doc.revision },
+                          "Insertion proposed",
+                        );
+                        if (!next) return;
+                        const inserted = next.changes.find(
+                          (change) => change.status === "proposed" && change.before === "" && change.reason === hint.reason,
+                        );
+                        setTab("Suggestions");
+                        filterBy("All priorities");
+                        if (inserted) focus(inserted.clauseId, { issueId: inserted.id });
+                      }}
+                    >
+                      Propose insert
+                    </button>
+                  )}
                 </article>
               ))}
             </section>

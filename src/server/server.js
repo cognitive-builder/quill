@@ -1018,6 +1018,9 @@ export function createHandler(options) {
             risk: scoreDocumentRisk(doc, {
               playbook,
               attachments: linked.attachments,
+              dealContext: [linked.project?.instructions, doc.settings?.context, doc.settings?.instructions]
+                .filter(Boolean)
+                .join("\n"),
             }),
             scorecard: computePlaybookScorecard(doc, playbook),
           });
@@ -1771,8 +1774,16 @@ export function createHandler(options) {
         if (action.type === "insertMissing") {
           const current = store.load(id);
           const playbook = resolvePlaybook(current.settings || {}, savedPlaybooks(current.settings));
-          const { playbook: _draft, ...safe } = action;
-          nextAction = { ...safe, playbook };
+          const linked = loadLinkedProject(id);
+          const { playbook: _draft, attachments: _files, dealContext: _facts, ...safe } = action;
+          nextAction = {
+            ...safe,
+            playbook,
+            attachments: linked.attachments,
+            dealContext: [linked.project?.instructions, current.settings?.context, current.settings?.instructions]
+              .filter(Boolean)
+              .join("\n"),
+          };
         }
         if (action.type === "run") {
           const { enabled, run, inputs: { current, playbook, linked } } = modelRequest(user, () => ({

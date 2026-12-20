@@ -9,6 +9,7 @@ import { extractDealMetrics, scoreDocumentRisk } from "../src/domain/risk.js";
 import { starterMsa } from "../src/domain/playbook.js";
 import { createHandler } from "../src/server/server.js";
 import { create, update } from "../src/server/state.js";
+import { insertMissingClause } from "../src/domain/redlines.js";
 
 function uploaded(...lines) {
   return create("supplier", {
@@ -204,7 +205,10 @@ test("scoreDocumentRisk ranks high-exposure liability above fallback Accept? can
   assert.ok(result.overallScore >= 75);
   assert.ok(result.clauseScores[0].ruleId === "liability");
   assert.ok(result.clauseScores[0].score > result.clauseScores[1].score);
-  assert.equal(result.clauseScores[0].exposureUsd, 1_500_000);
+  assert.equal(result.clauseScores[0].exposureUsd, 500_000);
+  assert.match(result.clauseScores[0].whyItMatters, /\$2,000,000/);
+  assert.match(result.clauseScores[0].whyItMatters, /\$500,000/);
+  assert.doesNotMatch(JSON.stringify(result), /market standard|1\.5x|0\.75|0\.15/);
 
   assert.equal(result.acceptCandidates.length, 1);
   assert.equal(result.acceptCandidates[0].ruleId, "law");
@@ -215,6 +219,80 @@ test("scoreDocumentRisk ranks high-exposure liability above fallback Accept? can
   assert.ok(hintIds.includes("hint:dpa-security"));
   assert.ok(hintIds.includes("hint:ai-training"));
   assert.ok(hintIds.includes("hint:sla"));
+});
+
+test("patient data in deal facts surfaces a missing health-data clause with a proposed insert, AI off", () => {
+  const doc = uploaded(
+    "Fees for the initial term total USD 2,400,000.",
+    "The initial term is 12 months from the Effective Date.",
+    "Each party’s aggregate liability shall not exceed the fees paid in the three (3) months preceding the claim.",
+  );
+  doc.settings = { ...(doc.settings || {}), instructions: "The vendor will host the clinic program and process patient data." };
+  const risk = scoreDocumentRisk(doc);
+  const hint = risk.missingClauseHints.find((row) => row.id === "hint:health-data");
+  assert.ok(hint);
+  assert.match(hint.title, /health-data or DPA/i);
+  assert.match(hint.proposedInsert, /patient data/i);
+  assert.doesNotMatch(hint.proposedInsert, /\$|%|market/i);
+  assert.equal(risk.dealMetrics.contractValueUsd, 2_400_000);
+  assert.equal(risk.dealMetrics.termMonths, 12);
+  assert.equal(risk.dealMetrics.liabilityCapMonths, 3);
+  assert.equal(risk.totalExposureUsd, 600_000);
+});
+
+test("dollar exposure uses only stated figures and stays blank when the fee period is unknown", () => {
+  const priced = uploaded(
+    "Annual subscription fees are USD 1,200,000.",
+    "Each party’s aggregate liability shall not exceed the fees paid in the six (6) months preceding the claim.",
+  );
+  const metrics = extractDealMetrics(priced);
+  assert.equal(metrics.feePeriodMonths, 12);
+  assert.equal(metrics.liabilityCapMonths, 6);
+  const scored = scoreDocumentRisk({
+    ...priced,
+    rules: [{ id: "f", ruleId: "liability", clauseId: "p2", outcome: "Flagged", title: "Liability cap", priority: "High" }],
+  });
+  assert.equal(scored.clauseScores[0].exposureUsd, 600_000);
+  assert.match(scored.clauseScores[0].whyItMatters, /\$600,000/);
+
+  const unknownPeriod = uploaded(
+    "Fees are $50,000.",
+    "Each party’s aggregate liability shall not exceed the fees paid in the three (3) months preceding the claim.",
+  );
+  const unknown = scoreDocumentRisk({
+    ...unknownPeriod,
+    rules: [{ id: "f", ruleId: "liability", clauseId: "p2", outcome: "Flagged", title: "Liability cap", priority: "High" }],
+  });
+  assert.equal(unknown.dealMetrics.contractValueUsd, 50_000);
+  assert.equal(unknown.dealMetrics.feePeriodMonths, null);
+  assert.equal(unknown.clauseScores[0].exposureUsd, null);
+  assert.match(unknown.clauseScores[0].whyItMatters, /fee period is not stated/);
+});
+
+test("ranked clause scores stay between 0 and 100", () => {
+  const doc = uploaded("Provider’s aggregate liability is uncapped.");
+  doc.rules = [{ id: "f", clauseId: "p1", ruleId: "liability", outcome: "Flagged", title: "Liability cap", priority: "High" }];
+  const risk = scoreDocumentRisk(doc);
+  assert.ok(risk.rankedIssues.length >= 1);
+  for (const issue of risk.rankedIssues) {
+    assert.ok(issue.score >= 0 && issue.score <= 100);
+    assert.equal(issue.rank >= 1, true);
+  }
+  assert.equal(risk.rankedIssues[0].score, Math.max(...risk.rankedIssues.map((item) => item.score)));
+});
+
+test("a fact-inferred health-data hint can be proposed as an insert with AI off", () => {
+  const doc = uploaded("Client shall pay undisputed invoices within 30 days of receipt.");
+  doc.settings = {
+    ...doc.settings,
+    instructions: "Vendor will process patient data for the clinic scheduling program.",
+  };
+  insertMissingClause(doc, { hintId: "hint:health-data" }, "Counsel", 2);
+  const inserted = doc.changes.find((change) => change.status === "proposed" && change.before === "");
+  assert.ok(inserted);
+  assert.match(inserted.after, /patient data/i);
+  assert.match(inserted.title, /health-data or DPA/i);
+  assert.doesNotMatch(inserted.after, /\$\d|market standard/i);
 });
 
 test("HTTP GET /api/risk returns live risk analysis and playbook scorecard", async (t) => {
