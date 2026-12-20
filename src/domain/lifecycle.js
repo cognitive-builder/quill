@@ -181,7 +181,8 @@ export function transitionLifecycle(
   const gate = checkActivationGate(doc, { approvals, attachments, verifiedMetadata });
   if (target === "active") {
     if (!gate.canActivate) {
-      if (overrideGate && role === "owner") {
+      // An audited exception to metadata or document checks is not an approval.
+      if (gate.approvalsComplete && overrideGate && role === "owner") {
         if (!String(reason || "").trim()) {
           fail("Owner override for Activate Contract requires an explicit audit reason.", 400);
         }

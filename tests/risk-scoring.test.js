@@ -37,6 +37,15 @@ test("a fresh upload separates the fee from insurance and flags unlimited liabil
   assert.deepEqual(doc.rules, []);
 });
 
+test("an insurance requirement and a carve-out do not hide an explicit unlimited liability term", () => {
+  const doc = uploaded("Provider must carry $5,000,000 in insurance and assumes unlimited liability for fraud but not negligence.");
+  const risk = scoreDocumentRisk(doc);
+  assert.equal(risk.dealMetrics.contractValueUsd, null);
+  assert.equal(risk.dealMetrics.uncapped, true);
+  assert.equal(risk.clauseScores[0].citation.quote, "unlimited liability");
+  assert.equal(risk.escalateEarly, true);
+});
+
 test("only a clear price is inferred, and positive deal metadata takes precedence", () => {
   const doc = uploaded(
     "Insurance limits: $5,000,000. Implementation fee: USD 12K.",
@@ -55,6 +64,9 @@ test("only a clear price is inferred, and positive deal metadata takes precedenc
   for (const [text, expected] of [
     ["Insurance: $3 million; service fees are USD 42K; late fees are $400.", 42_000],
     ["The fixed fee is $27,500.25 and the liability cap is $1,000,000.", 27_500.25],
+    ["Fees: $50,000, insurance: $5,000,000.", 50_000],
+    ["Payment terms: Fees are $50,000 and a $100,000 penalty applies for breach.", 50_000],
+    ["Service fees: $25,000 USD.", 25_000],
     ["Fees for the initial term total USD 35000.", 35_000],
     ["Contract total: US$50K. Total fees: $50,000.", 50_000],
     ["Client shall pay Provider $50,000 for the services.", 50_000],
@@ -68,18 +80,27 @@ test("unpriced, ambiguous, conditional and non-deal amounts do not generate a co
   for (const text of [
     "Provider maintains $5,000,000 in liability insurance.",
     "Aggregate liability is limited to fees of $1,200,000.",
+    "Liability is capped at the lesser of fees paid and the contract value of $3,000,000.",
+    "The sole remedy is the contract value of $50,000.",
     "Late fees are $1,500. The termination fee is $100,000.",
     "The liquidated damages penalty is $80,000. Attorneys’ fees are $35,000.",
     "Total insurance value: USD 8M. Reimburse expenses up to $50,000.",
     "Total amount: $2,000,000 of liability coverage.",
     "Fees shall not exceed $600,000.",
+    "If approved, fees are $70,000.",
+    "The proposed contract price of $200,000 is nonbinding.",
+    "Fees are $15,000, subject to approval.",
     "Fees are $20,000 to $70,000.",
     "Fees are $20,000 or $70,000.",
     "Fees are $50,000, or $40,000 if prepaid.",
     "Fees are $50,000 and an additional $15,000 on delivery.",
+    "Fees are $1,000, $2,000 and $3,000.",
+    "Service fees: $75,000. Additional fees: $5,000.",
     "Fees: $12,000. Fees: $19,000.",
     "Total contract value: USD 300,000. Total contract value: USD 400,000.",
     "Monthly subscription fee is USD 12,000.",
+    "Fees are $10,000 a month.",
+    "Each customer shall pay $25,000 in fees.",
     "Fees are $1,000 per user.",
     "Fees are $1,000 annually per user.",
     "Fees are $1,000 for each location.",
@@ -126,6 +147,7 @@ test("negated, hypothetical and insurance wording is not affirmative unlimited l
     "Liability shall not be unlimited.",
     "Would the provider accept unlimited liability?",
     "Provider maintains unlimited liability insurance.",
+    "Provider will carry insurance for unlimited liability.",
     "The words ‘unlimited liability’ are deleted.",
     "Any term creating unlimited liability is void.",
   ]) {

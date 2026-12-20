@@ -8,12 +8,15 @@ import path from "node:path";
 import { createHandler } from "../src/server/server.js";
 import { createWorkflowRuntime } from "../src/server/workflow-runtime.js";
 
-async function openMatter(t, vendorId = "vnd-vanguard-learning") {
+async function openMatter(t, vendorId = "vnd-vanguard-learning", contractValueUsd = 1_500_000) {
   const folder = fs.mkdtempSync(path.join(os.tmpdir(), "quill-approval-cycle-"));
   const events = [];
   const handler = createHandler({
     folder, env: {},
-    webhookDeliver: async ({ body }) => events.push(JSON.parse(body).data),
+    webhookDeliver: async ({ body }) => {
+      events.push(JSON.parse(body).data);
+      return { ok: true, status: 200 };
+    },
   });
   const server = http.createServer(handler).listen(0, "127.0.0.1");
   await once(server, "listening");
@@ -46,7 +49,7 @@ async function openMatter(t, vendorId = "vnd-vanguard-learning") {
   id = doc.id;
   await request("lifecycle", {
     to: "internal_review", businessUnitId: "bu-assessment-platforms", vendorId,
-    dealVariables: { contractValueUsd: 1_500_000 },
+    dealVariables: { contractValueUsd },
   });
   await request("lifecycle", { to: "approval" });
   const decide = (stepId, decision = "approved", status) =>
@@ -83,7 +86,38 @@ test("HTTP signature and activation recheck current terms, including metadata in
   await request("lifecycle", { to: "signature" });
   const blocked = await request("lifecycle", { to: "active", dealVariables: { termMonths: 36 } }, 409);
   assert.match(blocked.error, /approval step/);
+  await request("lifecycle", {
+    to: "active", dealVariables: { termMonths: 36 }, overrideGate: true, reason: "Signed PDF on file",
+  }, 409);
   assert.equal((await request("lifecycle", { to: "active" })).lifecycle.state, "active");
+});
+
+test("manual transitions remain available when no approval is required", async (t) => {
+  const { request } = await openMatter(t, "vnd-vanguard-learning", 25_000);
+  assert.deepEqual((await request("approvals")).approvals, []);
+  await request("lifecycle", { to: "signature" });
+  await request("lifecycle", { to: "active", dealVariables: { contractValueUsd: 2_000_000 } }, 409);
+  await request("lifecycle", { to: "active" });
+});
+
+test("withdrawing proposed wording cannot revive an earlier request or email link", async (t) => {
+  const { request, mint } = await openMatter(t);
+  const { approvals: [step] } = await request("approvals", { type: "evaluate" });
+  const token = await mint(step.id);
+  const edited = await request("action", {
+    author: "Counsel",
+    action: { type: "propose", expectedRevision: 1, clauseId: "cap", after: "Liability is unlimited." },
+  });
+  await request("action", {
+    author: "Counsel",
+    action: { type: "decide", expectedRevision: 2, ids: [edited.changes[0].id], status: "dismissed" },
+  });
+  await request("approvals/email", { token, decision: "approved" }, 409);
+  const current = await request("approvals");
+  assert.notEqual(current.approvals[0].id, step.id);
+  assert.equal(current.workflow.status, "running");
+  const board = await request("approvals/board");
+  assert.equal(board.columns[0].items[0].stepId, current.approvals[0].id);
 });
 
 test("HTTP stale web decisions, reminders and links fail after a redline or reassignment without evaluation", async (t) => {

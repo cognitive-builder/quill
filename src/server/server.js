@@ -221,13 +221,6 @@ export function createHandler(options) {
       now: new Date(store.now()).toISOString(),
     };
   }
-  function lifecycleApprovals(doc, inputs) {
-    // A name match alone is a suggestion for a manual, never-routed matter.
-    // Explicit terms, an assigned vendor and saved routing always bind the gates.
-    if (inputs.vendor && !doc.vendorId && !doc.approvals &&
-        !evaluateApprovals(doc, { ...inputs, vendor: null }).length) return [];
-    return evaluateApprovals(doc, inputs);
-  }
   function savedApproval(doc, steps, stepId) {
     check(doc.approvals?.some((s) => s.id === stepId), "Approval step not found.", 404);
     const step = steps.find((s) => s.id === stepId);
@@ -379,6 +372,14 @@ export function createHandler(options) {
 
   async function dispatch(req, res, url, tx) {
     const workflowRuntime = localRuntime || tx?.runtime;
+    async function refreshApprovalRoute(doc, steps, entering = false) {
+      const previous = doc.approvals || [];
+      const changed = steps.length !== previous.length || steps.some((s, i) =>
+        s.id !== previous[i].id || s.status !== previous[i].status || s.slaDueAt !== previous[i].slaDueAt,
+      );
+      if (entering || changed) doc.approvalWorkflowId = await syncApprovalWorkflow(workflowRuntime, doc, steps);
+      setApprovals(doc, steps);
+    }
     async function decideApproval(doc, steps, { stepId, decision, actor, channel, note }, user) {
       const approvals = applyApprovalDecision(steps, {
         stepId, decision, actor, channel, note, now: new Date(store.now()).toISOString(),
@@ -863,7 +864,7 @@ export function createHandler(options) {
           const lifecycle = normalizeLifecycle(doc, policy);
           const linked = loadLinkedProject(id);
           const gate = checkActivationGate(doc, {
-            approvals: lifecycleApprovals(doc, inputs),
+            approvals: evaluateApprovals(doc, inputs),
             attachments: linked.attachments,
             verifiedMetadata: Boolean(doc.lifecycle?.activationGate?.verifiedMetadata || (bu && vendor)),
           });
@@ -1153,9 +1154,10 @@ export function createHandler(options) {
       }
       if (post && route === "/api/portfolio/qa") {
         const body = await requestBody(req, 32_768);
-        check(typeof body.question === "string" && body.question.trim(), "Ask a portfolio question.");
+        check(typeof body.question === "string" && body.question.trim() && body.question.length <= 2_000,
+          "Ask a portfolio question of up to 2,000 characters.");
         const docs = [...store.documents()];
-        return json(answerPortfolioQuestion(docs, body.question, { limit: Number(body.limit) || 6 }));
+        return json(answerPortfolioQuestion(docs, body.question, { limit: Number(body.limit) }));
       }
       // Layer 5: Institutional Memory & Weekly Playbook Gap Report
       if (req.method === "GET" && route === "/api/memory") {
@@ -1342,8 +1344,7 @@ export function createHandler(options) {
         }
         const inputs = approvalInputs(doc);
         const { businessUnit: bu, vendor } = inputs;
-        const approvals = lifecycleApprovals(doc, inputs);
-        if (doc.approvals?.length || (body.to === "approval" && approvals.length)) setApprovals(doc, approvals);
+        const approvals = evaluateApprovals(doc, inputs);
         const policy = resolveEffectivePolicy(undefined, bu);
         const linked = loadLinkedProject(id);
         if (body.to || body.reversibleAction) {
@@ -1361,9 +1362,7 @@ export function createHandler(options) {
             overrideGate: Boolean(body.overrideGate),
           });
           doc = { ...doc, lifecycle };
-          if (lifecycle.state === "approval") {
-            doc.approvalWorkflowId = await syncApprovalWorkflow(workflowRuntime, doc, approvals);
-          } else if (body.reversibleAction === "cancel_approval" || body.reversibleAction === "revoke_signature") {
+          if (body.reversibleAction === "cancel_approval" || body.reversibleAction === "revoke_signature") {
             const wf = approvalWorkflow(workflowRuntime, doc);
             if (wf?.status === "running") {
               await workflowRuntime.signalWorkflow(wf.workflowId, body.reversibleAction === "cancel_approval" ? "cancelApproval" : "revokeSignature", {
@@ -1371,6 +1370,10 @@ export function createHandler(options) {
                 reason: body.reason || body.reversibleAction,
               });
             }
+            setApprovals(doc, approvals.map((s) => s.emailTokenDigest
+              ? { ...s, emailTokenDigest: null, emailTokenUsed: true } : s));
+          } else if (lifecycle.state === "approval" || doc.approvals?.length) {
+            await refreshApprovalRoute(doc, approvals, lifecycle.state === "approval");
           }
           recordProvenance({
             docId: doc.id,
@@ -1395,9 +1398,8 @@ export function createHandler(options) {
               renewalWatchId: watch?.workflowId || null,
             });
           }
-        }
-        if (!body.to && !body.reversibleAction && doc.approvals?.length) {
-          doc.approvalWorkflowId = await syncApprovalWorkflow(workflowRuntime, doc, approvals);
+        } else if (doc.approvals?.length || ["approval", "signature"].includes(doc.lifecycle?.state)) {
+          await refreshApprovalRoute(doc, approvals);
         }
         save(doc);
         store.log(user, `lifecycle · ${doc.lifecycle?.state || "metadata"}`, doc.id);
@@ -1423,6 +1425,7 @@ export function createHandler(options) {
         const inputs = approvalInputs(doc);
         let steps = evaluateApprovals(doc, inputs);
         const type = body.type || "evaluate";
+        check(["evaluate", "decide", "nudge", "mintEmailToken"].includes(type), "Unknown approval action.");
         if (type === "mintEmailToken") checkEmailApprovalAccess(store, doc.id);
         const step = type === "evaluate" ? null : savedApproval(doc, steps, body.stepId);
         let emailLink = null;
@@ -1457,7 +1460,7 @@ export function createHandler(options) {
           });
           step.emailTokenDigest = emailLink.digest;
           step.emailTokenUsed = false;
-        } else check(type === "evaluate", "Unknown approval action.");
+        }
         doc.approvalWorkflowId = await syncApprovalWorkflow(workflowRuntime, doc, steps);
         if (type === "nudge") {
           await workflowRuntime.signalWorkflow(doc.approvalWorkflowId, "nudgeApprover", { stepId: step.id });
@@ -1644,6 +1647,11 @@ export function createHandler(options) {
           doc.settings = stripProjectRuntime(doc.settings);
           if (linked) doc.settings.projectId = linked.id;
           else delete doc.settings.projectId;
+        }
+        // Persist invalidation with the edit: withdrawing it before the next
+        // explicit evaluation must not make an earlier decision or link live again.
+        if (doc.approvals?.length || ["approval", "signature"].includes(doc.lifecycle?.state)) {
+          await refreshApprovalRoute(doc, evaluateApprovals(doc, approvalInputs(doc)));
         }
         save(doc);
         store.log(user, `${nextAction.type} · v${doc.revision}`, doc.id);

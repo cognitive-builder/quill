@@ -82,7 +82,7 @@ export function evaluateApprovals(
     businessUnit = null,
     vendor = null,
     dealVariables = {},
-    existingSteps = [],
+    existingSteps = doc?.approvals || [],
     reissueStepId = null,
     now = new Date().toISOString(),
   } = {},
@@ -237,10 +237,12 @@ export function evaluateApprovals(
   const termsFor = approvalTerms(doc, activeChanges);
   const context = sha256Hex(canonicalJson({
     dealVariables: vars,
+    parties: [doc.settings?.party, doc.settings?.clientName, doc.settings?.providerName],
     governingLaw: metrics.governingLaw,
     uncapped: metrics.uncapped,
-    businessUnit: [doc.businessUnitId, businessUnit?.id],
-    vendor: [doc.vendorId, vendor?.id, vendor?.legalName, vendor?.criticality, vendor?.riskScore, vendor?.infoSec],
+    businessUnitId: businessUnit?.id ?? doc.businessUnitId ?? null,
+    vendorId: doc.vendorId ?? vendor?.id ?? null,
+    vendor: [vendor?.id, vendor?.legalName, vendor?.jurisdiction, vendor?.criticality, vendor?.riskScore, vendor?.infoSec],
     playbook: [pb.id, pb.version],
   }));
 
@@ -263,7 +265,9 @@ export function evaluateApprovals(
     };
     const scopeDigest = sha256Hex(canonicalJson([context, route, req.triggers.sort(), termsFor(req)]));
     const prev = previous.get(role);
-    const sameRoute = prev && Object.keys(route).every((k) => canonicalJson(prev[k]) === canonicalJson(route[k]));
+    const sameRoute = prev && Object.keys(route).every((k) => Array.isArray(route[k])
+      ? canonicalJson([...(prev[k] || [])].sort()) === canonicalJson(route[k])
+      : prev[k] === route[k]);
     const keep = sameRoute && prev.scopeDigest === scopeDigest && prev.id !== reissueStepId
       && (!blocked || prev.status === "waiting_dependency");
     const logicCondition = req.conditions.join(" · ");
@@ -271,7 +275,7 @@ export function evaluateApprovals(
     // carry over the SLA clock of a matching, still-undecided legacy request.
     const legacyPending = sameRoute && !prev.scopeDigest && prev.revision === (doc.revision || 1)
       && prev.logicCondition === logicCondition && ["pending", "waiting_dependency"].includes(prev.status);
-    const requestedAt = (keep || legacyPending) && prev.requestedAt || now;
+    const requestedAt = (keep || legacyPending) && Number.isFinite(Date.parse(prev.requestedAt)) ? prev.requestedAt : now;
     const request = keep ? prev : {
       id: newStepId(scopeDigest, usedIds),
       revision: doc.revision || 1,

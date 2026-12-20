@@ -36,19 +36,29 @@ const WORD_NUMBERS = {
 
 const USD = /(?:\bUSD\s*\$?|\bUS\$|(?<![\w$])\$)\s*((?:\d{1,3}(?:,\d{3})+|\d+)(?:\.\d{1,2})?)(?:\s*(million|thousand|[mk]))?(?![\w%]|[.,]\d)/gi;
 const SCALE = { k: 1_000, thousand: 1_000, m: 1_000_000, million: 1_000_000 };
+const NON_PRICE = /\b(?:liabilit\w*|caps?|capped|limits?|limited|exceed\w*|insur\w*|coverage|damages|penalt\w*|indemn\w*|credits?|remed(?:y|ies))\b/;
+const UNCERTAIN_PRICE = /\b(?:if|unless|subject to|provided that|example|estimated|proposed|non-?binding|may|could|would)\b/;
+const FEE_LABEL = /^(?:(?:the|an?|total|aggregate|annual|fixed|flat|one-time|services?|subscription|saas|platform|license|contract|sow|project|professional) ){0,6}fees?$/;
 
 // Only accept amounts tied directly to a deal price or fee. Keep annual fees
 // as stated; never multiply a rate by a guessed term or add up line items.
 function priceKind(before, after) {
-  const left = before.toLowerCase().replace(/\s+/g, " ").split(/,(?!\d)|\b(?:and|but)\b/).at(-1).trim();
-  const right = after.toLowerCase().replace(/\s+/g, " ").trimStart().replace(/^, ?/, "");
-  const nonPrice = /\b(?:liabilit\w*|caps?|capped|limits?|limited|exceed\w*|insur\w*|coverage|damages|penalt\w*|indemn\w*|credits?)\b/;
-  if (nonPrice.test(left) || nonPrice.test(right.split(/,|\b(?:and|but|with)\b/)[0])) return null;
-  if (/\b(?:not|no|if|unless|example|estimated|maximum|minimum|up to|at least|monthly|weekly|daily|hourly|quarterly)\b/.test(left)) return null;
-  if (/^(?:[-–—/+%\d]|(?:through|to|or|plus|if|unless|billion|bn|cad|aud)\b|and (?:an? )?(?:additional )?(?:\$|usd\b))/.test(right)) return null;
-  if (/^(?:annually |per year |per annum )?(?:per (?!year\b|annum\b)|(?:for )?(?:each|every)\b|monthly|weekly|daily|hourly|quarterly)/.test(right)) return null;
+  const lead = before.toLowerCase().replace(/\s+/g, " ");
+  const tail = after.toLowerCase().replace(/\s+/g, " ").trimStart();
+  // Compare the entire lead-in: a condition or "lesser of X and contract
+  // value" can span a comma or conjunction.
+  if (UNCERTAIN_PRICE.test(lead) || /\b(?:lesser|greater|higher|lower) of\b/.test(lead)) return null;
+  const left = lead.split(/,(?!\d)|\b(?:and|but)\b/).at(-1).trim();
+  if (NON_PRICE.test(left) || NON_PRICE.test(tail.split(/,|\b(?:and|but|with)\b/, 1)[0])) return null;
+  if (/\b(?:not|no|each|every|maximum|minimum|up to|at least|monthly|weekly|daily|hourly|quarterly)\b/.test(left)) return null;
 
-  const subject = left.replace(/ ?[:=]$/, "")
+  const right = tail.replace(/^, ?/, "").replace(/^usd\b */, "");
+  if (UNCERTAIN_PRICE.test(right.split(/\b(?:and|but)\b/, 1)[0])) return null;
+  if (/^(?:[-–—/+%\d]|(?:through|to|or|plus|billion|bn|cad|aud)\b)/.test(right)) return null;
+  if (/^(?:and (?:an? )?(?:additional )?)?(?:[$€£]|usd\b)/.test(right) && !NON_PRICE.test(right)) return null;
+  if (/^(?:annually |per year |per annum )?(?:per (?!year\b|annum\b)|(?:for )?(?:each|every)\b|an? (?:hour|day|week|month|quarter)\b|monthly|weekly|daily|hourly|quarterly)/.test(right)) return null;
+
+  const subject = left.replace(/^(?:payment terms|pricing|compensation): /, "").replace(/ ?[:=]$/, "")
     .replace(/ (?:is|are|of|shall be|will be|amounts? to|equals?)$/, "");
   if (/\b(?:contract|agreement|order(?: form)?|sow|deal) total$/.test(subject)) return "total";
   const label = subject.replace(/ totals?$/, "")
@@ -59,20 +69,24 @@ function priceKind(before, after) {
   if (/\bpays?(?: (?:the )?(?:provider|vendor|supplier))?$/.test(label) && /^(?:in fees|for (?:the |all )?services)\b/.test(right)) return "fee";
 
   const fee = label.split(/\b(?:with|paid|pays?(?: (?:the )?(?:provider|vendor|supplier))?) /).at(-1);
-  if (!/^(?:(?:the|an?|total|aggregate|annual|fixed|flat|one-time|services?|subscription|saas|platform|license|contract|sow|project|implementation|professional) ){0,6}fees?$/.test(fee)) return null;
+  if (/\b(?:additional|implementation|setup|onboarding) fees?$/.test(fee)) return "component";
+  if (!FEE_LABEL.test(fee)) return null;
   return /\b(?:totals?|aggregate|initial term)\b/.test(left) ? "total" : "fee";
 }
 
 const UNCAPPED = /\b(?:(?:unlimited|uncapped)\s+liability|liability(?:\s+of\s+(?:each|the)\s+\w+)?(?:\s+(?:is|remains|(?:will|shall)\s+be)\s+|\s*:\s*)(?:unlimited|uncapped)|no\s+(?:cap|limit(?:ation)?)\s+(?:of|on|to)\s+liability)\b/gi;
 
 function affirmativeLiability(before, after) {
-  if (/\b(?:not|no|neither|nor|never|without|if|unless|example|would|may|could|insurance|reference|words?)\b|n['’]t\b/i.test(before)) return false;
+  if (/\binsurance\b/i.test(before.split(/,|\b(?:and|but)\b/i).at(-1))) return false;
+  if (/\b(?:not|no|neither|nor|never|without|if|unless|example|would|may|could|reference|words?)\b|n['’]t\b/i.test(before)) return false;
   if (/\b(?:avoid|reject|exclud|disclaim|declin|refus|prohibit)\w*/i.test(before)) return false;
-  return !/^\s*(?:insurance|coverage|policy|clause|(?:\w+\s+){0,4}(?:not|excluded|disclaimed|prohibited|rejected|waived|void|deleted))\b/i.test(after);
+  const scope = after.split(/\bbut\b/i, 1)[0];
+  return !/^\s*(?:insurance|coverage|policy|clause|(?:\w+\s+){0,4}(?:not|excluded|disclaimed|prohibited|rejected|waived|void|deleted))\b/i.test(scope);
 }
 
 function textSignals(clauses) {
   const fees = new Map(), totals = new Map();
+  let hasComponents = false;
   const uncappedCitations = [];
   for (const { id, kind, text } of clauses) {
     if (!text || kind === "title" || kind === "heading") continue;
@@ -89,6 +103,10 @@ function textSignals(clauses) {
         const end = m.index + m[0].length;
         const type = priceKind(statement.slice(Math.max(0, m.index - 200), m.index), statement.slice(end, end + 100));
         if (!type) continue;
+        if (type === "component") {
+          hasComponents = true;
+          continue;
+        }
         const cents = Math.round(Number(m[1].replaceAll(",", "")) * 100) * (SCALE[m[2]?.toLowerCase()] || 1);
         if (Number.isSafeInteger(cents) && cents > 0) {
           (type === "total" ? totals : fees).set(cents / 100, citation(m));
@@ -103,7 +121,7 @@ function textSignals(clauses) {
       }
     }
   }
-  const candidates = totals.size ? totals : fees;
+  const candidates = totals.size || hasComponents ? totals : fees;
   const value = candidates.size === 1 ? candidates.keys().next().value : null;
   return { value, citation: candidates.get(value) || null, uncappedCitations };
 }

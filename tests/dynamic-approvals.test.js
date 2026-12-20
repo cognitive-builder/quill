@@ -135,6 +135,24 @@ test("Finance decisions bind value, scope and wording, not comments; retired req
   assert.equal(new Set(restored.map((step) => step.id)).size, restored.length);
 });
 
+test("a clause approval follows its scoped terms, represented party and assignment", () => {
+  const doc = {
+    id: "license", settings: { party: "Client" },
+    clauses: [{ id: "ip", text: "Provider owns the deliverables." }, { id: "notice", text: "By mail." }],
+    changes: [{ clauseId: "ip", ruleId: "ownership", status: "tracked", position: "Fallback", after: "Client has a license." }],
+  };
+  const [step] = evaluateApprovals(doc);
+  doc.approvals = applyApprovalDecision([{ ...step, assigneeUsername: "alex" }], {
+    stepId: step.id, decision: "approved", actor: step.assignee,
+  });
+  doc.clauses[1].text = "Electronic notice permitted.";
+  assert.deepEqual(evaluateApprovals(doc), doc.approvals);
+  const switched = evaluateApprovals({ ...doc, settings: { party: "Provider" } });
+  assert.equal(switched[0].status, "pending");
+  doc.changes[0].after = "Client has a revocable license.";
+  assert.equal(evaluateApprovals(doc)[0].status, "pending");
+});
+
 test("reassigning Legal or adding an upstream dependency invalidates the GC decision", () => {
   const businessUnit = seedBusinessUnits()[0];
   const doc = {
@@ -185,6 +203,24 @@ test("approval SLAs run from the original request in business days, including af
   assert.equal(fresh.nudgeCount, 0);
   assert.equal(fresh.emailTokenDigest, null);
   assert.equal(retired.emailTokenDigest, null);
+});
+
+test("legacy decisions and links without a terms fingerprint are retired, not silently trusted", () => {
+  const doc = { id: "legacy", dealVariables: { contractValueUsd: 1_500_000 } };
+  const [legacy] = evaluateApprovals(doc, { now: "2026-12-18T12:00:00.000Z" });
+  delete legacy.scopeDigest;
+  legacy.emailTokenDigest = "legacy-link";
+  legacy.slaDueAt = "2026-12-21T12:00:00.000Z";
+  const [fresh] = evaluateApprovals(doc, { existingSteps: [legacy] });
+  assert.notEqual(fresh.id, legacy.id);
+  assert.equal(fresh.requestedAt, legacy.requestedAt);
+  assert.equal(fresh.slaDueAt, "2026-12-23T12:00:00.000Z");
+  assert.equal(fresh.emailTokenDigest, null);
+  const decided = { ...legacy, status: "approved", decidedBy: "Earlier approver" };
+  const [replacement, history] = evaluateApprovals(doc, { existingSteps: [decided] });
+  assert.equal(replacement.status, "pending");
+  assert.equal(history.previousStatus, "approved");
+  assert.equal(history.decidedBy, decided.decidedBy);
 });
 
 test("single-use HMAC email approval tokens verify cleanly and block replay, tamper, and expiry", () => {
