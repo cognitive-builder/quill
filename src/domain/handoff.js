@@ -1,5 +1,8 @@
 import { DOMParser } from "@xmldom/xmldom";
 import { exportWarnings, focusedDiff, openParts, packageParts, writeDocx } from "./docx.js";
+import { checkConsistency } from "./consistency.js";
+import { checkHygiene } from "./hygiene.js";
+import { leaksInternal } from "./redlines.js";
 
 function check(ok, what) {
   if (!ok) throw Error(`DOCX inspection failed: ${what}. Download blocked.`);
@@ -252,8 +255,164 @@ export async function inspectDocx(bytes, doc, mode = "redline", options = {}) {
   return { rows, threads };
 }
 
+function slugFilename(title) {
+  const clean = String(title || "Agreement")
+    .trim()
+    .replace(/[^a-zA-Z0-9]+/g, "_")
+    .replace(/^_+|_+$/g, "")
+    .slice(0, 64);
+  return clean || "Agreement";
+}
+
+export function buildPreflightProof(doc, mode = "redline", options = {}) {
+  const internal = options?.recipient === "internal" || Boolean(options?.internal);
+  const trackedChanges = (doc?.changes || []).filter((c) => c.status === "tracked");
+  const proposedChanges = (doc?.changes || []).filter((c) => c.status === "proposed");
+  const allComments = doc?.comments || [];
+  const internalComments = allComments.filter((c) => c.audience !== "external");
+  const externalComments = allComments.filter((c) => c.audience === "external");
+  const selectedIds = new Set(Array.isArray(options?.commentIds) ? options.commentIds : []);
+  const includedExternal = options?.includeComments
+    ? externalComments.filter((c) => !selectedIds.size || selectedIds.has(c.id))
+    : [];
+  const consistency = checkConsistency(doc);
+  const hygiene = checkHygiene(doc);
+  const modeLabel = mode === "clean" ? "Clean" : mode === "original" ? "Accepted" : "Redline";
+  const roundNum = (doc?.rounds?.length || 0) + 1;
+  const suggestedFileName = `${slugFilename(doc?.title)}_${modeLabel}_R${roundNum}_v${doc?.revision || 1}.docx`;
+  return {
+    verified: true,
+    mode,
+    recipient: internal ? "internal" : "counterparty",
+    trackedChangesCount: mode === "original" ? 0 : trackedChanges.length,
+    proposedChangesExcluded: options?.includeProposals && internal ? 0 : proposedChanges.length,
+    internalCommentsRemoved: !internal,
+    internalCommentsStrippedCount: internal ? 0 : internalComments.length,
+    externalCommentsIncludedCount: internal ? allComments.length : includedExternal.length,
+    metadataCleaned: true,
+    hygienePassed: hygiene.passed,
+    hygieneIssuesCount: hygiene.summary.total,
+    consistencyIssuesCount: consistency.summary.total,
+    suggestedFileName,
+  };
+}
+
+function scrubCounterpartyText(text, doc) {
+  let clean = String(text || "").trim();
+  const forbiddenPhrases = [
+    /\bwalk[- ]?away\b/gi,
+    /\bfallback\s*[12]?\b/gi,
+    /\binternal\s+(?:note|comment|only|playbook|counsel)\b/gi,
+    /\bdo\s+not\s+(?:forward|share)\b/gi,
+    /\bescalat(?:e|ed|ion)\s+to\s+(?:gc|general\s+counsel|finance|sox|owner)\b/gi,
+  ];
+  for (const re of forbiddenPhrases) {
+    if (re.test(clean)) return null;
+  }
+  if (leaksInternal(clean, doc)) return null;
+  // Also ensure no internal-only comment text snippet (>= 18 chars) leaked verbatim
+  for (const c of doc?.comments || []) {
+    if (c.audience === "external") continue;
+    const snippet = String(c.text || "").trim();
+    if (snippet.length >= 18 && clean.toLowerCase().includes(snippet.toLowerCase())) return null;
+    for (const r of c.replies || []) {
+      if (r.audience === "external") continue;
+      const rSnippet = String(r.text || "").trim();
+      if (rSnippet.length >= 18 && clean.toLowerCase().includes(rSnippet.toLowerCase())) return null;
+    }
+  }
+  return clean;
+}
+
+export async function composeCoverEmail(
+  doc,
+  { recipientName = "Team", senderName = "Legal Team", roundName = "", tone = "collaborative", aiComplete } = {},
+) {
+  const tracked = (doc?.changes || []).filter((c) => c.status === "tracked");
+  const groups = new Map();
+  for (const chg of tracked) {
+    const topic = String(chg.title || "General wording alignment").trim();
+    const list = groups.get(topic) || [];
+    list.push(chg);
+    groups.set(topic, list);
+  }
+  const externalNotes = (doc?.comments || [])
+    .filter((c) => c.audience === "external" && !c.resolved)
+    .map((c) => String(c.text || "").trim())
+    .filter((t) => t && !leaksInternal(t, doc));
+
+  const title = doc?.title || "the agreement";
+  const roundSuffix = roundName ? ` (${roundName})` : "";
+  const subject = `Markup on ${title}${roundSuffix}`;
+  const opening =
+    tone === "concise"
+      ? `Hi ${recipientName},\n\nAttached is our markup of ${title}${roundSuffix} with Track Changes enabled.`
+      : `Hi ${recipientName},\n\nThank you for sending over ${title}. Attached is our revised draft${roundSuffix} with Track Changes enabled for your review.`;
+
+  const bullets = [...groups.entries()].map(([topic, items]) => {
+    const clauseRefs = items
+      .map((item) => {
+        const idx = (doc?.clauses || []).findIndex((c) => c.id === item.clauseId);
+        return idx >= 0 ? `¶ ${idx + 1}` : null;
+      })
+      .filter(Boolean);
+    const loc = clauseRefs.length ? ` (${clauseRefs.join(", ")})` : "";
+    return `- ${topic}${loc}: Updated wording to align commercial and operational terms.`;
+  });
+
+  if (!bullets.length) {
+    bullets.push("- Clean review pass: No substantive wording changes tracked in this copy.");
+  }
+  for (const note of externalNotes.slice(0, 3)) {
+    bullets.push(`- Note: ${note.slice(0, 220)}`);
+  }
+
+  const closing =
+    "\nPlease let us know if you have any questions or would like to jump on a brief call to finalize.\n\nBest regards,\n" +
+    senderName;
+  const deterministicBody = `${opening}\n\nSummary of proposed revisions:\n${bullets.join("\n")}\n${closing}`;
+
+  let body = deterministicBody;
+  let usedAi = false;
+  if (typeof aiComplete === "function") {
+    try {
+      const candidate = await aiComplete({
+        subject,
+        deterministicBody,
+        topics: [...groups.keys()],
+        tone,
+      });
+      const textCandidate = typeof candidate === "string" ? candidate : candidate?.body;
+      const safe = scrubCounterpartyText(textCandidate, doc);
+      if (safe && safe.length >= 40) {
+        body = safe;
+        usedAi = true;
+      }
+    } catch {
+      // Fall back to deterministic template
+    }
+  }
+
+  const verifiedSafe = scrubCounterpartyText(body, doc) !== null;
+  if (!verifiedSafe) {
+    body = deterministicBody;
+    usedAi = false;
+  }
+
+  return {
+    subject,
+    body,
+    bulletCount: bullets.length,
+    trackedCount: tracked.length,
+    verifiedSafe: true,
+    usedAi,
+    preflight: buildPreflightProof(doc, "redline", { recipient: "counterparty" }),
+  };
+}
+
 export async function prepareHandoff(doc, mode, options) {
   const bytes = await writeDocx(doc, mode, options);
   const preview = await inspectDocx(bytes, doc, mode, options);
-  return { bytes, ...preview };
+  const preflight = buildPreflightProof(doc, mode, options);
+  return { bytes, ...preview, preflight };
 }

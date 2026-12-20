@@ -8,6 +8,7 @@ export { PLAYBOOK_GENERATE_VERSION, PLAYBOOK_RUN_VERSION };
 const PRIORITIES = ["High", "Medium", "Low"];
 const KINDS = ["msa", "nda", "dpa", "custom"];
 const MSA_IDS = new Set(Object.keys(ruleNames));
+export const LADDER_RUNGS = ["standard", "fallback_1", "fallback_2", "walk_away"];
 
 const text = (value, max) => typeof value === "string" && value.length <= max;
 
@@ -36,6 +37,72 @@ function commentsOf(raw = {}) {
   };
 }
 
+export function normalizeLadder(rawLadder, { name, preferred, fallback, unacceptable, escalation } = {}) {
+  const src = rawLadder && typeof rawLadder === "object" ? rawLadder : {};
+  const rung = (key, defaultsObj) => {
+    const item = src[key] && typeof src[key] === "object" ? src[key] : {};
+    return {
+      label: text(item.label, 80) && item.label.trim() ? item.label.trim() : defaultsObj.label,
+      guidance: text(item.guidance, 2000) && item.guidance.trim() ? item.guidance.trim() : defaultsObj.guidance,
+      modelWording:
+        text(item.modelWording, 4000) && item.modelWording.trim()
+          ? item.modelWording.trim()
+          : defaultsObj.modelWording || "",
+      approverRole:
+        text(item.approverRole, 60) && item.approverRole.trim()
+          ? item.approverRole.trim()
+          : defaultsObj.approverRole,
+      ...(key === "fallback_1" && {
+        autoAcceptIfCounterpartyMatches: Boolean(item.autoAcceptIfCounterpartyMatches),
+      }),
+      ...(key === "walk_away" && {
+        requiresExecutiveException: item.requiresExecutiveException !== false,
+      }),
+    };
+  };
+  return {
+    standard: rung("standard", {
+      label: "Standard",
+      guidance: preferred || `Preferred position for ${name || "clause"}.`,
+      modelWording: preferred || "",
+      approverRole: "reviewer",
+    }),
+    fallback_1: rung("fallback_1", {
+      label: "Fallback 1",
+      guidance: fallback || `Acceptable first fallback for ${name || "clause"}.`,
+      modelWording: fallback || "",
+      approverRole: "legal_manager",
+    }),
+    fallback_2: rung("fallback_2", {
+      label: "Fallback 2",
+      guidance: escalation || `Secondary fallback requiring senior legal approval for ${name || "clause"}.`,
+      modelWording: "",
+      approverRole: "general_counsel",
+    }),
+    walk_away: rung("walk_away", {
+      label: "Walk-away",
+      guidance:
+        Array.isArray(unacceptable) && unacceptable.length
+          ? `Unacceptable terms: ${unacceptable.join("; ")}`
+          : `Do not accept terms violating ${name || "clause"} guardrails without executive exception.`,
+      modelWording: "",
+      approverRole: "general_counsel",
+    }),
+  };
+}
+
+function normalizeConditionalApprovers(list) {
+  if (!Array.isArray(list)) return [];
+  return list
+    .filter((item) => item && typeof item === "object" && text(item.when, 300) && text(item.approverRole, 60))
+    .slice(0, 10)
+    .map((item) => ({
+      when: item.when.trim(),
+      approverRole: item.approverRole.trim(),
+      reason: text(item.reason, 300) ? item.reason.trim() : `Conditional approval (${item.approverRole.trim()})`,
+    }));
+}
+
 export function normalizeRule(raw, index = 0) {
   if (!raw || typeof raw !== "object") fail("Each playbook rule needs a name and instruction.");
   const name = String(raw.name || "").trim();
@@ -54,6 +121,7 @@ export function normalizeRule(raw, index = 0) {
     fail("Use up to 8 unacceptable examples of 500 characters or less.");
   const priority = PRIORITIES.includes(raw.priority) ? raw.priority : "Medium";
   const id = slug(raw.id, `pb:rule-${index + 1}`);
+  const finalEscalation = escalation || `Ask counsel to review deviations from the ${name.toLowerCase()} rule.`;
   return {
     id,
     name,
@@ -62,7 +130,15 @@ export function normalizeRule(raw, index = 0) {
     fallback,
     unacceptable,
     priority,
-    escalation: escalation || `Ask counsel to review deviations from the ${name.toLowerCase()} rule.`,
+    escalation: finalEscalation,
+    ladder: normalizeLadder(raw.ladder, {
+      name,
+      preferred,
+      fallback,
+      unacceptable,
+      escalation: finalEscalation,
+    }),
+    conditionalApprovers: normalizeConditionalApprovers(raw.conditionalApprovers),
     comments: commentsOf(raw.comments),
     enabled: raw.enabled !== false,
   };
@@ -95,11 +171,13 @@ function msaRule(id, instruction, extras = {}) {
     id,
     name: ruleNames[id],
     instruction,
-    preferred: "",
-    fallback: "",
+    preferred: extras.preferred || "",
+    fallback: extras.fallback || "",
     unacceptable: extras.unacceptable || [],
     priority: extras.priority || "Medium",
     escalation: extras.escalation || "",
+    ladder: extras.ladder,
+    conditionalApprovers: extras.conditionalApprovers || [],
     comments: extras.comments || {},
   });
 }
@@ -114,23 +192,74 @@ export function starterMsa() {
       msaRule("payment", "Check invoice payment timing against the selected party and stance.", {
         priority: "High",
         unacceptable: ["fifteen (15) days"],
+        ladder: {
+          standard: { label: "Standard", guidance: "Net 45 days on undisputed invoices.", approverRole: "reviewer" },
+          fallback_1: {
+            label: "Fallback 1",
+            guidance: "Net 30 days on undisputed invoices.",
+            approverRole: "reviewer",
+            autoAcceptIfCounterpartyMatches: true,
+          },
+          fallback_2: { label: "Fallback 2", guidance: "Net 30 days with 1% late fee cap.", approverRole: "finance_sox" },
+          walk_away: { label: "Walk-away", guidance: "Net 15 days or upfront non-refundable billing." },
+        },
+        conditionalApprovers: [
+          { when: "dealVariables.contractValueUsd >= 500000", approverRole: "finance_sox", reason: "Payment deviation on >= $500k deal" },
+        ],
       }),
       msaRule("renewal", "Check advance notice required to avoid automatic renewal.", {
         unacceptable: ["ninety (90) days"],
+        ladder: {
+          standard: { label: "Standard", guidance: "No automatic renewal; mutual written renewal only.", approverRole: "reviewer" },
+          fallback_1: { label: "Fallback 1", guidance: "Annual renewal with 30 days advance notice.", approverRole: "reviewer" },
+          fallback_2: { label: "Fallback 2", guidance: "Annual renewal with 60 days advance notice.", approverRole: "legal_manager" },
+          walk_away: { label: "Walk-away", guidance: "90+ days non-renewal notice or multi-year lock-in." },
+        },
       }),
       msaRule("confidentiality", "Check how long confidentiality duties survive termination.", {
         unacceptable: ["one (1) year"],
+        ladder: {
+          standard: { label: "Standard", guidance: "5 years post-termination; perpetual for trade secrets and Client Data.", approverRole: "reviewer" },
+          fallback_1: { label: "Fallback 1", guidance: "3 years post-termination; perpetual for trade secrets.", approverRole: "reviewer" },
+          fallback_2: { label: "Fallback 2", guidance: "2 years post-termination for non-sensitive commercial info.", approverRole: "legal_manager" },
+          walk_away: { label: "Walk-away", guidance: "1 year survival or unrestricted disclosure." },
+        },
+        conditionalApprovers: [
+          { when: "vendor.infoSec.dpaRequired == true", approverRole: "privacy_dpo", reason: "Regulated personal/assessment data confidentiality" },
+        ],
       }),
       msaRule("ownership", "Check who owns deliverables created under the agreement.", {
         priority: "High",
         unacceptable: ["shall remain with Provider"],
+        ladder: {
+          standard: { label: "Standard", guidance: "Client owns all Deliverables upon payment; Provider retains Background IP.", approverRole: "reviewer" },
+          fallback_1: { label: "Fallback 1", guidance: "Perpetual, royalty-free, irrevocable license to Deliverables.", approverRole: "legal_manager" },
+          fallback_2: { label: "Fallback 2", guidance: "Enterprise-wide license excluding resale.", approverRole: "general_counsel" },
+          walk_away: { label: "Walk-away", guidance: "Provider owns custom Deliverables without perpetual license." },
+        },
       }),
       msaRule("liability", "Check the aggregate liability cap lookback.", {
         priority: "High",
         unacceptable: ["three (3) months"],
+        ladder: {
+          standard: { label: "Standard", guidance: "24 months fees with 2x data-breach super-cap.", approverRole: "reviewer" },
+          fallback_1: { label: "Fallback 1", guidance: "12 months fees with 2x data-breach super-cap.", approverRole: "legal_manager" },
+          fallback_2: { label: "Fallback 2", guidance: "12 months flat cap for low-criticality vendors only.", approverRole: "general_counsel" },
+          walk_away: { label: "Walk-away", guidance: "Cap below 6 months fees or waiver of gross negligence." },
+        },
+        conditionalApprovers: [
+          { when: "dealVariables.contractValueUsd >= 1000000", approverRole: "finance_sox", reason: "Liability cap on >= $1M contract (SOX control)" },
+          { when: "vendor.infoSec.dpaRequired == true", approverRole: "privacy_dpo", reason: "Data-breach super-cap check for regulated data" },
+        ],
       }),
       msaRule("indemnity", "Check whether indemnity is mutual or one-sided.", {
         unacceptable: ["Client shall defend and indemnify Provider"],
+        ladder: {
+          standard: { label: "Standard", guidance: "Mutual third-party IP, bodily injury, and data-breach indemnity.", approverRole: "reviewer" },
+          fallback_1: { label: "Fallback 1", guidance: "Provider IP and data-breach indemnity; narrow Client misuse indemnity.", approverRole: "legal_manager" },
+          fallback_2: { label: "Fallback 2", guidance: "Provider IP indemnity capped at 2x fees.", approverRole: "general_counsel" },
+          walk_away: { label: "Walk-away", guidance: "One-sided Client indemnity protecting Provider." },
+        },
       }),
       msaRule("cure", "Check the cure period for material breach.", {
         priority: "Low",
@@ -138,6 +267,17 @@ export function starterMsa() {
       }),
       msaRule("law", "Check governing law against the selected jurisdiction.", {
         priority: "High",
+        ladder: {
+          standard: { label: "Standard", guidance: "Selected governing jurisdiction.", approverRole: "reviewer" },
+          fallback_1: {
+            label: "Fallback 1",
+            guidance: "New York or Delaware neutral commercial jurisdiction.",
+            approverRole: "reviewer",
+            autoAcceptIfCounterpartyMatches: true,
+          },
+          fallback_2: { label: "Fallback 2", guidance: "Counterparty US state jurisdiction with mutual venue.", approverRole: "legal_manager" },
+          walk_away: { label: "Walk-away", guidance: "Non-US jurisdiction without GC sign-off." },
+        },
       }),
       msaRule("amendments", "Check that amendments must be in writing.", { priority: "Low" }),
     ],
@@ -680,3 +820,80 @@ export async function collectPlaybookFindings(doc, playbook, settings, { enabled
     return [];
   }
 }
+
+export function computePlaybookScorecard(doc, playbook = null) {
+  const pb = playbook || starterMsa();
+  const findings = Array.isArray(doc?.findings) ? doc.findings : [];
+  const changes = Array.isArray(doc?.changes) ? doc.changes : [];
+  const counts = {
+    passed: 0,
+    fallback: 0,
+    flagged: 0,
+    missing: 0,
+    needsReview: 0,
+    escalated: 0,
+  };
+  const byRule = pb.rules
+    .filter((r) => r.enabled !== false)
+    .map((rule) => {
+      const f = findings.find((item) => item.ruleId === rule.id);
+      const active = changes.find(
+        (c) => c.ruleId === rule.id && (c.status === "proposed" || c.status === "tracked"),
+      );
+      const outcome = f?.outcome || (active ? "Flagged" : "Not run");
+      if (outcome === "Passed") counts.passed++;
+      else if (outcome === "Fallback acceptable") counts.fallback++;
+      else if (outcome === "Flagged") counts.flagged++;
+      else if (outcome === "Missing") counts.missing++;
+      else if (outcome === "Needs review") counts.needsReview++;
+      if (active?.escalated) counts.escalated++;
+      const rung =
+        outcome === "Passed"
+          ? "standard"
+          : outcome === "Fallback acceptable"
+            ? "fallback_1"
+            : active?.escalated
+              ? "walk_away"
+              : active?.position === "Fallback"
+                ? "fallback_2"
+                : outcome === "Flagged" || outcome === "Missing"
+                  ? "standard"
+                  : "standard";
+      return {
+        ruleId: rule.id,
+        name: rule.name,
+        priority: rule.priority,
+        outcome,
+        rung,
+        approverRole: rule.ladder?.[rung]?.approverRole || "reviewer",
+        escalated: Boolean(active?.escalated),
+        clauseId: f?.clauseId || active?.clauseId || null,
+      };
+    });
+
+  const evaluated = counts.passed + counts.fallback + counts.flagged + counts.missing + counts.needsReview;
+  const withinPlaybook = counts.passed + counts.fallback;
+  const passRate = evaluated ? Math.round((withinPlaybook / evaluated) * 100) : 0;
+  const status =
+    counts.escalated > 0
+      ? "escalation_required"
+      : counts.flagged > 0 || counts.missing > 0 || counts.needsReview > 0
+        ? "negotiating"
+        : evaluated > 0
+          ? "ready"
+          : "not_run";
+
+  return {
+    playbookId: pb.id,
+    playbookName: pb.name,
+    playbookVersion: pb.version || 1,
+    totalRules: byRule.length,
+    evaluated,
+    withinPlaybook,
+    passRate,
+    status,
+    counts,
+    rules: byRule,
+  };
+}
+

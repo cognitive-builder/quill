@@ -13,7 +13,9 @@ import { buildScopeDisclosure, checkHygiene } from "../domain/hygiene.js";
 import { readPdf } from "../domain/pdf.js";
 import { hiddenRedlines } from "../domain/rounds.js";
 import { collectFirstPass } from "../domain/firstpass.js";
+import { buildPreflightProof, composeCoverEmail } from "../domain/handoff.js";
 import { lookupPrecedent, PRECEDENT_LABEL } from "../domain/precedent.js";
+import { scoreDocumentRisk } from "../domain/risk.js";
 import {
   applyProjectSettings,
   PROJECT_LIMITS,
@@ -32,6 +34,7 @@ import {
 import {
   collectPlaybookDraft,
   collectPlaybookFindings,
+  computePlaybookScorecard,
   playbookList,
   resolvePlaybook,
 } from "../domain/playbook.js";
@@ -152,6 +155,11 @@ export function createHandler(options) {
     store.write(store.docFile(doc.id), doc);
     for (const client of clients.get(doc.id) || [])
       client.res.write(`event: update\ndata: ${doc.revision}\n\n`);
+  }
+  function emitProgress(docId, stage) {
+    const payload = JSON.stringify(stage);
+    for (const client of clients.get(docId) || [])
+      client.res.write(`event: progress\ndata: ${payload}\n\n`);
   }
   function remove(id, owner) {
     check(store.has(id), "Document not found", 404);
@@ -317,6 +325,18 @@ export function createHandler(options) {
               attachments: linked.attachments,
             }),
             hiddenRedlines: hiddenRedlines(doc),
+          });
+        }
+        if (route === "/api/risk") {
+          const linked = loadLinkedProject(id);
+          const saved = [...store.documents()].flatMap((item) => item.policies || []);
+          const playbook = resolvePlaybook(doc.settings || {}, saved);
+          return json({
+            risk: scoreDocumentRisk(doc, {
+              playbook,
+              attachments: linked.attachments,
+            }),
+            scorecard: computePlaybookScorecard(doc, playbook),
           });
         }
         if (route === "/api/version") {
@@ -533,6 +553,24 @@ export function createHandler(options) {
         }
         check(false, "Unknown project action.");
       }
+      if (post && route === "/api/cover-email") {
+        const user = store.require(req);
+        store.authorize(user, "round");
+        check(store.has(id), "Document not found", 404);
+        const body = await requestBody(req, 64_000);
+        const doc = store.load(id);
+        const note = await composeCoverEmail(doc, {
+          recipientName: typeof body.recipientName === "string" ? body.recipientName.slice(0, 80) : "Team",
+          senderName:
+            user.name || (typeof body.senderName === "string" ? body.senderName.slice(0, 80) : "Legal Team"),
+          roundName: typeof body.roundName === "string" ? body.roundName.slice(0, 80) : "",
+          tone: body.tone === "concise" ? "concise" : "collaborative",
+        });
+        return json({
+          ...note,
+          preflight: buildPreflightProof(doc, body.mode || "redline", { recipient: "counterparty" }),
+        });
+      }
       if (post && route === "/api/import-pdf") {
         const user = store.require(req);
         store.authorize(user, "import");
@@ -639,6 +677,7 @@ export function createHandler(options) {
           try {
             aiFindings = await collectFirstPass(current, scoped, {
               enabled,
+              onStage: (stage) => emitProgress(id, stage),
               complete: enabled
                 ? (request) => complete(provider, request, { timeoutMs, secrets })
                 : undefined,
