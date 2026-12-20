@@ -7,6 +7,7 @@ import {
   ShieldAlert, SlidersHorizontal, Upload, X,
 } from "lucide-react";
 import { useDesk } from "./ui.jsx";
+import { taskRoute } from "./navigation.js";
 import {
   assignedTo, bands, focusLabels, label, matches, matchesApproval, matchesRenewal,
   playbookStats, records, sortDocs, sortKeys, stages, valueSourceLabel, workItems,
@@ -550,7 +551,21 @@ function MatchDetail({ doc, route }) {
 }
 
 function ContractsTable({ rows, sort, direction, update }) {
-  const { openDoc, route } = useDesk();
+  const { openDoc, route, navigate } = useDesk();
+  function open(doc) {
+    const id = doc.docId;
+    if (route.focus === "hidden") return navigate(...taskRoute("hidden_redline", id, doc.hiddenIssueId));
+    if (route.approver || ["approvals", "overdue", "pending"].includes(route.focus)) {
+      const matches = doc.approvals.filter((s) => matchesApproval(s, route));
+      return navigate(...taskRoute("approval", id, matches.length === 1 ? matches[0].stepId : undefined));
+    }
+    if (route.month || ["renewals", "auto"].includes(route.focus)) {
+      const renewal = doc.renewals.find((o) => matchesRenewal(o, route));
+      return navigate(...taskRoute("obligation", id, renewal?.id));
+    }
+    if (route.focus === "obligations") return navigate("obligations", { id, filter: "matter" });
+    openDoc(id);
+  }
   const sortBy = (next) => {
     const desc = next === sort ? direction === "asc" : ["value", "updatedAt", "overallRiskScore"].includes(next);
     update({ sort: next, dir: desc ? "desc" : "asc" });
@@ -586,7 +601,7 @@ function ContractsTable({ rows, sort, direction, update }) {
         </thead>
         <tbody>
           {rows.slice(start, start + pageSize).map((d) => (
-            <tr key={d.docId} onClick={() => openDoc(d.docId)}>
+            <tr key={d.docId} onClick={() => open(d)}>
               <td>
                 <button className="insDoc" title={d.title} aria-label={`Open ${d.title}`}>
                   <span className="insIcon ins-blue"><FileText /></span>
@@ -701,20 +716,17 @@ const workFilters = [
 ];
 
 function WorkRow({ item }) {
-  const { navigate, openDoc } = useDesk();
+  const { navigate } = useDesk();
   const { type, doc, title, owner, due, overdue, soon, days } = item;
   const { icon: Icon, tone, link } = workTypes[type];
-  const id = doc.docId;
   const dueLabel = overdue ? (due ? "Overdue" : "Past SLA") : days === 0 ? "Due today" :
     days === 1 ? "Due tomorrow" : soon ? `Due in ${days} days` : due ? "Due" : label(doc.stage);
   function open() {
-    if (type === "approval") navigate("approvals", { id, tab: "approvals" });
-    else if (type === "obligation") navigate("obligations", { id, obligationId: item.id });
-    else openDoc(id);
+    navigate(...item.target);
   }
   return (
     <li className="insTask">
-      <button className="insDoc" onClick={() => openDoc(id)} title={doc.title}>
+      <button className="insDoc" onClick={open} title={doc.title}>
         <span className={`insIcon ins-${tone}`}><Icon /></span>
         <span><strong>{doc.title}</strong><small>{title}</small></span>
       </button>

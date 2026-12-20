@@ -12,7 +12,7 @@ import {
   Workflow,
 } from "lucide-react";
 import { response, shortTime, useDesk } from "./ui.jsx";
-import { locationFor } from "./navigation.js";
+import { locationFor, taskRoute } from "./navigation.js";
 import { STATE_LABELS } from "../domain/lifecycle.js";
 import { resolveEffectivePolicy } from "../domain/vendors.js";
 import "./workflow-pages.css";
@@ -151,9 +151,8 @@ function MatterPicker({ id, tab }) {
 }
 
 function Board({ revision }) {
-  const { navigate } = useDesk();
+  const { navigate, route } = useDesk();
   const board = useResource("/api/approvals/board", revision);
-  const [filter, setFilter] = useState("all");
   if (!board.data) return <LoadState source={board} />;
   const columns = board.data.columns;
   const items = columns.flatMap((col) => col.items);
@@ -164,7 +163,8 @@ function Board({ revision }) {
     ["waiting_dependency", "Waiting on approval", (i) => i.status === "waiting_dependency"],
     ["overdue", "Past due", (i) => i.overdue],
   ];
-  const matches = filters.find(([key]) => key === filter)[2];
+  const [filter, , matches] = filters.find(([key]) => key === route.filter) || filters[0];
+  const setFilter = (filter) => navigate("approvals", { filter: filter === "all" ? null : filter });
   return (
     <>
       <div className="clmKpiGrid" role="group" aria-label="Filter approval steps">
@@ -217,11 +217,11 @@ function Board({ revision }) {
                   <a
                     key={`${item.reviewId}:${item.stepId}`}
                     className="boardCard"
-                    href={locationFor("approvals", { id: item.reviewId, tab: "approvals" })}
+                    href={locationFor(...taskRoute("approval", item.reviewId, item.stepId))}
                     onClick={(e) => {
                       if (e.metaKey || e.ctrlKey || e.shiftKey || e.altKey) return;
                       e.preventDefault();
-                      navigate("approvals", { id: item.reviewId, tab: "approvals" });
+                      navigate(...taskRoute("approval", item.reviewId, item.stepId));
                     }}
                   >
                     <span className="clmCardHead">
@@ -249,7 +249,7 @@ function Board({ revision }) {
 }
 
 function Matter({ id, revision, tab }) {
-  const { role, toast } = useDesk();
+  const { role, toast, route, navigate } = useDesk();
   const query = `?id=${encodeURIComponent(id)}`;
   const approvals = useResource("/api/approvals" + query, revision);
   const lifecycle = useResource("/api/lifecycle" + query, revision);
@@ -261,6 +261,7 @@ function Matter({ id, revision, tab }) {
   if (waiting) return <LoadState source={waiting} />;
 
   const steps = approvals.data.approvals.filter((s) => s.status !== "superseded");
+  const visible = route.stepId ? steps.filter((s) => s.id === route.stepId) : steps;
   const previous = approvals.data.approvals.filter((s) => s.status === "superseded" && s.decidedAt);
   const open = steps.filter((s) => s.status !== "approved");
   // GET previews current rules. Decisions and reminders can only target saved steps.
@@ -329,13 +330,23 @@ function Matter({ id, revision, tab }) {
               can be recorded.
             </p>
           )}
-          {!steps.length && (
+          {route.stepId && (
+            <div className="clmCardHead">
+              <span className="clmSub" role="status">
+                {visible.length ? "Showing the linked decision." : "This decision was replaced or is no longer available."}
+              </span>
+              <button type="button" onClick={() => navigate("approvals", { id, tab: "approvals" })}>
+                Show all steps
+              </button>
+            </div>
+          )}
+          {!route.stepId && !steps.length && (
             <div className="clmCard wpEmpty">
               <ShieldCheck />
               No approvals required for the current terms.
             </div>
           )}
-          {steps.map((step) => (
+          {visible.map((step) => (
             <Decision key={step.id} step={step} {...controls} canEdit={canEdit && !needsRouting} />
           ))}
           {previous.length > 0 && (
@@ -375,7 +386,7 @@ function Decision({ step, canEdit, busy, run }) {
       decision === "approved" ? `${step.approverLabel} approval recorded` : "Revision requested",
     );
   return (
-    <article className="clmCard">
+    <article className="clmCard" data-step-id={step.id} aria-label={step.approverLabel}>
       <div className="clmCardHead">
         <h3>
           {step.approverLabel} · {step.assignee}

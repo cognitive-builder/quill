@@ -1,3 +1,6 @@
+import { priorityRank } from "../domain/priorities.js";
+import { taskRoute } from "./navigation.js";
+
 // Shared by the dashboard and repository: a drill-down always uses the same
 // contract predicate as its count, including records without a BU or value.
 export const stages = [
@@ -157,29 +160,38 @@ const assignmentActions = {
 
 export function workItems(docs, today = new Date().toISOString().slice(0, 10)) {
   const items = [];
-  function add(doc, type, id, owner, title, date, urgent = false, pastSla = false) {
+  function add(doc, type, id, owner, title, date, options = {}) {
     const due = date?.slice(0, 10);
     const days = due ? (Date.parse(due) - Date.parse(today)) / 86400000 : Infinity;
-    const overdue = pastSla || days < 0;
+    const overdue = options.pastSla || days < 0;
     const soon = !overdue && days <= 7;
-    const rank = overdue ? 0 : urgent || days === 0 ? 1 : soon ? 2 : doc.risk === "high" ? 3 : 4;
-    items.push({ doc, type, id, owner, title, due, days, overdue, soon, rank });
+    const rank = priorityRank({ ...options, overdue, today: days === 0, soon, highRisk: doc.risk === "high" });
+    const target = options.target || taskRoute(type, doc.docId, id);
+    items.push({ doc, type, id, owner, title, due, days, overdue, soon, rank, target });
   }
   for (const d of docs) {
-    const revision = d.approvals.some((s) => s.status === "revision_requested");
+    const revision = d.approvals.find((s) => s.status === "revision_requested");
     if (Object.hasOwn(assignmentActions, d.stage)) {
       let action = assignmentActions[d.stage];
       if (d.openChangeCount) action = `Review ${d.openChangeCount} open change${d.openChangeCount === 1 ? "" : "s"}`;
       if (d.uncapped) action = "Review unlimited liability wording";
       if (d.walkAwayCount) action = "Resolve walk-away language";
-      if (d.hiddenRedlineCount) action = "Check hidden redlines";
       if (revision) action = "Address requested revisions";
-      add(d, "assignment", d.docId, d.owner, action, d.slaDueAt, revision || d.hiddenRedlineCount || d.walkAwayCount || d.uncapped);
+      if (d.hiddenRedlineCount) action = "Check hidden redlines";
+      add(d, "assignment", d.docId, d.owner, action, d.slaDueAt, {
+        critical: d.hiddenRedlineCount > 0,
+        urgent: revision || d.walkAwayCount || d.uncapped,
+        target: d.hiddenRedlineCount ? taskRoute("hidden_redline", d.docId, d.hiddenIssueId)
+          : revision ? taskRoute("approval", d.docId, revision.stepId)
+          : action === assignmentActions.approval ? taskRoute("approval", d.docId)
+          : undefined,
+      });
     }
     for (const s of d.approvals) {
       if (s.status !== "pending") continue;
       const age = s.waitingDays >= 1 ? ` · Waiting ${s.waitingDays}d` : "";
-      add(d, "approval", s.stepId, s.assignee, `${s.label} approval${age}`, s.slaDueAt, false, s.overdue);
+      add(d, "approval", s.stepId, s.assignee, `${s.label} approval${age}`, s.slaDueAt,
+        { pastSla: s.overdue, urgent: s.waitingDays >= 1 });
     }
     for (const o of d.obligations) {
       const title = o.category === "renewal" ? (o.autoRenew ? "Auto-renewal notice" : "Renewal decision") : label(o.category);
@@ -187,11 +199,25 @@ export function workItems(docs, today = new Date().toISOString().slice(0, 10)) {
     }
   }
   return items.sort((a, b) =>
-    a.rank - b.rank || a.days - b.days || (b.doc.overallRiskScore ?? -1) - (a.doc.overallRiskScore ?? -1) ||
+    a.rank - b.rank || a.days - b.days || Number(a.type === "assignment") - Number(b.type === "assignment") ||
+    (b.doc.overallRiskScore ?? -1) - (a.doc.overallRiskScore ?? -1) ||
     collator.compare(a.doc.title, b.doc.title)
   );
 }
 
 export function assignedTo(items, name) {
   return items.filter((item) => fold(name) && fold(item.owner) === fold(name));
+}
+
+export function homePriorities(items, name) {
+  const mine = new Set(assignedTo(items, name));
+  const eligible = items.filter((item) => item.rank <= 1 || item.type === "approval" || mine.has(item));
+  // The same sorting as My Work, with ownership a tiebreaker only inside
+  // an urgency band. Keep the highest-priority action for each matter.
+  eligible.sort((a, b) => a.rank - b.rank || Number(mine.has(b)) - Number(mine.has(a)));
+  const first = new Map();
+  for (const item of eligible) {
+    if (!first.has(item.doc.docId)) first.set(item.doc.docId, item);
+  }
+  return [...first.values()];
 }

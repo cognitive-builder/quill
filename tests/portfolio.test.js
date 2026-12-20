@@ -76,6 +76,24 @@ test("compact approval summaries preserve distinct routing reasons", () => {
   assert.ok(urgent.every((u) => u.summary === "Finance approval pending · 48h waiting"));
 });
 
+test("brief leads with unresolved hidden changes and spreads equal urgency across matters", () => {
+  const approvals = ["legal", "finance"].map((role) => ({
+    id: role, status: "pending", approverRole: role,
+    requestedAt: "2026-05-02T12:00:00Z", slaDueAt: "2026-05-03T12:00:00Z",
+  }));
+  const returned = (id) => ({
+    id, title: `Return ${id}`, rounds: [{ id: "sent", returns: [{ issues: [
+      { id: "done", tracking: "Untracked", decisions: [{ decision: "accept" }] },
+      { id: `${id}-diff`, tracking: "Mixed" },
+    ] }] }],
+  });
+  const { urgent } = buildHorizonBrief([
+    { id: "a", approvals }, { id: "b", approvals: [approvals[0]] }, returned("c"), returned("d"),
+  ], { now });
+  assert.deepEqual(urgent.map((issue) => issue.docId), ["c", "d", "a", "b", "a"]);
+  assert.deepEqual(urgent.map((issue) => issue.affected[0].sourceId), ["c-diff", "d-diff", "legal", "legal", "finance"]);
+});
+
 test("risk markers separate coincident points without crossing thresholds on desktop and phone", () => {
   const points = [0, 99_999, 100_000, 2_400_000].flatMap((contractValueUsd) =>
     [0, 64, 65, 100, 100, 100].map((overallRiskScore) => ({ contractValueUsd, overallRiskScore })),

@@ -4,7 +4,17 @@ import { useEffect, useState } from "react";
 // requiring a catch-all rewrite in front of the API or Office add-in.
 export function readRoute(search = location.search) {
   const params = Object.fromEntries(new URLSearchParams(search));
-  return { ...params, view: params.view || (params.id ? "review" : "home") };
+  const legacy = params.id ? "review" : params.workflow || params.session ? "intake" : "home";
+  return { ...params, view: params.view || legacy };
+}
+
+// Use the same canonical target for a card, queue row and bell reminder.
+// A source id only has meaning inside its matter and task type.
+export function taskRoute(kind, id, sourceId) {
+  if (kind === "approval") return ["approvals", { id, tab: "approvals", stepId: sourceId }];
+  if (kind === "obligation") return ["obligations", { id, obligationId: sourceId }];
+  if (kind === "hidden_redline") return ["review", { id, panel: "rounds", issue: sourceId }];
+  return ["review", { id }];
 }
 
 export function pageParams(view, docId, params = {}) {

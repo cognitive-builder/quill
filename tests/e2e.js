@@ -67,6 +67,21 @@ try {
   const nav = (label) =>
     a.getByRole("navigation", { name: "Main" }).getByRole("link", { name: label, exact: true }).click();
   await visible(a.getByRole("heading", { name: /Good (morning|afternoon|evening), Alex/ }));
+  const { horizon, riskMap } = await (await fetch(`${origin}/api/portfolio`)).json();
+  const returned = horizon.urgent.filter((entry) => entry.kind === "hidden_redline");
+  if (returned.length) {
+    const priorities = a.locator(".wsGrid .wsCard").first().locator("button.wsRow");
+    await visible(priorities.first());
+    const affected = returned.flatMap((entry) => entry.affected);
+    const leading = await priorities.first().innerText();
+    const source = affected.find((item) => leading.includes(item.title));
+    assert.ok(source, `Expected hidden change first, found ${leading}`);
+    await priorities.first().click();
+    await visible(dialog(a).getByRole("button", { pressed: true }).filter({ hasText: /Untracked|Mixed/ }));
+    assert.equal(new URL(a.url()).searchParams.get("issue"), source.sourceId);
+    await a.goBack();
+    await visible(a.locator(".wsBrief"));
+  }
   const reminders = async () => (await fetch(`${origin}/api/notifications`)).json();
   const { notifications } = await reminders();
   await a.getByRole("button", { name: /^Notifications/ }).click();
@@ -80,12 +95,39 @@ try {
     await a.waitForURL(
       (url) => url.searchParams.get("view") === view && url.searchParams.get("id") === item.docId,
     );
+    const attribute = item.kind === "approval" ? "data-step-id" : "data-obligation-id";
+    await visible(a.locator(`[${attribute}="${item.sourceId}"]`));
+    assert.equal(await a.locator(`[${attribute}]`).count(), 1);
+    await a.reload();
+    await visible(a.locator(`[${attribute}="${item.sourceId}"]`));
     assert.ok((await reminders()).notifications.find((row) => row.id === item.id)?.read);
     await nav("Home");
     console.log("Notification opens its matter and persists the read receipt ✓");
   } else {
     await visible(a.getByText("No active reminders."));
     await click(a, "Close notifications");
+  }
+  const vanguard = riskMap.points.find((doc) => doc.docId === "demo-item-bank");
+  if (vanguard) {
+    await nav("My Work");
+    await click(a, /^All work/);
+    await click(a, `Obligation: ${vanguard.title}`);
+    const exact = a.locator('[data-obligation-id="obl-demo-item-bank-renewal"]');
+    await visible(exact);
+    assert.equal(await a.locator("[data-obligation-id]").count(), 1);
+    await visible(exact.locator("details[open]"));
+    await a.reload();
+    await visible(exact);
+    await click(a, "Show all obligations");
+    await visible(a.locator("[data-obligation-id]").nth(1));
+    await a.goBack();
+    await visible(exact);
+    const staleLink = new URL(a.url());
+    staleLink.searchParams.set("obligationId", "outdated-step");
+    await a.goto(staleLink.href);
+    await visible(a.getByText(/This obligation was replaced/));
+    assert.equal(await a.locator("[data-obligation-id]").count(), 0);
+    console.log("Critical changes first; My Work opens the exact renewal, handles reload, Back and stale links ✓");
   }
   for (const page of [
     "Dashboard",
@@ -124,7 +166,6 @@ try {
     assert.equal(a.url(), portfolioUrl);
     await heading(a, "Portfolio");
   };
-  const { horizon, riskMap } = await (await fetch(`${origin}/api/portfolio`)).json();
   if (horizon.urgent.length > 3) {
     await visible(a.locator(".pfBrief > button"));
     assert.equal(await a.locator(".pfBrief > :not(button)").count(), 3);
@@ -158,6 +199,18 @@ try {
   await visible(a.locator(".paper mark"));
   assert.equal(await a.locator(".paper mark").innerText(), quote);
   await visible(a.locator(".desk .reviewWrap .aqTurn").nth(1));
+  const draftButton = button(a, "Draft internal comment");
+  if (await draftButton.count()) {
+    const review = new URL(a.url()).searchParams.get("id");
+    const rev = async () => (await (await fetch(`${origin}/api/doc?id=${review}`)).json()).revision;
+    const before = await rev();
+    await draftButton.click();
+    await visible(button(dialog(a), "Post internal comment"));
+    assert.equal(await dialog(a).getByLabel("Audience").count(), 0);
+    await dialog(a).locator("textarea").fill("Check the cap and exceptions with counsel.");
+    await click(dialog(a), "Close");
+    assert.equal(await rev(), before, "A draft without confirmation cannot post a comment");
+  }
   for (const action of ["Share", "Compare", "Export"]) await button(a, action).click({ trial: true });
   await click(a, "Close Ask Quill");
   await visible(a.locator(".desk .reviewWrap .review"));

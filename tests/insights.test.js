@@ -3,7 +3,7 @@ import test from "node:test";
 import { buildApproverBoard } from "../src/domain/approvals.js";
 import { buildPortfolioRiskMap } from "../src/domain/portfolio.js";
 import {
-  assignedTo, matches, playbookStats, records, riskBand, sortDocs, workItems,
+  assignedTo, homePriorities, matches, playbookStats, records, riskBand, sortDocs, workItems,
 } from "../src/client/insights-data.js";
 
 const points = [
@@ -82,6 +82,24 @@ test("My Work uses each approval's own assignee and SLA even when roles are shar
   const [other] = assignedTo(tasks, "Maya");
   assert.equal(other.id, "a1");
   assert.equal(other.soon, true);
+});
+
+test("Home and My Work prioritize unannounced changes even when the same matter has overdue approvals", () => {
+  const docs = records([
+    { docId: "mine", title: "My review", owner: "Alex", lifecycleState: "draft" },
+    { docId: "first", title: "MSA", owner: "Ruth", hiddenRedlineCount: 1, hiddenIssueId: "i1" },
+    { docId: "second", title: "NDA", owner: "Ruth", hiddenRedlineCount: 1, hiddenIssueId: "i2" },
+  ], [{ approverRole: "legal", assignee: "Alex", items: [
+    { reviewId: "first", stepId: "a", status: "pending", overdue: true },
+    { reviewId: "mine", stepId: "b", status: "pending", overdue: true },
+  ] }], []);
+  const items = workItems(docs, "2026-12-20");
+  const home = homePriorities(items, "Alex");
+  assert.deepEqual(home.map((entry) => entry.id), ["first", "second", "b"]);
+  assert.deepEqual(items.slice(0, 2), home.slice(0, 2));
+  assert.deepEqual(home[0].target, ["review", { id: "first", panel: "rounds", issue: "i1" }]);
+  assert.equal(home[2].target[1].stepId, "b");
+  assert.equal(items.find((entry) => entry.id === "a").target[1].stepId, "a");
 });
 
 test("renewal months use renewal dates while work uses notice deadlines, excluding closed or orphan items", () => {

@@ -12,6 +12,7 @@ import {
   ShieldCheck,
 } from "lucide-react";
 import { response, useDesk } from "./ui.jsx";
+import { taskRoute } from "./navigation.js";
 import { riskBand, valueSourceLabel } from "./insights-data.js";
 import { riskLayout } from "./risk-layout.js";
 import "./portfolio.css";
@@ -40,14 +41,16 @@ function RiskPill({ score }) {
 }
 
 function OpenContract({ contract }) {
-  const { openDoc } = useDesk();
+  const { openDoc, navigate } = useDesk();
   return (
     <button
       type="button"
       className="outline"
       style={{ padding: "4px 9px", fontSize: 12 }}
       aria-label={`Open ${contractLabel(contract)}`}
-      onClick={() => openDoc(contract.docId, contract.clauseId && contract.quote ? contract : undefined)}
+      onClick={() => contract.task
+        ? navigate(...taskRoute(contract.task, contract.docId, contract.sourceId))
+        : openDoc(contract.docId, contract.clauseId && contract.quote ? contract : undefined)}
     >
       Open <ArrowUpRight size={13} />
     </button>

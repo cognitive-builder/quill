@@ -1,6 +1,7 @@
 import { useEffect, useId, useRef, useState } from "react";
 import { Bell, CalendarClock, CheckCheck, X } from "lucide-react";
 import { Icon, response, shortTime, useDesk } from "./ui.jsx";
+import { taskRoute } from "./navigation.js";
 import "./notifications.css";
 
 const day = new Intl.DateTimeFormat("en-US", {
@@ -40,8 +41,7 @@ export default function NotificationBell() {
       setData(next);
       if (item && panel.current?.matches(":popover-open")) {
         panel.current.hidePopover();
-        if (item.kind === "approval") navigate("approvals", { id: item.docId, tab: "approvals" });
-        else navigate("obligations", { id: item.docId });
+        navigate(...taskRoute(item.kind, item.docId, item.sourceId));
       }
     } catch (err) {
       if (!controller.signal.aborted) {

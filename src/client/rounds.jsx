@@ -409,10 +409,16 @@ function Inspector({ round, result, issue, canEdit, busy, submit }) {
   );
 }
 
-function ReviewReturn({ result, round, ...actions }) {
-  const [selected, select] = useState(null);
+function ReviewReturn({ result, round, initialIssue, ...actions }) {
+  const [selected, select] = useState(initialIssue);
   const issue = result.issues.find((i) => i.id === selected) || result.issues[0];
   const { issues } = result;
+  if (selected && issue?.id !== selected) return (
+    <div className="roundAlert" role="status">
+      This change is not in the current return. A newer draft may have replaced it.
+      <button type="button" onClick={() => select(null)}>View current changes</button>
+    </div>
+  );
   if (!issue)
     return <div className="info">No paragraph text differences found. Formatting isn’t compared.</div>;
   return (
@@ -480,7 +486,7 @@ function RoundHistory({ round, result }) {
 }
 
 export default function Rounds() {
-  const { doc, send, role, show } = useDesk();
+  const { doc, send, role, show, route } = useDesk();
   const input = useRef(null);
   const [busy, lock] = useState(false),
     [error, warn] = useState("");
@@ -652,7 +658,8 @@ export default function Rounds() {
                 {!canEdit && (
                   <small>Read only · Decisions are available to editors on the latest return.</small>
                 )}
-                <ReviewReturn key={result.id} {...{ result, round, canEdit, busy, submit }} />
+                <ReviewReturn key={result.id} initialIssue={!roundId && !returnId ? route.issue : null}
+                  {...{ result, round, canEdit, busy, submit }} />
                 {canEdit && (
                   <button className="outline" onClick={() => show({ type: "settings" })}>
                     Review changed clauses

@@ -5,13 +5,14 @@ import { hiddenRedlines } from "./rounds.js";
 import { starterMsa } from "./playbook.js";
 import { buildApproverBoard } from "./approvals.js";
 import { automaticRenewalQuery, renewalTerms, termStatements } from "./terms.js";
+import { rankBrief } from "./priorities.js";
 
 function docRiskSummary(doc, playbook) {
   const pb = playbook || doc?.settings?.playbook || starterMsa();
   const risk = scoreDocumentRisk(doc, { playbook: pb });
   const metrics = risk.dealMetrics || extractDealMetrics(doc);
   const hidden = hiddenRedlines(doc);
-  return { risk, metrics, hiddenCount: hidden.count };
+  return { risk, metrics, hiddenCount: hidden.count, hiddenIssueId: hidden.items.find((item) => !item.resolved)?.id };
 }
 
 function contractRef(doc) {
@@ -47,7 +48,7 @@ export function buildPortfolioRiskMap(docs = [], { vendors = [], businessUnits =
   const points = [];
 
   for (const doc of docs) {
-    const { risk, metrics, hiddenCount } = docRiskSummary(doc);
+    const { risk, metrics, hiddenCount, hiddenIssueId } = docRiskSummary(doc);
     const buId = doc.businessUnitId || doc.settings?.buId || null;
     const vendorId = doc.vendorId || doc.settings?.vendorId || null;
     const vendor = vendorId ? vendorById.get(vendorId) : null;
@@ -66,6 +67,7 @@ export function buildPortfolioRiskMap(docs = [], { vendors = [], businessUnits =
       estimatedExposureUsd: risk.totalExposureUsd,
       quadrant: quadrantFor(metrics.contractValueUsd, risk.overallScore),
       hiddenRedlineCount: hiddenCount,
+      hiddenIssueId,
       openChangeCount: (doc.changes || []).filter((c) => c.status === "proposed" || c.status === "tracked").length,
       walkAwayCount: (risk.clauseScores || []).filter((c) => c.rung === "walk_away").length,
       updatedAt: doc.updatedAt || doc.versions?.at(-1)?.createdAt || null,
@@ -117,13 +119,13 @@ export function buildHorizonBrief(docs = [], { now = new Date() } = {}) {
 
   // Group presentation, not contracts. Changing ages/scores belong to each affected
   // document; different clause families or approval requirements stay separate.
-  function flag(doc, kind, priority, issue, summary, reason) {
+  function flag(doc, kind, priority, issue, summary, reason, task) {
     const ref = contractRef(doc);
     const key = JSON.stringify([normalizeLabel(ref.title), kind, normalizeLabel(issue), normalizeLabel(reason || "")]);
     if (!groups.has(key)) {
       groups.set(key, { kind, priority, issue, affected: new Map() });
     }
-    groups.get(key).affected.set(ref.docId, { ...ref, summary, ...(reason && { reason }) });
+    groups.get(key).affected.set(ref.docId, { ...ref, summary, ...(reason && { reason }), ...task });
     urgentIds.add(ref.docId);
   }
 
@@ -131,7 +133,7 @@ export function buildHorizonBrief(docs = [], { now = new Date() } = {}) {
     const state = doc.lifecycle?.state || "draft";
     if (CLOSED_STATES.has(state)) continue;
 
-    const { risk, metrics, hiddenCount } = docRiskSummary(doc);
+    const { risk, metrics, hiddenCount, hiddenIssueId } = docRiskSummary(doc);
     if (state === "signature" || state === "executed") {
       readyToActivate.push({
         docId: doc.id,
@@ -146,7 +148,8 @@ export function buildHorizonBrief(docs = [], { now = new Date() } = {}) {
 
     if (hiddenCount > 0) {
       flag(doc, "hidden_redline", "critical", "Unresolved hidden redlines",
-        `${hiddenCount} unresolved hidden counterparty redline${hiddenCount === 1 ? "" : "s"} in the returned draft.`);
+        `${hiddenCount} unresolved hidden counterparty redline${hiddenCount === 1 ? "" : "s"} in the returned draft.`,
+        null, { task: "hidden_redline", sourceId: hiddenIssueId });
     }
 
     const walkAways = (risk.clauseScores || []).filter((c) => c.rung === "walk_away");
@@ -166,7 +169,8 @@ export function buildHorizonBrief(docs = [], { now = new Date() } = {}) {
         const approver = step.approverLabel || step.approverRole || step.assignee;
         const issue = `${approver ? `${approver} approval` : "Approval"} pending`;
         const reason = step.logicCondition?.replaceAll("Auto-route triggered: ", "");
-        flag(doc, "approval_sla", "high", issue, `${issue} · ${ageHours >= 0 ? `${ageHours}h waiting` : "overdue"}`, reason);
+        flag(doc, "approval_sla", "high", issue, `${issue} · ${ageHours >= 0 ? `${ageHours}h waiting` : "overdue"}`, reason,
+          { task: "approval", sourceId: step.id, overdue: nowMs > Date.parse(step.slaDueAt) });
       }
     }
 
@@ -212,7 +216,7 @@ export function buildHorizonBrief(docs = [], { now = new Date() } = {}) {
           urgentIds.size === 1 ? "contract" : "contracts"
         }; ${waitingInternal.length} internal, ${waitingCounterparty.length} with counterparty.`
       : `No urgent issues detected; ${waitingInternal.length} matter(s) in internal queue, ${readyToActivate.length} ready to activate.`,
-    urgent,
+    urgent: rankBrief(urgent),
     urgentContractCount: urgentIds.size,
     waitingInternal,
     waitingCounterparty,

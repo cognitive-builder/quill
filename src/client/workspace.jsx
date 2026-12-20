@@ -31,7 +31,8 @@ import {
   X,
 } from "lucide-react";
 import { Avatar, Icon, response, useDesk } from "./ui.jsx";
-import { locationFor, pageParams } from "./navigation.js";
+import { locationFor, pageParams, taskRoute } from "./navigation.js";
+import { homePriorities, records, workItems } from "./insights-data.js";
 import { Contracts, Dashboard, MyWork } from "./insights.jsx";
 import Assistant from "./assistant.jsx";
 import NotificationBell from "./notifications.jsx";
@@ -272,54 +273,25 @@ function Home() {
   const [data, waiting] = useResources("/api/portfolio", "/api/v1/obligations", "/api/list");
   if (!data) return waiting;
   const [{ riskMap, horizon }, { obligations }, recent] = data;
-  const points = new Map(riskMap.points.map((p) => [p.docId, p]));
+  const docs = records(riskMap.points, horizon.bottlenecks, obligations);
+  const points = new Map(docs.map((d) => [d.docId, d]));
   const renewals = obligations
-    .filter((o) => o.category === "renewal" && ["open", "in_progress"].includes(o.status) && o.dueDate)
-    .sort((a, b) => a.dueDate.localeCompare(b.dueDate));
-  const pending = horizon.bottlenecks
-    .flatMap((c) =>
-      c.items.filter((i) => i.status === "pending").map((i) => ({ ...i, approver: c.approverLabel })),
-    )
-    .sort((a, b) => b.waitingDays - a.waitingDays);
+    .filter((o) => o.category === "renewal" && ["open", "in_progress"].includes(o.status))
+    .sort((a, b) => (a.dueDate || "z").localeCompare(b.dueDate || "z"));
+  const items = workItems(docs);
+  const pending = items.filter((i) => i.type === "approval");
   const returned = recent.filter((d) => d.hasReturn);
-  const byMatter = new Map();
-  for (const entry of horizon.urgent) {
-    const point = points.get(entry.docId);
-    const hidden = point?.hiddenRedlineCount > 0;
-    byMatter.set(entry.docId, {
-      id: entry.docId,
-      title: entry.title,
-      tag: hidden ? "Returned" : "High risk",
-      tone: "red",
-      icon: CircleAlert,
-      detail: hidden ? "Inspect unannounced changes" : "Review exceptions to the playbook",
-    });
-  }
-  for (const item of pending) {
-    byMatter.set(item.reviewId, {
-      id: item.reviewId,
-      title: item.title,
-      tag: item.overdue ? "Overdue" : "Approval",
-      tone: "amber",
-      icon: CheckCheck,
-      approval: true,
-      detail: `${item.approver} · ${item.waitingDays} ${item.waitingDays === 1 ? "day" : "days"} in queue`,
-    });
-  }
-  for (const p of horizon.waitingInternal) {
-    if (!byMatter.has(p.docId) && points.get(p.docId)?.owner === name)
-      byMatter.set(p.docId, {
-        id: p.docId,
-        title: p.title,
-        tag: "Review",
-        tone: "blue",
-        icon: FileText,
-        detail: "Your internal review queue",
-      });
-  }
-  const priorities = [...byMatter.values()].sort(
-    (a, b) => Number(points.get(b.id)?.owner === name) - Number(points.get(a.id)?.owner === name),
-  );
+  const priorities = homePriorities(items, name).map((item) => {
+    const approval = item.type === "approval";
+    const obligation = item.type === "obligation";
+    const hidden = item.type === "assignment" && item.doc.hiddenRedlineCount > 0;
+    return {
+      id: item.doc.docId, title: item.doc.title, detail: item.title, target: item.target,
+      tag: hidden ? "Returned" : item.overdue ? "Overdue" : approval ? "Approval" : obligation ? "Deadline" : "Review",
+      icon: hidden ? CircleAlert : approval ? CheckCheck : obligation ? CalendarClock : FileText,
+      tone: hidden || item.overdue ? "red" : approval || obligation ? "amber" : "blue",
+    };
+  });
   const today = new Date();
   const hour = Number(
     today.toLocaleString("en-US", {
@@ -365,9 +337,9 @@ function Home() {
         </div>
         {[
           [horizon.urgent.length, "Urgent items", "portfolio", { tab: "risk" }],
-          [pending.length, "Pending approvals", "approvals"],
+          [pending.length, "Pending approvals", "approvals", { filter: "pending" }],
           [horizon.waitingCounterparty.length, "With counterparties", "work", { scope: "all", stage: "counterparty_review" }],
-          [renewals.length, "Open renewals", "obligations"],
+          [renewals.length, "Open renewals", "obligations", { filter: "renewals" }],
         ].map(([value, title, view, params]) => (
           <button key={title} onClick={() => navigate(view, params)}>
             <strong>{value}</strong>
@@ -380,11 +352,11 @@ function Home() {
       </div>
       <div className="wsGrid">
         <Section title="Today’s priorities" view="work">
-          {priorities.slice(0, 4).map(({ id, title, tag, tone, icon: I, detail, approval }) => (
+          {priorities.slice(0, 4).map(({ id, title, tag, tone, icon: I, detail, target }) => (
             <button
               key={id}
               className="wsRow"
-              onClick={() => (approval ? navigate("approvals", { id, tab: "approvals" }) : openDoc(id))}
+              onClick={() => navigate(...target)}
             >
               <span className={`wsGlyph ${tone}`}>
                 <I />
@@ -403,15 +375,15 @@ function Home() {
           {renewals.slice(0, 4).map((o) => {
             const day = `${o.dueDate}T12:00:00Z`;
             return (
-              <button key={o.id} className="wsRow" onClick={() => openDoc(o.docId, o.citation)}>
+              <button key={o.id} className="wsRow" onClick={() => navigate(...taskRoute("obligation", o.docId, o.id))}>
                 <span className="wsDay">
-                  {date(day, { month: "short" })}
-                  <b>{date(day, { day: "numeric" })}</b>
+                  {o.dueDate ? date(day, { month: "short" }) : "Date"}
+                  <b>{o.dueDate ? date(day, { day: "numeric" }) : "—"}</b>
                 </span>
                 <span className="wsText">
                   <b>{o.title}</b>
                   <small>
-                    {o.autoRenew ? "Opt-out deadline" : "Renewal decision"} · {o.owner}
+                    {o.needsReview ? "Review deadline" : o.autoRenew ? "Opt-out deadline" : "Renewal decision"} · {o.owner}
                   </small>
                 </span>
                 <ChevronRight />
@@ -438,7 +410,8 @@ function Home() {
         </Section>
         <Section title="Returned drafts" view="contracts">
           {returned.slice(0, 5).map((d) => (
-            <button key={d.id} className="wsRow" onClick={() => navigate("review", { id:d.id, panel:"rounds" })}>
+            <button key={d.id} className="wsRow"
+              onClick={() => navigate("review", { id: d.id, panel: "rounds", issue: points.get(d.id)?.hiddenIssueId })}>
               <span className="wsGlyph blue">
                 <GitCompareArrows />
               </span>
