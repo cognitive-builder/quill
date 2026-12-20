@@ -7,6 +7,9 @@ import { createInterface } from "node:readline/promises";
 import { randomUUID } from "node:crypto";
 import { check, Workspace } from "./access.js";
 import { create, view, update } from "./state.js";
+import { assistBrief } from "./brief.js";
+import { briefSystem, PROMPT_VERSION } from "./prompts.js";
+import { briefSchema, complete, providerLabel, resolveProvider } from "./model.js";
 
 function broadcast(set) {
   const names = Array.from(set, (c) => c.name);
@@ -58,6 +61,15 @@ async function requestBody(req, limit) {
 export function createHandler(options) {
   const store = new Workspace(options);
   const clients = new Map();
+  const provider = resolveProvider(options.env || process.env, options.ai?.provider);
+  const timeoutMs = options.ai?.timeoutMs ?? Number(process.env.QUILL_AI_TIMEOUT_MS || 8000);
+  const secrets = [options.env?.QUILL_AI_KEY || process.env.QUILL_AI_KEY].filter(Boolean);
+  const aiPublic = (actor) => ({
+    enabled: store.aiEnabled(),
+    provider: providerLabel(provider),
+    promptVersion: PROMPT_VERSION,
+    canConfigure: !store.protectedMode || actor.role === "owner",
+  });
   const sample = () => create("sample", null, store.meta?.users.find((u) => u.role === "owner")?.name);
   store.onRevoke = (token) => {
     for (const set of clients.values())
@@ -136,6 +148,14 @@ export function createHandler(options) {
         return json(store.logout(req, res));
       }
       const actor = store.require(req);
+      if (route === "/api/ai") {
+        if (post) {
+          const owner = store.require(req, store.protectedMode);
+          const body = await requestBody(req, 4096);
+          store.setAi(owner, body.enabled);
+        }
+        return json(aiPublic(store.require(req, post && store.protectedMode)));
+      }
       if (store.protectedMode && route === "/api/access") {
         if (post) {
           const body = await requestBody(req, 4096);
@@ -214,6 +234,37 @@ export function createHandler(options) {
               null,
           );
         }
+      }
+      if (post && route === "/api/assist") {
+        const body = await requestBody(req, 8192);
+        check(typeof body.question === "string" && body.question.trim(), "Ask a question about this contract.");
+        check(body.question.length <= 500, "Question must be 500 characters or less.");
+        check(store.has(id), "Document not found", 404);
+        const doc = store.load(id);
+        const before = doc.revision;
+        const enabled = store.aiEnabled() && Boolean(provider);
+        const result = await assistBrief(doc, body.question, {
+          enabled,
+          complete: enabled
+            ? ({ question, party, spans }) =>
+                complete(
+                  provider,
+                  {
+                    system: briefSystem,
+                    input: JSON.stringify({ question, party, spans }),
+                    schema: briefSchema,
+                  },
+                  { timeoutMs, secrets },
+                )
+            : undefined,
+        });
+        check(store.load(id).revision === before, "Assist must not change the review.");
+        if (enabled) store.log(actor, "AI assist", id);
+        return json({
+          ...result,
+          revision: before,
+          promptVersion: result.generated ? PROMPT_VERSION : null,
+        });
       }
       if (post && route === "/api/action") {
         const body = await requestBody(req, 8_000_000);

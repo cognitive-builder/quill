@@ -127,6 +127,7 @@ export class Workspace {
         !fs.existsSync(marker) && !fs.existsSync(path.join(this.folder, "access.enc")),
         "Protected workspace. Restart with --protected.",
       );
+      this.ai = this.readAiFile();
       return;
     }
     if (initialOwner) {
@@ -136,7 +137,7 @@ export class Workspace {
       this.key = randomBytes(32);
       fs.writeFileSync(file, this.key, { flag: "wx", mode: 0o600 });
       fs.writeFileSync(marker, this.id, { flag: "wx", mode: 0o600 });
-      this.meta = { users: [initialOwner], days: 0, activity: [] };
+      this.meta = { users: [initialOwner], days: 0, activity: [], ai: { enabled: false } };
       this.log(initialOwner, "Initialized workspace");
       this.keyFile = file;
     } else {
@@ -188,6 +189,34 @@ export class Workspace {
       const match = file.match(pattern);
       if (match) yield this.load(match[1]);
     }
+  }
+
+  readAiFile() {
+    const file = path.join(this.folder, "ai.settings");
+    if (!fs.existsSync(file)) return { enabled: false };
+    try {
+      return { enabled: Boolean(JSON.parse(fs.readFileSync(file, "utf8")).enabled) };
+    } catch {
+      return { enabled: false };
+    }
+  }
+
+  aiEnabled() {
+    return this.protectedMode ? Boolean(this.meta?.ai?.enabled) : Boolean(this.ai?.enabled);
+  }
+
+  setAi(actor, enabled) {
+    check(typeof enabled === "boolean", "Choose whether cited AI answers are on.");
+    check(!this.protectedMode || actor.role === "owner", "Only owners can manage this workspace.", 403);
+    if (this.protectedMode) {
+      this.log(actor, enabled ? "Enabled cited AI answers" : "Disabled cited AI answers", null, {
+        ai: { enabled },
+      });
+      return { enabled };
+    }
+    this.ai = { enabled };
+    write(path.join(this.folder, "ai.settings"), JSON.stringify(this.ai));
+    return { enabled };
   }
 
   log(actor, event, documentId, patch) {

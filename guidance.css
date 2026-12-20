@@ -191,6 +191,10 @@ dialog:has(.guide) {
   color: #344261;
   line-height: 1.65;
 }
+.guideAi {
+  color: #2046b5;
+  font-weight: 630;
+}
 .guideSource .blueText {
   justify-content: flex-start;
   font-size: 12px;
