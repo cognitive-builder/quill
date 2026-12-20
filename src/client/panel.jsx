@@ -28,6 +28,8 @@ import {
 import { Icon, Menu, Diff, Avatar, useDesk, reference, headingFor, shortTime, word } from "./ui.jsx";
 import { checkConsistency } from "../domain/consistency.js";
 import { buildScopeDisclosure, checkHygiene } from "../domain/hygiene.js";
+import { computePlaybookScorecard } from "../domain/playbook.js";
+import { scoreDocumentRisk } from "../domain/risk.js";
 import { hiddenRedlines } from "../domain/rounds.js";
 
 function Comment({ item }) {
@@ -98,7 +100,7 @@ function Comment({ item }) {
 }
 
 const canDecide = (c) => !c.nativeOnly && !c.escalated && !c.conflict;
-function Suggestion({ item: c, decide, active }) {
+function Suggestion({ item: c, decide, active, riskItem }) {
   const { doc, focus, propose, show, role, act, reveal, setTab, filterBy } = useDesk();
   const pending = c.status === "proposed",
     tracked = c.status === "tracked";
@@ -107,6 +109,7 @@ function Suggestion({ item: c, decide, active }) {
   const activate = () => focus(c.clauseId, { issueId: c.id });
   const open = () => show({ type: "issue", id: c.id });
   const decision = c.conflict ? "Conflict" : c.escalated ? "Approval" : pending ? c.priority : c.status;
+  const riskTier = riskItem ? (riskItem.score >= 75 ? "high" : riskItem.score >= 50 ? "med" : "low") : "";
   return (
     <section
       className={"issue " + (active ? "card current" : "compact")}
@@ -117,16 +120,34 @@ function Suggestion({ item: c, decide, active }) {
         <button className="issueSummary" onClick={activate} aria-expanded="false">
           <span className="issueNumber">{ref}</span>
           <strong>{c.title}</strong>
+          {riskItem?.acceptCandidate && <span className="acceptPill">Accept?</span>}
+          {riskItem && (
+            <span className={"riskScorePill " + riskTier} title={`Risk score ${riskItem.score}/100`}>
+              {riskItem.score}
+            </span>
+          )}
           <span className={"issuePriority " + (pending ? c.priority : "")}>{decision}</span>
           <ChevronRight size={14} />
         </button>
       ) : (
         <>
           <div className="line">
-            <span className={"badge " + (pending ? c.priority : c.status)}>
-              {pending && <i className={"dot " + c.priority} />}
-              {decision}
-              {pending && canDecide(c) ? " priority" : ""}
+            <span className="row" style={{ gap: 6 }}>
+              <span className={"badge " + (pending ? c.priority : c.status)}>
+                {pending && <i className={"dot " + c.priority} />}
+                {decision}
+                {pending && canDecide(c) ? " priority" : ""}
+              </span>
+              {riskItem && (
+                <span className={"riskScorePill " + riskTier} title={`Clause risk score ${riskItem.score}/100`}>
+                  Risk {riskItem.score}
+                </span>
+              )}
+              {riskItem?.acceptCandidate && (
+                <span className="acceptPill" title={riskItem.acceptReason || "Within Fallback 1 tolerance"}>
+                  Accept?
+                </span>
+              )}
             </span>
             <button className="issueSource" onClick={() => reveal(c)} title="Show exact evidence">
               {ref} ·{" "}
@@ -329,7 +350,13 @@ export default function Review() {
   const hygiene = useMemo(() => checkHygiene(doc), [doc]);
   const scopeDisclosure = useMemo(() => buildScopeDisclosure(doc), [doc]);
   const hidden = useMemo(() => hiddenRedlines(doc), [doc]);
-  const checksCount = consistency.summary.total + hygiene.summary.total;
+  const risk = useMemo(() => scoreDocumentRisk(doc), [doc]);
+  const scorecard = useMemo(() => computePlaybookScorecard(doc), [doc]);
+  const riskByChangeId = useMemo(
+    () => new Map(risk.clauseScores.filter((s) => s.changeId).map((s) => [s.changeId, s])),
+    [risk],
+  );
+  const checksCount = consistency.summary.total + hygiene.summary.total + risk.missingClauseHints.length;
   const tabs = {
     Suggestions: suggestions.length,
     Changes: tracked.length,
@@ -679,6 +706,44 @@ export default function Review() {
               )}
             </section>
 
+            <section className="checksSection">
+              <div className="line">
+                <h4>Playbook Scorecard & Deal Risk</h4>
+                <small>
+                  Score {risk.overallScore}/100 · {scorecard.passRate}% within playbook
+                </small>
+              </div>
+              <div className="scorecardBar">
+                <div className="scorecardRow">
+                  <span>
+                    <strong>{scorecard.withinPlaybook}/{scorecard.evaluated || scorecard.totalRules}</strong> within
+                    playbook
+                  </span>
+                  {risk.dealMetrics.contractValueUsd > 0 && (
+                    <span>
+                      Value: <strong>${risk.dealMetrics.contractValueUsd.toLocaleString()}</strong>
+                    </span>
+                  )}
+                  {risk.acceptCandidates.length > 0 && (
+                    <span className="acceptPill">{risk.acceptCandidates.length} Accept?</span>
+                  )}
+                </div>
+                {risk.escalateEarly && (
+                  <p className="scopeMissing">Early escalation recommended based on deal value and clause risk.</p>
+                )}
+              </div>
+              {risk.missingClauseHints.map((hint) => (
+                <article className="checkCard high" key={hint.id}>
+                  <div className="line">
+                    <span className="badge High">Missing clause</span>
+                    <small>{hint.priority}</small>
+                  </div>
+                  <strong>{hint.title}</strong>
+                  <p>{hint.reason}</p>
+                </article>
+              ))}
+            </section>
+
             <section className="scopeDisclosure">
               <h4>Scope disclosure</h4>
               <p>
@@ -701,7 +766,13 @@ export default function Review() {
               tab === "Comments" ? (
                 <Comment key={c.id} item={c} />
               ) : (
-                <Suggestion key={c.id} item={c} active={i === current} decide={decide} />
+                <Suggestion
+                  key={c.id}
+                  item={c}
+                  active={i === current}
+                  decide={decide}
+                  riskItem={riskByChangeId.get(c.id)}
+                />
               ),
             )}
             {!items.length && (
