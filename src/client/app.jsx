@@ -522,6 +522,9 @@ function Rail() {
         [GitCompareArrows, "Negotiation rounds", "rounds"],
         [FileDiff, "Compare versions", "compare"],
         [History, "Version history", "history"],
+        [ShieldCheck, "Governance & approvals", "governance"],
+        [FileUp, "Guided intake & assembly", "intake"],
+        [Search, "Portfolio, matrix & copilot (Cmd+K)", "portfolio"],
       ].map(([icon, label, type]) => (
         <Icon
           key={type}

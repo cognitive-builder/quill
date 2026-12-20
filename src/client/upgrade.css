@@ -948,3 +948,552 @@
   color: var(--muted);
 }
 
+/* ============================================================================
+   Unified 6-Layer Enterprise CLM Polish System (Layers 1–6)
+   ============================================================================ */
+dialog.wide {
+  width: min(1040px, calc(100vw - 32px));
+}
+dialog.wide .dialogBody {
+  padding: 20px 26px 26px;
+}
+dialog.wide .modalTitle {
+  position: sticky;
+  top: 0;
+  z-index: 3;
+  background: #fff;
+  margin: -20px -26px 18px;
+  padding: 18px 26px 14px;
+  border-bottom: 1px solid var(--line);
+}
+dialog.wide .modalTitle h2 {
+  font-size: 19px;
+  letter-spacing: -0.015em;
+}
+
+/* Unified form fields inside all CLM modals (Governance, Intake, Portfolio, Operations) */
+.govWrap input:not([type="checkbox"]),
+.govWrap select,
+.govWrap textarea,
+.clmWrap input:not([type="checkbox"]),
+.clmWrap select,
+.clmWrap textarea {
+  width: 100%;
+  border-radius: 8px;
+  border: 1px solid #d6deeb;
+  background: #fff;
+  color: var(--text);
+  font-size: 13px;
+  font-weight: 430;
+  padding: 9px 11px;
+  transition: border-color 0.15s, box-shadow 0.15s;
+}
+.govWrap input:not([type="checkbox"]):focus,
+.govWrap select:focus,
+.govWrap textarea:focus,
+.clmWrap input:not([type="checkbox"]):focus,
+.clmWrap select:focus,
+.clmWrap textarea:focus {
+  outline: none;
+  border-color: #6085e6;
+  box-shadow: 0 0 0 3px #315bdb1c;
+}
+
+/* Inline toolbar rows — prevent global select { width: 100% } from crushing sibling inputs */
+.clmInlineRow {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+.clmInlineRow > input {
+  flex: 1 1 280px;
+  width: auto !important;
+  min-width: 200px;
+}
+.clmInlineRow > select {
+  flex: 0 0 auto;
+  width: auto !important;
+  min-width: 175px;
+}
+.clmInlineRow > button,
+.clmInlineRow > a.btn {
+  flex: 0 0 auto;
+}
+
+/* Checkbox card toggle */
+.clmCheck {
+  display: flex !important;
+  flex-direction: row !important;
+  align-items: center !important;
+  gap: 9px !important;
+  padding: 9px 12px;
+  border-radius: 8px;
+  border: 1px solid #dce3ef;
+  background: #f8fafd;
+  color: var(--text) !important;
+  font-size: 12.5px !important;
+  font-weight: 500 !important;
+  cursor: pointer;
+  align-self: end;
+  min-height: 39px;
+}
+.clmCheck:hover {
+  border-color: #b8c8ed;
+  background: #f2f6ff;
+}
+.clmCheck input[type="checkbox"] {
+  width: 15px;
+  height: 15px;
+  flex-shrink: 0;
+  margin: 0;
+}
+
+/* Segmented Pill Tab Rail matching Quill's native .choice aesthetic */
+.clmTabs {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px;
+  padding: 4px;
+  border-radius: 11px;
+  background: #f1f4fa;
+  border: 1px solid #e4e9f2;
+}
+.clmTabs button {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 7px 12px;
+  border-radius: 8px;
+  font-size: 12.5px;
+  font-weight: 540;
+  color: #54627b;
+  background: transparent;
+  border: 1px solid transparent;
+}
+.clmTabs button:hover {
+  color: #1f3d9a;
+  background: #e7edf9;
+}
+.clmTabs button[aria-selected="true"] {
+  background: #fff;
+  color: #2145b0;
+  font-weight: 600;
+  border-color: #dce4f4;
+  box-shadow: 0 1px 3px #10244a14;
+}
+.clmTabs button svg {
+  width: 14px;
+  height: 14px;
+}
+.clmTabBadge {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-width: 18px;
+  height: 18px;
+  padding: 0 5px;
+  border-radius: 999px;
+  font-size: 11px;
+  font-weight: 630;
+  background: #e4eaf6;
+  color: #364c7a;
+}
+.clmTabs button[aria-selected="true"] .clmTabBadge {
+  background: #e8efff;
+  color: #2449b1;
+}
+
+/* Surface cards & section headers inside CLM modals */
+.clmWrap {
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+  font-size: 13px;
+  line-height: 1.5;
+}
+.clmCard {
+  padding: 14px 16px;
+  border-radius: 12px;
+  border: 1px solid var(--line);
+  background: #fff;
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+.clmCard.tinted {
+  background: #f8faff;
+  border-color: #dce5f8;
+}
+.clmCardHead {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  flex-wrap: wrap;
+}
+.clmCardHead strong {
+  font-size: 13.5px;
+  font-weight: 640;
+  color: var(--text);
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+}
+.clmSub {
+  font-size: 12px;
+  color: var(--muted);
+}
+
+/* KPI stat tiles */
+.clmKpiGrid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(170px, 1fr));
+  gap: 10px;
+}
+.clmKpi {
+  padding: 12px 14px;
+  border-radius: 11px;
+  border: 1px solid var(--line);
+  background: #fafcff;
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+.clmKpi small {
+  font-size: 11.5px;
+  font-weight: 550;
+  color: var(--muted);
+}
+.clmKpi .kpiVal {
+  font-size: 21px;
+  font-weight: 700;
+  letter-spacing: -0.02em;
+  font-variant-numeric: tabular-nums;
+  color: var(--text);
+  line-height: 1.15;
+}
+.clmKpi .kpiMeta {
+  font-size: 11.5px;
+  color: var(--muted);
+}
+.clmKpi.blue {
+  border-color: #d4e0fb;
+  background: #f4f8ff;
+}
+.clmKpi.emerald {
+  border-color: #c8ead4;
+  background: #f3fbf6;
+}
+.clmKpi.emerald .kpiVal {
+  color: #166534;
+}
+.clmKpi.amber {
+  border-color: #f3deb8;
+  background: #fffaf0;
+}
+.clmKpi.amber .kpiVal {
+  color: #9a5400;
+}
+.clmKpi.rose {
+  border-color: #f3c8c5;
+  background: #fff6f6;
+}
+.clmKpi.rose .kpiVal {
+  color: #b42318;
+}
+
+/* Mini progress meter */
+.clmBarTrack {
+  height: 6px;
+  border-radius: 999px;
+  background: #e6ebf4;
+  overflow: hidden;
+  width: 100%;
+}
+.clmBarFill {
+  height: 100%;
+  border-radius: 999px;
+  background: var(--blue);
+  transition: width 0.25s ease;
+}
+.clmBarFill.emerald {
+  background: #1f9d6c;
+}
+.clmBarFill.amber {
+  background: #d98218;
+}
+.clmBarFill.rose {
+  background: #d03846;
+}
+
+/* Semantic status pills */
+.clmPill {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding: 2px 8px;
+  border-radius: 999px;
+  font-size: 11px;
+  font-weight: 620;
+  line-height: 1.35;
+  white-space: nowrap;
+}
+.clmPill.critical,
+.clmPill.high {
+  background: #feeceb;
+  color: #b42318;
+}
+.clmPill.warning,
+.clmPill.med {
+  background: #fff3df;
+  color: #965204;
+}
+.clmPill.ok,
+.clmPill.low {
+  background: #e8f7ee;
+  color: #166534;
+}
+.clmPill.info,
+.clmPill.locked {
+  background: #e9f0ff;
+  color: #2145b0;
+}
+.clmPill.neutral {
+  background: #eef1f6;
+  color: #49566e;
+}
+
+/* Clean Enterprise Data Tables */
+.clmTableWrap {
+  overflow-x: auto;
+  border: 1px solid var(--line);
+  border-radius: 10px;
+  background: #fff;
+}
+.clmTable {
+  width: 100%;
+  border-collapse: collapse;
+  font-size: 12.5px;
+}
+.clmTable th {
+  text-align: left;
+  padding: 9px 10px;
+  font-size: 11.5px;
+  font-weight: 630;
+  color: #4b5a74;
+  background: #f6f8fc;
+  border-bottom: 1px solid var(--line);
+  white-space: nowrap;
+}
+.clmTable td {
+  padding: 9px 10px;
+  border-bottom: 1px solid #edf0f6;
+  vertical-align: middle;
+}
+.clmTable tbody tr:last-child td {
+  border-bottom: none;
+}
+.clmTable tbody tr:hover td {
+  background: #f8faff;
+}
+.clmTable .num {
+  text-align: right;
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+
+/* Scrollable feed for Horizon urgent queue & Provenance entries */
+.clmScrollFeed {
+  max-height: 190px;
+  overflow-y: auto;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  padding-right: 4px;
+}
+.clmFeedRow {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  padding: 8px 10px;
+  border-radius: 8px;
+  border: 1px solid #ebeff6;
+  background: #fafbfd;
+  font-size: 12.5px;
+}
+.clmFeedRow:hover {
+  border-color: #cbd8f3;
+  background: #f5f8ff;
+}
+
+/* Contract Lifecycle 5-Stage Visual Stepper (Layer 4) */
+.fsmStepper {
+  display: grid;
+  grid-template-columns: repeat(5, minmax(0, 1fr));
+  gap: 6px;
+  padding: 10px;
+  border-radius: 10px;
+  background: #f6f8fc;
+  border: 1px solid var(--line);
+}
+.fsmStep {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  text-align: center;
+  gap: 4px;
+  padding: 7px 6px;
+  border-radius: 8px;
+  font-size: 11.5px;
+  color: #6b7890;
+  background: transparent;
+}
+.fsmStep .stepDot {
+  width: 22px;
+  height: 22px;
+  border-radius: 999px;
+  display: grid;
+  place-items: center;
+  font-size: 11px;
+  font-weight: 700;
+  background: #e3e8f2;
+  color: #5b6a84;
+}
+.fsmStep.done {
+  color: #166534;
+}
+.fsmStep.done .stepDot {
+  background: #dff5e8;
+  color: #166534;
+}
+.fsmStep.active {
+  background: #fff;
+  color: #1e42ad;
+  font-weight: 650;
+  box-shadow: 0 1px 4px #142a5914;
+}
+.fsmStep.active .stepDot {
+  background: var(--blue);
+  color: #fff;
+}
+
+/* Visual 2D Risk Scatter Plot (Layer 5) */
+.clmScatterWrap {
+  border: 1px solid var(--line);
+  border-radius: 10px;
+  background: #fbfcff;
+  padding: 10px 12px 6px;
+}
+.clmScatterLegend {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 12px;
+  font-size: 11.5px;
+  color: var(--muted);
+  margin-top: 6px;
+}
+.clmScatterLegend span {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+}
+.clmScatterLegend i {
+  width: 9px;
+  height: 9px;
+  border-radius: 999px;
+  display: inline-block;
+}
+
+/* Visual Heatmap cells (Layer 6 BU x Clause Family) */
+.hmCell {
+  text-align: center;
+  font-variant-numeric: tabular-nums;
+  font-weight: 600;
+  border-radius: 6px;
+  padding: 5px 7px;
+  display: inline-flex;
+  flex-direction: column;
+  min-width: 64px;
+  line-height: 1.25;
+}
+.hmCell small {
+  font-size: 10px;
+  font-weight: 500;
+  opacity: 0.85;
+}
+.hmCell.empty {
+  background: #f5f7fb;
+  color: #9aa5b8;
+  font-weight: 400;
+}
+.hmCell.low {
+  background: #e8f7ee;
+  color: #166534;
+}
+.hmCell.med {
+  background: #fff3df;
+  color: #965204;
+}
+.hmCell.high {
+  background: #feeceb;
+  color: #b42318;
+}
+
+/* Deal Desk Copilot Glass-Box Trace */
+.traceList {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  margin-top: 8px;
+}
+.traceStep {
+  display: flex;
+  align-items: baseline;
+  gap: 8px;
+  padding: 7px 10px;
+  border-radius: 8px;
+  border: 1px solid #e6ebf5;
+  background: #f8faff;
+  font-size: 12px;
+}
+.traceStep code {
+  font-size: 11.5px;
+  padding: 1px 6px;
+  border-radius: 5px;
+  background: #e8efff;
+  color: #2145b0;
+  font-weight: 600;
+}
+
+/* Code / Hash chips */
+.hashChip {
+  font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+  font-size: 11px;
+  padding: 2px 6px;
+  border-radius: 5px;
+  background: #eef2fa;
+  color: #344a75;
+}
+
+/* Layer 1/2 Checks tab scorecard visual gauge polish */
+.scorecardBar {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding: 11px 12px;
+}
+.scorecardHeader {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+.scorecardHeader h4 {
+  margin: 0;
+  font-size: 12.5px;
+  font-weight: 650;
+}
+
+
