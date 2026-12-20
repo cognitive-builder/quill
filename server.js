@@ -10,6 +10,13 @@ import { create, view, update } from "./state.js";
 import { assistBrief } from "./brief.js";
 import { collectFirstPass } from "./firstpass.js";
 import {
+  activePlaybook,
+  collectCommentDraft,
+  collectRedlineAi,
+  collectRewriteAi,
+  summarizeRedlines,
+} from "./redlines.js";
+import {
   collectPlaybookDraft,
   collectPlaybookFindings,
   playbookList,
@@ -20,13 +27,17 @@ import {
   FIRST_PASS_VERSION,
   PLAYBOOK_GENERATE_VERSION,
   PROMPT_VERSION,
+  REDLINE_REVIEW_VERSION,
 } from "./prompts.js";
 import {
   briefSchema,
+  clauseRewriteSchema,
+  commentDraftSchema,
   complete,
   playbookGenerateSchema,
   playbookRunSchema,
   providerLabel,
+  redlineReviewSchema,
   resolveProvider,
 } from "./model.js";
 
@@ -282,6 +293,35 @@ export function createHandler(options) {
         if (enabled) store.log(owner, "AI playbook generate", store.has(id) ? id : null);
         return json({ ...draft, promptVersion: PLAYBOOK_GENERATE_VERSION });
       }
+      if (post && route === "/api/comment-draft") {
+        const body = await requestBody(req, 8192);
+        check(typeof body.clauseId === "string" && body.clauseId, "Choose a paragraph to draft a comment.");
+        check(store.has(id), "Document not found", 404);
+        const doc = store.load(id);
+        const before = doc.revision;
+        const enabled = store.aiEnabled() && Boolean(provider);
+        const saved = [...store.documents()].flatMap((item) => item.policies || []);
+        const playbook = activePlaybook(doc, saved);
+        const draft = await collectCommentDraft(
+          doc,
+          { clauseId: body.clauseId, style: body.style || "internal" },
+          {
+            enabled,
+            playbook,
+            complete: enabled
+              ? (request) =>
+                  complete(
+                    provider,
+                    { ...request, schema: commentDraftSchema },
+                    { timeoutMs, secrets },
+                  )
+              : undefined,
+          },
+        );
+        check(store.load(id).revision === before, "Comment draft must not change the review.");
+        if (enabled) store.log(actor, "AI comment draft", id);
+        return json({ ...draft, revision: before });
+      }
       if (post && route === "/api/assist") {
         const body = await requestBody(req, 8192);
         check(typeof body.question === "string" && body.question.trim(), "Ask a question about this contract.");
@@ -332,6 +372,52 @@ export function createHandler(options) {
           return json({ error: "Enter your name." }, 400);
         check(store.has(id), "Document not found", 404);
         let nextAction = action;
+        if (action.type === "redlines") {
+          const current = store.load(id);
+          check(
+            action.expectedRevision === current.revision,
+            "Another reviewer updated this document. Check the changes and retry.",
+            409,
+          );
+          const enabled = store.aiEnabled() && Boolean(provider);
+          const saved = [...store.documents()].flatMap((item) => item.policies || []);
+          const playbook = resolvePlaybook(action.settings || current.settings || {}, saved);
+          const review = summarizeRedlines(current, {
+            source: ["tracked", "return", "auto"].includes(action.source) ? action.source : "auto",
+            playbook,
+            settings: current.settings,
+          });
+          const redlineAi = await collectRedlineAi(current, review, playbook, {
+            enabled,
+            complete: enabled
+              ? (request) =>
+                  complete(provider, { ...request, schema: redlineReviewSchema }, { timeoutMs, secrets })
+              : undefined,
+          });
+          const { redlineAi: _ignored, playbook: _draft, ...safe } = action;
+          nextAction = { ...safe, playbook, redlineAi };
+          if (enabled) store.log(user, "AI redline review", id);
+        }
+        if (action.type === "rewrite") {
+          const current = store.load(id);
+          const enabled = store.aiEnabled() && Boolean(provider);
+          const rewritten = await collectRewriteAi(current, action, {
+            enabled,
+            complete: enabled
+              ? (request) =>
+                  complete(provider, { ...request, schema: clauseRewriteSchema }, { timeoutMs, secrets })
+              : undefined,
+          });
+          const { rewriteAfter: _ignored, after: _after, ...safe } = action;
+          nextAction = { ...safe, rewriteAfter: rewritten?.after };
+        }
+        if (action.type === "insertMissing") {
+          const current = store.load(id);
+          const saved = [...store.documents()].flatMap((item) => item.policies || []);
+          const playbook = resolvePlaybook(current.settings || {}, saved);
+          const { playbook: _draft, ...safe } = action;
+          nextAction = { ...safe, playbook };
+        }
         if (action.type === "run") {
           const current = store.load(id);
           check(

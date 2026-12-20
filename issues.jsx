@@ -46,6 +46,26 @@ function Finding({ r }) {
             <RefreshCw /> {r.source === "ai" || String(r.ruleId).startsWith("ai:") ? "Rerun finding" : "Rerun rule"}
           </button>
         )}
+        {role !== "viewer" && ["Missing", "No supported match"].includes(r.outcome) && r.ruleId && (
+          <button
+            className="primary"
+            onClick={async () => {
+              const next = await act(
+                { type: "insertMissing", ruleId: r.ruleId, expectedRevision: doc.revision },
+                "Insertion proposed",
+              );
+              if (!next) return;
+              const inserted = next.changes.find(
+                (change) => change.ruleId === r.ruleId && change.status === "proposed" && change.before === "",
+              );
+              setTab("Suggestions");
+              filterBy("All priorities");
+              if (inserted) focus(inserted.clauseId, { issueId: inserted.id });
+            }}
+          >
+            Propose insertion
+          </button>
+        )}
       </div>
     </div>
   );

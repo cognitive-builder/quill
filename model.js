@@ -1,11 +1,22 @@
 import {
+  CLAUSE_REWRITE_VERSION,
+  COMMENT_DRAFT_VERSION,
   FIRST_PASS_VERSION,
   PLAYBOOK_GENERATE_VERSION,
   PLAYBOOK_RUN_VERSION,
   PROMPT_VERSION,
+  REDLINE_REVIEW_VERSION,
 } from "./prompts.js";
 
-export { FIRST_PASS_VERSION, PLAYBOOK_GENERATE_VERSION, PLAYBOOK_RUN_VERSION, PROMPT_VERSION };
+export {
+  CLAUSE_REWRITE_VERSION,
+  COMMENT_DRAFT_VERSION,
+  FIRST_PASS_VERSION,
+  PLAYBOOK_GENERATE_VERSION,
+  PLAYBOOK_RUN_VERSION,
+  PROMPT_VERSION,
+  REDLINE_REVIEW_VERSION,
+};
 
 export const briefSchema = {
   type: "object",
@@ -81,6 +92,46 @@ export const playbookGenerateSchema = {
         },
       },
     },
+  },
+};
+
+export const redlineReviewSchema = {
+  type: "object",
+  required: ["summary", "items"],
+  properties: {
+    summary: { type: "string", minLength: 1, maxLength: 2000 },
+    items: {
+      type: "array",
+      maxItems: 80,
+      items: {
+        type: "object",
+        required: ["id"],
+        properties: {
+          id: { type: "string", minLength: 1, maxLength: 80 },
+          recommendation: { type: "string", maxLength: 20 },
+          reason: { type: "string", maxLength: 2000 },
+          reviseAfter: { type: "string", maxLength: 100000 },
+        },
+      },
+    },
+  },
+};
+
+export const clauseRewriteSchema = {
+  type: "object",
+  required: ["after", "reason"],
+  properties: {
+    after: { type: "string", minLength: 1, maxLength: 100000 },
+    reason: { type: "string", minLength: 1, maxLength: 2000 },
+  },
+};
+
+export const commentDraftSchema = {
+  type: "object",
+  required: ["text", "audience"],
+  properties: {
+    text: { type: "string", minLength: 1, maxLength: 5000 },
+    audience: { type: "string", minLength: 1, maxLength: 20 },
   },
 };
 
@@ -297,6 +348,60 @@ function playbookRunFake(data, mode) {
   return { findings };
 }
 
+function redlineReviewFake(data, mode) {
+  if (mode === "schema") return { text: "unstructured" };
+  const items = (data?.items || []).map((item) => {
+    const row = {
+      id: item.id,
+      reason: item.covered
+        ? "Playbook comparison of the redlined wording."
+        : "Uncovered redline. No automatic action.",
+    };
+    if (item.covered && !item.nativeOnly && item.recommendation) row.recommendation = item.recommendation;
+    return row;
+  });
+  return {
+    summary: `${items.length} redline${items.length === 1 ? "" : "s"} summarized. Recommendations are not applied.`,
+    items,
+  };
+}
+
+function clauseRewriteFake(data, mode) {
+  if (mode === "schema") return { text: "unstructured" };
+  const clause = data?.clause;
+  if (!clause?.text) return { after: "Rewritten clause.", reason: "No source paragraph." };
+  if (/mutual/i.test(data.instruction || "") && /indemnif/i.test(clause.text)) {
+    return {
+      after: clause.text
+        .replace(/^Client shall defend and indemnify Provider/i, "Each party shall defend and indemnify the other party")
+        .replace(/Client['’]s breach/i, "its own breach"),
+      reason: "Make the indemnity mutual.",
+    };
+  }
+  return {
+    after: `${clause.text} ${String(data.instruction || "Revised wording.").trim()}`.replace(/\s+/g, " ").trim(),
+    reason: "Rewrite from the reviewer instruction.",
+  };
+}
+
+function commentDraftFake(data, mode) {
+  if (mode === "schema") return { text: "unstructured" };
+  const audience = data?.style === "counterparty" ? "external" : "internal";
+  const visible = (data?.threads || [])
+    .filter((thread) => audience !== "external" || thread.audience !== "internal")
+    .map((thread) => thread.text)
+    .filter(Boolean);
+  let text =
+    audience === "external"
+      ? `Please confirm this clause: “${String(data?.clause?.text || "").slice(0, 180)}”.`
+      : `Internal draft · ${String(data?.clause?.text || "").slice(0, 180)}`;
+  if (visible.length) text += ` ${visible.join(" · ")}`;
+  if (audience === "external") {
+    for (const note of data?.internalTexts || []) if (note) text = text.split(note).join("");
+  }
+  return { text: text.trim(), audience };
+}
+
 function firstPassFake(data, mode) {
   if (mode === "empty") return { findings: [] };
   if (mode === "schema") return { text: "unstructured" };
@@ -350,6 +455,9 @@ export function fakeProvider({ mode = "cite", delayMs = 0 } = {}) {
       if (data?.task === "first-pass") return firstPassFake(data, mode);
       if (data?.task === "playbook-generate") return playbookGenerateFake(data, mode);
       if (data?.task === "playbook-run") return playbookRunFake(data, mode);
+      if (data?.task === "redline-review") return redlineReviewFake(data, mode);
+      if (data?.task === "clause-rewrite") return clauseRewriteFake(data, mode);
+      if (data?.task === "comment-draft") return commentDraftFake(data, mode);
       const span = data?.spans?.[0];
       if (!span) return { answer: "", citations: [] };
       if (mode === "invalid")

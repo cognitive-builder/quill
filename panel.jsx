@@ -17,6 +17,7 @@ import {
   FileCheck2,
   Plus,
   ClipboardList,
+  ScanText,
   ArrowUpRight,
   ShieldCheck,
   Undo2,
@@ -95,7 +96,7 @@ function Comment({ item }) {
 
 const canDecide = (c) => !c.nativeOnly && !c.escalated && !c.conflict;
 function Suggestion({ item: c, decide, active }) {
-  const { doc, focus, propose, show, role, act, reveal } = useDesk();
+  const { doc, focus, propose, show, role, act, reveal, setTab, filterBy } = useDesk();
   const pending = c.status === "proposed",
     tracked = c.status === "tracked";
   const editable = role !== "viewer" && canDecide(c);
@@ -144,6 +145,15 @@ function Suggestion({ item: c, decide, active }) {
             </small>
           )}
           {c.reason && <p className="summaryReason">{c.reason}</p>}
+          {tracked &&
+            doc.redlineReview?.items
+              ?.filter((item) => item.changeId === c.id)
+              .map((item) => (
+                <p className="summaryReason" key={item.id}>
+                  {item.recommendation ? `Recommend ${item.recommendation}` : "No automatic action"}
+                  {item.reason ? ` · ${item.reason}` : ""}
+                </p>
+              ))}
           <div className="excerpt">
             <Diff before={c.before} after={c.after} brief />
           </div>
@@ -173,6 +183,29 @@ function Suggestion({ item: c, decide, active }) {
                 <button className="outline" onClick={() => decide([c], pending ? "dismissed" : "rejected")}>
                   {pending ? "Dismiss" : "Reject"}
                 </button>
+                {tracked &&
+                  doc.redlineReview?.items?.some((item) => item.changeId === c.id && item.recommendation === "Revise") && (
+                    <button
+                      className="outline"
+                      onClick={async () => {
+                        const next = await act(
+                          {
+                            type: "reviseRedline",
+                            id: c.id,
+                            changeId: c.id,
+                            expectedRevision: doc.revision,
+                          },
+                          "Revision proposed",
+                        );
+                        if (!next) return;
+                        setTab("Suggestions");
+                        filterBy("All priorities");
+                        focus(c.clauseId);
+                      }}
+                    >
+                      Revise
+                    </button>
+                  )}
                 <div className="push" />
                 {pending && (
                   <Icon icon={PenLine} label="Edit suggestion" onClick={() => propose(c.clauseId)} />
@@ -450,11 +483,23 @@ export default function Review() {
             </Menu>
             <Icon icon={ChevronsUp} label="Next high priority (Alt+H)" onClick={nextHigh} />
           </div>
-        ) : changes ? (
-          <button onClick={() => history(!past)}>
-            <FileCheck2 />
-            {past ? "Back to pending" : "Decision history"}
-          </button>
+            ) : changes ? (
+          <div className="row">
+            <button onClick={() => history(!past)}>
+              <FileCheck2 />
+              {past ? "Back to pending" : "Decision history"}
+            </button>
+            <button
+              className="outline"
+              disabled={role === "viewer"}
+              onClick={() =>
+                act({ type: "redlines", source: "tracked", expectedRevision: doc.revision }, "Redlines summarized")
+              }
+            >
+              <ScanText />
+              Summarize redlines
+            </button>
+          </div>
         ) : (
           <button onClick={() => resolve(!resolved)}>
             <CheckCheck />
@@ -467,6 +512,11 @@ export default function Review() {
           <Icon icon={ChevronDown} label="Next" onClick={() => cycle(1)} disabled={!items.length} />
         </div>
       </div>
+      {changes && doc.redlineReview?.source === "tracked" && (
+        <div className="info">
+          {doc.redlineReview.summary} Recommendations are not applied until you Accept, Reject, or Revise.
+        </div>
+      )}
       <div ref={list} className="cards">
         {items.map((c, i) =>
           tab === "Comments" ? (

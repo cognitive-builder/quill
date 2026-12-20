@@ -29,6 +29,10 @@ const allowed = new Set([
   "round",
   "return",
   "returnDecision",
+  "redlines",
+  "reviseRedline",
+  "insertMissing",
+  "rewrite",
 ]);
 
 export function check(ok, message, status = 400) {
