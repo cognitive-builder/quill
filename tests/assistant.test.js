@@ -357,6 +357,91 @@ test("coverage is counted before limiting citations, and provider inputs remain 
   assert.match(turn.message, /Showing 100 of 103/);
 });
 
+test("Ask Quill accepts an exact shorter citation and still rejects unverified wording", async () => {
+  const { a, call } = fixture({ enabled: true });
+  const payment = a.clauses.find((clause) => clause.id === "p2");
+  const due = "Client shall pay all undisputed invoices within fifteen (15) days of receipt.";
+  const pending = payment.text.replace("fifteen (15)", "thirty (30)");
+  const liability = a.clauses.find((clause) => clause.id === "p6").text;
+  a.changes = [{
+    clauseId: "p2", status: "proposed", before: payment.text, after: pending,
+  }];
+  const question = { ...ask, question: "When are undisputed invoices due?" };
+  const local = latest(await call(question, { provider: null }));
+  assert.equal(local.evidence[0].clauseId, "p2");
+  assert.equal(local.evidence[0].quote, payment.text);
+
+  const shorter = latest(await call(question, {
+    provider: { complete: ({ input }) => {
+      const span = JSON.parse(input).spans[0];
+      const start = span.quote.indexOf(due);
+      return {
+        answer: due,
+        citations: [{ clauseId: span.clauseId, start: span.start + start, end: span.start + start + due.length, quote: due }],
+      };
+    } },
+  }));
+  assert.equal(shorter.source, "ai");
+  assert.equal(shorter.generated, true);
+  assert.equal(shorter.evidence[0].quote, payment.text);
+  assert.match(shorter.evidence[0].quote, /fifteen \(15\) days/);
+  assert.doesNotMatch(JSON.stringify(shorter.evidence), /thirty \(30\)/);
+
+  const full = latest(await call(question, {
+    provider: { complete: ({ input }) => {
+      const spans = JSON.parse(input).spans;
+      return { answer: spans[0].quote, citations: [spans[0]] };
+    } },
+  }));
+  assert.equal(full.source, "ai");
+  assert.equal(full.evidence[0].quote, payment.text);
+
+  for (const provider of [
+    { complete: ({ input }) => {
+      const span = JSON.parse(input).spans[0];
+      const quote = "Undisputed invoices are payable within fifteen days.";
+      return { answer: quote, citations: [{ clauseId: span.clauseId, start: span.start, end: span.start + quote.length, quote }] };
+    } },
+    { complete: ({ input }) => {
+      const span = JSON.parse(input).spans[0];
+      return { answer: pending, citations: [{ clauseId: span.clauseId, start: span.start, end: span.start + pending.length, quote: pending }] };
+    } },
+    { complete: ({ input }) => {
+      const span = JSON.parse(input).spans[0];
+      return { answer: liability, citations: [{ clauseId: "p6", start: 0, end: liability.length, quote: liability }] };
+    } },
+    { complete: ({ input }) => {
+      const span = JSON.parse(input).spans[0];
+      const quote = "Invoices are due on receipt.";
+      return { answer: quote, citations: [{ clauseId: span.clauseId, start: span.start, end: span.start + quote.length, quote }] };
+    } },
+    { complete: ({ input }) => {
+      const span = JSON.parse(input).spans[0];
+      return { answer: "in", citations: [{ clauseId: span.clauseId, start: span.start, end: span.start + 4, quote: "in" }] };
+    } },
+  ]) {
+    const turn = latest(await call(question, { provider }));
+    assert.equal(turn.source, "fallback");
+    assert.equal(turn.generated, false);
+    assert.deepEqual(turn.evidence, local.evidence);
+    assert.doesNotMatch(JSON.stringify(turn.evidence), /thirty \(30\)/);
+  }
+
+  const miscounted = latest(await call(question, {
+    provider: { complete: ({ input }) => {
+      const span = JSON.parse(input).spans[0];
+      const start = span.quote.indexOf(due);
+      return {
+        answer: due,
+        citations: [{ clauseId: span.clauseId, start: span.start + start, end: span.start + start + due.length + 2, quote: due }],
+      };
+    } },
+  }));
+  assert.equal(miscounted.source, "ai");
+  assert.equal(miscounted.evidence[0].quote, payment.text);
+  assert.doesNotMatch(JSON.stringify(miscounted.evidence), /thirty \(30\)/);
+});
+
 test("empty results and advice bypass AI; provider errors, unsupported claims and bad citations keep local evidence", async () => {
   const { call, usage } = fixture({ enabled: true });
   for (const question of ["Give me legal advice on liability", "Is this cap fair?", "What insurance is required?"]) {
