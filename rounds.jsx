@@ -603,6 +603,11 @@ export default function Rounds() {
                   <small>Read only · Decisions are available to editors on the latest return.</small>
                 )}
                 <ReviewReturn key={result.id} {...{ result, round, canEdit, busy, submit }} />
+                {canEdit && (
+                  <button className="outline" onClick={() => show({ type: "settings" })}>
+                    Review changed clauses
+                  </button>
+                )}
               </>
             ) : (
               <div className="info">

@@ -1,6 +1,6 @@
-import { PROMPT_VERSION } from "./prompts.js";
+import { FIRST_PASS_VERSION, PROMPT_VERSION } from "./prompts.js";
 
-export { PROMPT_VERSION };
+export { FIRST_PASS_VERSION, PROMPT_VERSION };
 
 export const briefSchema = {
   type: "object",
@@ -18,6 +18,32 @@ export const briefSchema = {
           start: { type: "integer", minimum: 0 },
           end: { type: "integer", minimum: 1 },
           quote: { type: "string", minLength: 1, maxLength: 100000 },
+        },
+      },
+    },
+  },
+};
+
+export const firstPassSchema = {
+  type: "object",
+  required: ["findings"],
+  properties: {
+    findings: {
+      type: "array",
+      maxItems: 20,
+      items: {
+        type: "object",
+        required: ["clauseId", "start", "end", "quote", "after", "reason", "priority"],
+        properties: {
+          clauseId: { type: "string", minLength: 1, maxLength: 80 },
+          start: { type: "integer", minimum: 0 },
+          end: { type: "integer", minimum: 0 },
+          quote: { type: "string", minLength: 1, maxLength: 100000 },
+          after: { type: "string", minLength: 1, maxLength: 100000 },
+          reason: { type: "string", minLength: 1, maxLength: 2000 },
+          priority: { type: "string", minLength: 1, maxLength: 20 },
+          title: { type: "string", minLength: 1, maxLength: 200 },
+          fallback: { type: "string", maxLength: 100000 },
         },
       },
     },
@@ -130,6 +156,56 @@ function snippet(quote) {
   return quote.length > 220 ? `${quote.slice(0, 217).trimEnd()}…` : quote;
 }
 
+function firstPassTarget(data) {
+  const blocked = new Set(
+    (data?.regex || [])
+      .filter((row) => ["Flagged", "Pending", "Passed"].includes(row.outcome) && row.clauseId)
+      .map((row) => row.clauseId),
+  );
+  const allowed = Array.isArray(data?.changedIds) ? new Set(data.changedIds) : null;
+  return (data?.clauses || []).find(
+    (clause) =>
+      clause.kind === "p" &&
+      clause.text?.trim() &&
+      !clause.nativeOnly &&
+      !blocked.has(clause.id) &&
+      (!allowed || allowed.has(clause.id)),
+  );
+}
+
+function firstPassFake(data, mode) {
+  if (mode === "empty") return { findings: [] };
+  if (mode === "schema") return { text: "unstructured" };
+  const clause = firstPassTarget(data);
+  if (!clause) return { findings: [] };
+  const finding = {
+    clauseId: clause.id,
+    start: 0,
+    end: clause.text.length,
+    quote: clause.text,
+    after: `${clause.text} Any change in scope must be agreed in writing.`,
+    reason: "Scope changes should be recorded in a signed writing.",
+    priority: "Medium",
+    title: "Require written scope changes",
+  };
+  if (mode === "invalid")
+    return {
+      findings: [{ ...finding, quote: "not in this contract" }],
+    };
+  if (mode === "duplicate")
+    return {
+      findings: [
+        finding,
+        {
+          ...finding,
+          after: `${clause.text} Scope changes require written approval from both parties.`,
+          title: "Require dual approval for scope changes",
+        },
+      ],
+    };
+  return { findings: [finding] };
+}
+
 export function fakeProvider({ mode = "cite", delayMs = 0 } = {}) {
   return {
     name: "fake",
@@ -147,6 +223,7 @@ export function fakeProvider({ mode = "cite", delayMs = 0 } = {}) {
           );
         });
       const data = typeof input === "string" ? JSON.parse(input) : input;
+      if (data?.task === "first-pass") return firstPassFake(data, mode);
       const span = data?.spans?.[0];
       if (!span) return { answer: "", citations: [] };
       if (mode === "invalid")

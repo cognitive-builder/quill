@@ -523,3 +523,12 @@ export function applyRound(doc, action, author, role) {
   );
   return decide(doc, round, result, action, author, role);
 }
+
+export function changedClauseIds(doc) {
+  const sent = doc.rounds?.at(-1)?.sent;
+  if (!Array.isArray(sent) || !sent.length) return [];
+  const before = new Map(sent.map((row) => [row.id, row.base ?? row.text]));
+  return doc.clauses
+    .filter((clause) => !before.has(clause.id) || before.get(clause.id) !== clause.text)
+    .map((clause) => clause.id);
+}

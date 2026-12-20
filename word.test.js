@@ -2,6 +2,7 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import { connectWord } from "./word.js";
 import { create, update, view } from "./state.js";
+import { defaults } from "./review.js";
 
 // In-memory Word API surface. Distinguish original/current text, paragraph
 // identity and native decisions, without pretending to run an Office host.
@@ -858,4 +859,55 @@ test("native deletion cannot strand Quill-only notes or erase their history", as
   assert(!JSON.stringify(f.details.at(-1)).includes("Private"));
   assert.equal(f.actions.length, 1);
   assert.equal(f.doc.comments[0].text, "Private");
+});
+
+test("tracking an AI proposal writes a Word tracked change on a supported paragraph", async (t) => {
+  const f = fixture(t);
+  f.paragraph("");
+  const before = "Provider shall perform the services described in one or more statements of work.";
+  const after = `${before} Any change in scope must be agreed in writing.`;
+  let saved = create("scope", {
+    title: "Scope",
+    clauses: [{ id: "p1", kind: "p", text: before }],
+  });
+  saved = update(
+    saved,
+    {
+      type: "run",
+      expectedRevision: saved.revision,
+      settings: defaults,
+      aiFindings: [
+        {
+          clauseId: "p1",
+          start: 0,
+          end: before.length,
+          quote: before,
+          after,
+          reason: "Scope changes should be recorded in a signed writing.",
+          priority: "Medium",
+          title: "Require written scope changes",
+        },
+      ],
+    },
+    "Alex",
+  );
+  const proposal = saved.changes.find((change) => change.source === "ai");
+  assert.equal(proposal.status, "proposed");
+  f.doc = view(saved);
+  f.dispatch = async (action) => {
+    saved = update(saved, action, "Alex");
+    f.doc = view(saved);
+    return f.doc;
+  };
+  await f.connect("push");
+  await f.dispatch({
+    type: "decide",
+    ids: [proposal.id],
+    status: "tracked",
+    expectedRevision: saved.revision,
+  });
+  await f.poll();
+  assert.equal(f.stopped(), false, f.statuses.at(-1));
+  assert.equal(f.paragraphs.items[0].after, after);
+  assert.equal(saved.changes.find((change) => change.id === proposal.id).status, "tracked");
 });

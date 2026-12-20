@@ -43,7 +43,7 @@ function Finding({ r }) {
         )}
         {role !== "viewer" && r.ruleId && (
           <button className="outline" onClick={rerun}>
-            <RefreshCw /> Rerun rule
+            <RefreshCw /> {r.source === "ai" || String(r.ruleId).startsWith("ai:") ? "Rerun finding" : "Rerun rule"}
           </button>
         )}
       </div>

@@ -20,7 +20,7 @@ const stance = { Light: "Light", Market: "Balanced", Firm: "Firm" };
 const roles = ["Client", "Provider"];
 const nameKey = (party) => (party === "Client" ? "clientName" : "providerName");
 
-function Instructions({ settings, update, busy, read }) {
+function Instructions({ settings, update, busy, read, aiOn }) {
   const file = useRef(null);
   const { recognized, ignored } = parseInstructions(settings);
   const attach = async (event) => {
@@ -52,6 +52,7 @@ function Instructions({ settings, update, busy, read }) {
         />
         <small>
           One instruction per line. Use “Net 45” or “old text =&gt; new text” for exact replacements.
+          {aiOn ? " Other lines are sent to the cited assistant." : ""}
         </small>
       </label>
       <input hidden type="file" accept=".txt,.docx" ref={file} onChange={attach} />
@@ -77,15 +78,18 @@ function Instructions({ settings, update, busy, read }) {
           {recognized.map((line, i) => (
             <div key={i}>{line}</div>
           ))}
-          <b className="guideWarning">Ignored · {ignored.length}</b>
+          <b className="guideWarning">
+            {aiOn ? "Sent to assistant" : "Ignored"} · {ignored.length}
+          </b>
           {ignored.map((line, i) => (
             <div key={i}>{line}</div>
           ))}
         </div>
       )}
       <small>
-        Only recognized lines affect the review. Instructions and attached text are shared with document
-        reviewers.
+        {aiOn
+          ? "Recognized shortcuts still apply. Other lines go to the cited assistant. Instructions and attached text are shared with document reviewers."
+          : "Only recognized lines affect the review. Instructions and attached text are shared with document reviewers."}
       </small>
     </div>
   );
@@ -305,6 +309,7 @@ export function Settings() {
     ...doc.settings,
     clientName: doc.settings.clientName || names.clientName,
     providerName: doc.settings.providerName || names.providerName,
+    changedOnly: Boolean(doc.rounds?.at(-1)?.returns?.length),
   }));
   const [confirmed, confirm] = useState(false);
   const [ruleId, setRule] = useState(modal.ruleId || "");
@@ -312,7 +317,21 @@ export function Settings() {
   const [partial, setPartial] = useState(Boolean(modal.selection || s.scope));
   const [busy, setBusy] = useState("");
   const [error, setError] = useState("");
+  const [ai, setAi] = useState({ enabled: false, provider: "none" });
   const confirmation = useRef(null);
+  useEffect(() => {
+    let active = true;
+    response("/api/ai")
+      .then((status) => {
+        if (active) setAi(status);
+      })
+      .catch(() => {
+        if (active) setAi({ enabled: false, provider: "none" });
+      });
+    return () => {
+      active = false;
+    };
+  }, []);
   const valid =
     range?.revision === doc.revision &&
     range?.quote?.trim() &&
@@ -369,11 +388,16 @@ export function Settings() {
       close();
       setDrawer(true);
       focus(flagged[0].clauseId, { issueId: flagged[0].changeId });
-      toast(`${flagged.length} playbook suggestion${flagged.length === 1 ? "" : "s"}`);
+      const aiCount = flagged.filter((r) => r.source === "ai").length;
+      toast(
+        aiCount
+          ? `${flagged.length} suggestion${flagged.length === 1 ? "" : "s"} · ${aiCount} AI finding${aiCount === 1 ? "" : "s"}`
+          : `${flagged.length} playbook suggestion${flagged.length === 1 ? "" : "s"}`,
+      );
     });
   const represented = s[nameKey(s.party)].trim();
   return (
-    <Modal title="Review settings">
+    <Modal title="Review document">
       <div className="guide">
         <div className="form guideBody">
           <fieldset className="guideStack" disabled={!!busy}>
@@ -513,7 +537,7 @@ export function Settings() {
             </label>
           </fieldset>
           <fieldset className="guideStack" disabled={!!busy}>
-            <Instructions settings={s} update={update} busy={!!busy} read={perform} />
+            <Instructions settings={s} update={update} busy={!!busy} read={perform} aiOn={ai.enabled} />
             <Policy
               settings={s}
               update={update}
@@ -536,8 +560,21 @@ export function Settings() {
               />
               Add reasoning as comments when applying
             </label>
+            {doc.rounds?.at(-1)?.returns?.length ? (
+              <label className="guideCheck">
+                <input
+                  type="checkbox"
+                  checked={!!s.changedOnly}
+                  onChange={(e) => update({ changedOnly: e.target.checked })}
+                />
+                Limit this pass to clauses whose text changed
+              </label>
+            ) : null}
             <small>
-              Refreshes playbook suggestions in scope. Tracked changes and manual proposals are preserved.
+              Playbook rules run first. Tracked changes and manual proposals are preserved.
+              {ai.enabled
+                ? " Cited AI may add findings whose quotes match accepted text."
+                : " AI findings stay off until an owner enables cited answers."}
             </small>
           </fieldset>
         </div>

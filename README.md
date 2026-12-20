@@ -23,6 +23,7 @@ Quill helps legal and commercial teams inspect a draft, apply playbook-driven pr
 | Compare & export | Version compare; Counterparty (tracked-only by default), Clean, Accepted text only, Internal |
 | Returns | Sent-round snapshots, returned-DOCX intake, demo return for walkthroughs |
 | Brief | Accepted-text Q&A and missing-term checks with citations. Optional cited AI answers stay off until enabled; local quotes remain the default |
+| First pass | Review document collects party, stance, jurisdiction, context, and instructions. Playbook rules run first. Optional AI findings appear only with verified spans and stay proposals until Track |
 | Word add-in | Office.js task pane: import open document, bidirectional sync, selection check, Word-audience comments |
 | Workspace access | Loopback demo mode, or protected local workspace with roles, sessions, encryption, retention, and activity log — see [ACCESS.md](ACCESS.md) |
 
@@ -83,7 +84,7 @@ npm run word
 | DOCX | `docx.js` — import / export of main-body text, paragraph revisions, comments |
 | Word bridge | `word.js`, `word-pane.jsx`, `manifest.xml` — Office.js task pane |
 | Access | `access.js` / `access.jsx` — demo vs protected workspace |
-| Model gateway | `model.js`, `prompts.js` — server-side cited Brief answers; keys never enter the client |
+| Model gateway | `model.js`, `prompts.js`, `firstpass.js` — server-side cited Brief answers and first-pass findings; keys never enter the client |
 | Build output | `dist/` — compiled assets, local fonts, [third-party notices](dist/THIRD_PARTY_NOTICES.txt) |
 
 `npm start` rebuilds the client and starts HTTP; `npm run build` rebuilds only. Sync notifies clients to refetch; conflicting writes are refused. This is revision-based collaboration, not real-time character coauthoring. Snapshots keep the first version plus up to 49 recent ones (fewer for large files).
@@ -94,6 +95,7 @@ Stated clearly so expectations stay accurate:
 
 - **Rules engine** — Deterministic pattern matching for a limited set of English MSA constructs and instruction formats. Not a substantive legal opinion, not a market benchmark. Unmatched rules need human review; a pass applies only to the matched pattern. Jurisdiction preference rewrites governing-law wording; it is not a compliance analysis.
 - **Cited Brief (opt-in)** — AI is off by default. An owner can enable cited answers. The server retrieves accepted-text spans, asks a configured provider, and keeps a citation only when the quote matches the current clause slice. Advice and market questions still refuse. If AI is off, the provider is missing, or citations fail, Brief uses the local keyword quotes. Set `QUILL_AI_PROVIDER=fake` for the local test provider, or `QUILL_AI_ENDPOINT` plus `QUILL_AI_KEY` for an operator-chosen model. Keys stay in the server environment, not in the client or activity log.
+- **First-pass review (opt-in AI)** — **Review document** still runs the nine playbook rules first. When cited AI is on, the server may add findings the regexes cannot see. A finding becomes a proposal only when its quote matches the current accepted paragraph. Invalid spans are stored as Needs review. Passed playbook matches stay visible. Reviewers can edit proposed wording before Track. One active revision per paragraph still applies. `nativeOnly` paragraphs stay Word-only. After a returned round, the pass can be limited to clauses whose text changed.
 - **Network** — The server binds to IPv4 loopback only. Demo mode stores plain JSON under `quill-demo-v2/` without authentication. Protected mode adds accounts, HttpOnly sessions, AES-256-GCM at rest, retention, and an activity log; see [ACCESS.md](ACCESS.md). All workspace members can read all matters and internal notes. This is a local deployment model, not a reviewed production security boundary. Use synthetic data only.
 - **DOCX fidelity** — Import covers main-body text, common headings/numbering, paragraph-level text revisions, and comments. Export rebuilds a new package; it is not layout-preserving. Tables and other complex content are routed to Word rather than flattened unsafely. Verify in Word before sharing. Limits include 20 MB compressed, 3,000 paragraphs, and 100,000 characters per paragraph (plus additional XML/review size caps). Prefer small, unencrypted files.
 - **Word sync** — No atomic lock across Word and Quill. Overlapping edits may pause for compare / merge / manual reconcile. Unsupported structures pause instead of corrupting the body.
