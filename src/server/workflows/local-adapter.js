@@ -97,6 +97,8 @@ export class LocalDurableRuntime {
         fired: false,
         at: event.at,
       });
+    } else if (event.type === "timer.cancelled") {
+      wf.timers = wf.timers.filter((t) => t.timerId !== event.timerId);
     } else if (event.type === "timer.fired") {
       const timer = wf.timers.find((t) => t.timerId === event.timerId);
       if (timer) {
@@ -243,6 +245,11 @@ export class LocalDurableRuntime {
       this._record({ type: "timer.scheduled", workflowId, timerId: id, fireAt, reason, at: this.now() });
     }
     return id;
+  }
+
+  async cancelTimer(workflowId, timerId) {
+    if (this.workflows.get(workflowId)?.timers.some((t) => t.timerId === timerId))
+      this._record({ type: "timer.cancelled", workflowId, timerId, at: this.now() });
   }
 
   async fireDueTimers(asOfIso = this.now()) {

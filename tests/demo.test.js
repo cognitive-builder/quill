@@ -168,7 +168,11 @@ test("standing alerts and monthly commitments come from dated, verifiable clause
       const doc = active.find((d) => d.id === item.docId);
       const { clauseId, start, end, quote } = item.citation;
       assert.ok(quote && doc.clauses.find((c) => c.id === clauseId).text.slice(start, end) === quote);
-      if (item.status === "open") assert.ok(Date.parse(item.dueDate) > date.getTime());
+      if (["security_notice", "termination_exit"].includes(item.category)) {
+        assert.equal(item.dueDate, null, "No incident or termination has occurred");
+        assert.equal(item.alertAt, null);
+      } else if (item.status === "open") assert.ok(Date.parse(item.dueDate) > date.getTime());
+      if (item.category === "renewal") assert.equal(source.owner, doc.owner);
     }
     const alerts = evaluateStandingAlerts(items, undefined, { now: date });
     assert.ok(alerts.filter((a) => a.category === "renewal" && a.daysUntilDue > 0).length >= 3);
@@ -178,6 +182,25 @@ test("standing alerts and monthly commitments come from dated, verifiable clause
     assert.ok(items.some((o) => o.category === "payment" && o.status === "open"));
     assert.ok(buildMonthlyCommitments(items).filter((m) => m.autoRenewalCount > 0).length >= 3);
   }
+});
+
+test("Halvorsen: the accepted 90-day window and 15-day receipt term control, not proposed edits", (t) => {
+  const { docs } = seeded(t, new Date("2026-12-20T15:30:00Z"));
+  const doc = docs.find((d) => d.id === "demo-insights");
+  const items = extractObligations(doc);
+  const renewal = items.find((o) => o.category === "renewal");
+  assert.equal(renewal.noticeDays, 90);
+  assert.equal(renewal.renewalDate, "2028-01-03");
+  assert.equal(renewal.dueDate, "2027-10-05");
+  assert.equal(renewal.alertAt, "2027-09-05T00:00:00.000Z");
+  assert.match(renewal.citation.quote, /ninety \(90\)/);
+  const invoice = items.find((o) => o.category === "payment");
+  assert.equal(invoice.paymentDays, 15);
+  assert.match(invoice.citation.quote, /fifteen \(15\) days of invoice receipt/);
+  assert.equal(invoice.dueDate, null, "An invoice on the effective date has not been received yet");
+  const row = createMatrix({ docs: [doc] }).rows[0];
+  assert.equal(row.cells.renewal_notice_days.value, "90 days");
+  assert.equal(row.cells.renewal_notice_days.citation.quote, renewal.citation.quote);
 });
 
 test("linked intake, completion history and issue decisions drive longitudinal analytics", (t) => {

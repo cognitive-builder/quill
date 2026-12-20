@@ -127,6 +127,24 @@ export default function OperationsPage() {
   );
 }
 
+function InvoiceDate({ item, busy, update }) {
+  const [date, setDate] = useState(item.paymentStartDate || "");
+  const label = item.paymentTrigger === "invoice receipt" ? "Invoice received" : "Invoice date";
+  return (
+    <form className="row" style={{ marginTop: 8, flexWrap: "wrap" }} onSubmit={(e) => {
+      e.preventDefault();
+      update(item.id, { paymentStartDate: date });
+    }}>
+      <label className="clmSub">
+        {label}{" "}
+        <input type="date" required aria-label={`${label} · ${item.title}`} value={date}
+          onChange={(e) => setDate(e.target.value)} disabled={busy} />
+      </label>
+      {date && date !== item.paymentStartDate && <button type="submit" className="outline" disabled={busy}>Set date</button>}
+    </form>
+  );
+}
+
 function OperationsPanel({ tab }) {
   const { doc, openDoc, toast, role } = useDesk();
   const [data, setData] = useState(null);
@@ -159,7 +177,8 @@ function OperationsPanel({ tab }) {
         body: JSON.stringify({ type: "extract", docId: doc.id }),
       });
       refresh();
-      toast(`Extracted ${data.extracted.length} obligation(s) & scheduled renewal watch`);
+      const review = data.extracted.filter((o) => o.needsReview).length;
+      toast(`${data.extracted.length} obligations · ${data.watch?.scheduledTimers.length || 0} reminders${review ? ` · ${review} need review` : ""}`);
     } catch (e) {
       toast(e.message);
     } finally {
@@ -167,16 +186,16 @@ function OperationsPanel({ tab }) {
     }
   }
 
-  async function toggleObligation(obligationId, status) {
+  async function updateObligation(obligationId, fields) {
     setBusy(true);
     try {
       await response("/api/v1/obligations", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ type: "update", obligationId, status }),
+        body: JSON.stringify({ type: "update", obligationId, ...fields }),
       });
       refresh();
-      toast(`Obligation marked ${status}`);
+      toast(fields.status ? `Obligation marked ${fields.status}` : "Payment deadline updated");
     } catch (err) {
       toast(err.message);
     } finally {
@@ -301,10 +320,16 @@ function OperationsPanel({ tab }) {
                           <span className="clmSub">{o.docId}</span>
                           <span className="clmPill info">{o.category}</span>
                           <span className={`clmPill ${o.status === "completed" ? "ok" : "warning"}`}>
-                            Due {o.dueDate}
+                            {["completed", "waived"].includes(o.status) ? o.status : o.dueDate ? `Due ${o.dueDate}`
+                              : o.needsReview ? "Needs review" : o.paymentTrigger ? `Awaiting ${o.paymentTrigger}` : "No fixed date"}
                           </span>
                         </div>
                         <div className="clmSub" style={{ marginTop: 3 }}>{o.summary}</div>
+                        {o.owner && <div className="clmSub">Owner: {o.owner}</div>}
+                        {o.citation?.quote && <details className="clmSub"><summary>Source clause</summary>{o.citation.quote}</details>}
+                        {role !== "viewer" && o.paymentDays && ["open", "in_progress"].includes(o.status) && (
+                          <InvoiceDate key={o.paymentStartDate} item={o} busy={busy} update={updateObligation} />
+                        )}
                       </div>
                       <button
                         type="button"
@@ -320,7 +345,7 @@ function OperationsPanel({ tab }) {
                           className="outline"
                           disabled={busy}
                           style={{ padding: "5px 10px", fontSize: 12 }}
-                          onClick={() => toggleObligation(o.id, o.status === "completed" ? "open" : "completed")}
+                          onClick={() => updateObligation(o.id, { status: o.status === "completed" ? "open" : "completed" })}
                         >
                           <Check size={13} /> {o.status === "completed" ? "Reopen" : "Complete"}
                         </button>

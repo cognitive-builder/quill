@@ -79,7 +79,7 @@ import {
   upsertCounterpartyProfile,
 } from "../domain/memory.js";
 import { runDealDeskCopilot } from "../domain/agent.js";
-import { extractObligations, scheduleRenewalWatch } from "../domain/obligations.js";
+import { reconcileObligations, scheduleRenewalWatch } from "../domain/obligations.js";
 import { appendProvenanceEntry, createProvenanceLedger } from "../domain/provenance.js";
 import { dispatchWebhookEvent, handleV1Api } from "./api.js";
 import { createMcpServer } from "./mcp.js";
@@ -1368,15 +1368,8 @@ export function createHandler(options) {
             ballInCourt: lifecycle.ballInCourt,
           });
           if (lifecycle.state === "active") {
-            const extracted = extractObligations(doc);
-            const existingObs = getObligations().filter(
-              (o) => o.docId !== doc.id || o.status === "completed" || o.status === "waived",
-            );
-            const keptIds = new Set(existingObs.map((o) => o.id));
-            store.writeCollection("obligations", [
-              ...existingObs,
-              ...extracted.filter((e) => !keptIds.has(e.id)),
-            ]);
+            const { extracted, obligations } = reconcileObligations(doc, getObligations());
+            store.writeCollection("obligations", obligations);
             const watch = await scheduleRenewalWatch(workflowRuntime, doc, extracted);
             await emitWebhook("contract.activated", {
               docId: doc.id,

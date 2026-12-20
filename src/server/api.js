@@ -11,7 +11,7 @@ import {
   buildMonthlyCommitments,
   DEFAULT_STANDING_RULES,
   evaluateStandingAlerts,
-  extractObligations,
+  reconcileObligations,
   scheduleRenewalWatch,
   updateObligationStatus,
 } from "../domain/obligations.js";
@@ -355,14 +355,8 @@ export async function handleV1Api({
       const targetDocId = body.docId || url.searchParams.get("id") || "sample";
       check(store.has(targetDocId), "Document not found", 404);
       const doc = store.load(targetDocId);
-      const extracted = extractObligations(doc);
-      // Merge: replace non-completed items for this docId, preserve completed/waived
-      const kept = obligations.filter(
-        (o) => o.docId !== doc.id || o.status === "completed" || o.status === "waived",
-      );
-      const keptIds = new Set(kept.map((o) => o.id));
-      obligations = [...kept, ...extracted.filter((e) => !keptIds.has(e.id))];
-      store.writeCollection("obligations", obligations);
+      const { extracted, obligations: merged } = reconcileObligations(doc, obligations);
+      store.writeCollection("obligations", merged);
       const watch = await scheduleRenewalWatch(workflowRuntime, doc, extracted);
       recordProvenance({
         docId: doc.id,
@@ -375,8 +369,8 @@ export async function handleV1Api({
         apiVersion: "v1",
         extracted,
         watch,
-        alerts: evaluateStandingAlerts(obligations, DEFAULT_STANDING_RULES),
-        monthlyCommitments: buildMonthlyCommitments(obligations),
+        alerts: evaluateStandingAlerts(merged, DEFAULT_STANDING_RULES),
+        monthlyCommitments: buildMonthlyCommitments(merged),
       });
     }
 
@@ -385,9 +379,13 @@ export async function handleV1Api({
         status: body.status,
         owner: body.owner,
         note: body.note,
+        paymentStartDate: body.paymentStartDate,
         actor: actor.name || "Reviewer",
       });
+      const { docId } = obligations.find((o) => o.id === body.obligationId);
+      const doc = store.load(docId);
       store.writeCollection("obligations", obligations);
+      await scheduleRenewalWatch(workflowRuntime, doc, obligations.filter((o) => o.docId === docId));
       return json({ apiVersion: "v1", obligations });
     }
 

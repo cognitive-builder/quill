@@ -5,6 +5,7 @@
 import { randomUUID } from "node:crypto";
 import { detectParties } from "./brief.js";
 import { extractDealMetrics } from "./risk.js";
+import { contractDates, renewalTerms, termStatements } from "./terms.js";
 
 export const MATRIX_COLUMN_TYPES = ["text", "date", "boolean", "single_tag", "multi_tag"];
 export const MATRIX_CELL_STATUSES = ["extracted", "approved", "flagged", "locked"];
@@ -121,12 +122,9 @@ function extractBuiltin(doc, columnId) {
   }
 
   if (columnId === "effective_date") {
-    const citation = findMatchCitation(
-      doc,
-      /(?:effective(?:\s+as\s+of|\s+date)?[^.\n]{0,40}?)((?:January|February|March|April|May|June|July|August|September|October|November|December)\s+\d{1,2},?\s+20\d{2}|20\d{2}-\d{2}-\d{2})/i,
-    );
-    const iso = citation ? parseIsoDate(citation.quote) : parseIsoDate(fullText);
-    return { value: iso || null, confidence: iso ? 0.95 : 0.3, citation };
+    const { effectiveDate, effectiveCitation: citation } = contractDates(termStatements(doc), doc.dealVariables);
+    const value = effectiveDate?.toISOString().slice(0, 10) ?? null;
+    return { value, confidence: value && citation ? 0.95 : 0.3, citation };
   }
 
   if (columnId === "contract_value") {
@@ -141,30 +139,12 @@ function extractBuiltin(doc, columnId) {
   }
 
   if (columnId === "auto_renewal") {
-    // Check explicit negation FIRST so "shall not automatically renew" never extracts as true
-    const noCitation = findMatchCitation(
-      doc,
-      /\b(?:shall\s+not\s+automatically\s+renew|does\s+not\s+automatically\s+renew|no\s+auto[- ]?renewal|expires?\s+automatically)\b[^.\n]{0,60}/i,
-    );
-    if (noCitation) return { value: false, confidence: 0.94, citation: noCitation };
-    const yesCitation = findMatchCitation(
-      doc,
-      /\b(?:automatically\s+renew(?:s|ed)?|auto[- ]?renew(?:al|s)?|renew\s+for\s+successive)\b[^.\n]{0,80}/i,
-    );
-    if (yesCitation) return { value: true, confidence: 0.95, citation: yesCitation };
-    return { value: false, confidence: 0.6, citation: null };
+    const { autoRenew: value, citation } = renewalTerms(termStatements(doc));
+    return { value, confidence: value == null ? 0.3 : 0.95, citation };
   }
 
   if (columnId === "renewal_notice_days") {
-    const citation = findMatchCitation(
-      doc,
-      /\b(\d{1,3})\s*(?:\(\d+\)\s*)?days?['’]?\s*(?:prior\s+)?(?:written\s+)?notice[^.\n]{0,70}(?:renew|terminat|non-renewal|opt[- ]?out)/i,
-    ) ||
-      findMatchCitation(
-        doc,
-        /(?:non-renewal|renew|terminat)[^.\n]{0,70}\b(\d{1,3})\s*(?:\(\d+\)\s*)?days?\b/i,
-      );
-    const days = citation?.quote.match(/\b(\d{1,3})\b/)?.[1] || null;
+    const { noticeDays: days, noticeCitation: citation } = renewalTerms(termStatements(doc));
     return { value: days ? `${days} days` : null, confidence: days ? 0.9 : 0.3, citation };
   }
 
@@ -198,10 +178,11 @@ function extractBuiltin(doc, columnId) {
 
   if (columnId === "risk_tags") {
     const tags = [];
-    let firstCitation = null;
+    const renewal = renewalTerms(termStatements(doc));
+    let firstCitation = renewal.autoRenew ? renewal.citation : null;
+    if (renewal.autoRenew) tags.push("auto_renewal");
     const checks = [
       ["uncapped_liability", /\bunlimited\s+liability\b|\bno\s+limit(?:ation)?\s+of\s+liability\b/i],
-      ["auto_renewal", /\bautomatically\s+renew(?:s|ed)?\b|\bauto[- ]?renew/i],
       ["unilateral_amendment", /\b(?:modify|amend|change)\s+this\s+agreement\s+at\s+any\s+time\b|\bsole\s+discretion\b[^.\n]{0,40}\b(?:amend|modify|terms)\b/i],
       ["broad_indemnity", /\bindemnify[^.\n]{0,80}\b(?:any\s+and\s+all|arising\s+out\s+of\s+or\s+relating\s+to)\b/i],
       ["ip_assignment", /\bhereby\s+assigns?\s+all\s+right,\s*title\b|\bwork\s+made\s+for\s+hire\b/i],
