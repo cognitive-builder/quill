@@ -43,6 +43,33 @@ import {
 } from "../domain/workflows.js";
 import { generatePacket, lintTemplate } from "../domain/assembly.js";
 import {
+  auditMatrixCell,
+  createMatrix,
+  DEFAULT_MATRIX_COLUMNS,
+  exportMatrixCsv,
+  rerunMatrix,
+} from "../domain/matrix.js";
+import {
+  buildFamilyTree,
+  createFamily,
+  linkFamilyMember,
+  resolveFamilyPrecedence,
+} from "../domain/families.js";
+import {
+  answerPortfolioQuestion,
+  buildHorizonBrief,
+  buildPortfolioRiskMap,
+  searchRepository,
+} from "../domain/portfolio.js";
+import {
+  createMemoryStore,
+  generateWeeklyPlaybookGapReport,
+  recordNegotiationOutcome,
+  resetCounterpartyMemory,
+  upsertCounterpartyProfile,
+} from "../domain/memory.js";
+import { runDealDeskCopilot } from "../domain/agent.js";
+import {
   applyProjectSettings,
   PROJECT_LIMITS,
   publicProject,
@@ -147,6 +174,10 @@ export function createHandler(options) {
   const getWorkflows = () =>
     store.readCollection("workflows", () => store.writeCollection("workflows", seedWorkflows()));
   const getWorkflowSessions = () => store.readCollection("workflow-sessions", []);
+  const getMatrices = () => store.readCollection("matrices", []);
+  const getFamilies = () => store.readCollection("families", []);
+  const getMemory = () =>
+    store.readCollection("memory", () => store.writeCollection("memory", createMemoryStore()));
   const provider = resolveProvider(env, options.ai?.provider);
   const rawTimeout = Number(env.QUILL_AI_TIMEOUT_MS);
   const timeoutMs =
@@ -765,6 +796,223 @@ export function createHandler(options) {
         const found = lookupPrecedent(query, [...store.documents()], { excludeId: reviewId });
         store.log(actor, "Read workspace precedent", reviewId);
         return json({ ...found, label: PRECEDENT_LABEL, clauseId: clause?.id || null });
+      }
+      // Layer 5: Tabular Review Matrix
+      if (req.method === "GET" && route === "/api/matrix") {
+        const matrices = getMatrices();
+        const matrixId = url.searchParams.get("matrixId");
+        if (matrixId && url.searchParams.get("format") === "csv") {
+          const found = matrices.find((m) => m.id === matrixId);
+          check(found, "Matrix not found", 404);
+          res.writeHead(200, {
+            "Content-Type": "text/csv; charset=utf-8",
+            "Content-Disposition": `attachment; filename="${found.id}.csv"`,
+          });
+          return res.end(exportMatrixCsv(found));
+        }
+        return json({
+          defaultColumns: DEFAULT_MATRIX_COLUMNS,
+          matrices,
+        });
+      }
+      if (post && route === "/api/matrix") {
+        const user = store.require(req);
+        store.authorize(user, "round");
+        const body = await requestBody(req, 512_000);
+        const docs = [...store.documents()];
+        let matrices = getMatrices();
+
+        if (body.type === "create" || !body.type) {
+          const selectedDocs =
+            Array.isArray(body.docIds) && body.docIds.length
+              ? docs.filter((d) => body.docIds.includes(d.id))
+              : docs;
+          const matrix = createMatrix({
+            name: body.name || "Portfolio Review Matrix",
+            columns: body.columns,
+            docs: selectedDocs,
+          });
+          matrices = [matrix, ...matrices];
+          store.writeCollection("matrices", matrices);
+          store.log(user, `Created matrix · ${matrix.name}`, null);
+          return json({ matrix });
+        }
+        if (body.type === "audit") {
+          const idx = matrices.findIndex((m) => m.id === body.matrixId);
+          check(idx >= 0, "Matrix not found", 404);
+          const updated = auditMatrixCell(matrices[idx], {
+            docId: body.docId,
+            columnId: body.columnId,
+            status: body.status,
+            value: body.value,
+            notes: body.notes,
+            actor: user.name || body.author || "Reviewer",
+          });
+          matrices = matrices.map((m, i) => (i === idx ? updated : m));
+          store.writeCollection("matrices", matrices);
+          store.log(user, `Audited matrix cell · ${body.columnId}`, body.docId);
+          return json({ matrix: updated });
+        }
+        if (body.type === "rerun") {
+          const idx = matrices.findIndex((m) => m.id === body.matrixId);
+          check(idx >= 0, "Matrix not found", 404);
+          const { matrix, summary } = await rerunMatrix(matrices[idx], docs, {
+            workflowRuntime,
+            force: Boolean(body.force),
+          });
+          matrices = matrices.map((m, i) => (i === idx ? matrix : m));
+          store.writeCollection("matrices", matrices);
+          store.log(user, `Re-ran matrix · ${matrix.name}`, null);
+          return json({ matrix, summary });
+        }
+        check(false, "Unknown matrix action.");
+      }
+      // Layer 5: Contract Families & Cross-Doc Precedence
+      if (req.method === "GET" && route === "/api/families") {
+        const docs = [...store.documents()];
+        const docsById = new Map(docs.map((d) => [d.id, d]));
+        const families = getFamilies();
+        const trees = families.map((f) => buildFamilyTree(f, docsById));
+        const reviewId = url.searchParams.get("id");
+        let precedence = null;
+        if (reviewId && docsById.has(reviewId)) {
+          const fam = families.find((f) => (f.members || []).some((m) => m.docId === reviewId));
+          if (fam) precedence = resolveFamilyPrecedence(docsById.get(reviewId), fam, docsById, url.searchParams.get("topic"));
+        }
+        return json({ families: trees, rawFamilies: families, precedence });
+      }
+      if (post && route === "/api/families") {
+        const user = store.require(req);
+        store.authorize(user, "round");
+        const body = await requestBody(req, 128_000);
+        const docs = [...store.documents()];
+        const docsById = new Map(docs.map((d) => [d.id, d]));
+        let families = getFamilies();
+
+        if (body.type === "create" || !body.type) {
+          const fam = createFamily({
+            name: body.name,
+            counterparty: body.counterparty,
+            vendorId: body.vendorId || null,
+            buId: body.buId || null,
+            members: Array.isArray(body.members) ? body.members : [],
+          });
+          families = [fam, ...families];
+          store.writeCollection("families", families);
+          store.log(user, `Created contract family · ${fam.name}`, null);
+          return json({ family: buildFamilyTree(fam, docsById), raw: fam });
+        }
+        if (body.type === "link") {
+          const idx = families.findIndex((f) => f.id === body.familyId);
+          check(idx >= 0, "Contract family not found", 404);
+          check(store.has(body.docId), "Document not found", 404);
+          const updated = linkFamilyMember(families[idx], {
+            docId: body.docId,
+            docType: body.docType,
+            parentDocId: body.parentDocId || null,
+            effectiveDate: body.effectiveDate || null,
+            precedenceNote: body.precedenceNote || "",
+          });
+          families = families.map((f, i) => (i === idx ? updated : f));
+          store.writeCollection("families", families);
+          const precedence = resolveFamilyPrecedence(docsById.get(body.docId), updated, docsById);
+          store.log(user, `Linked ${body.docType || "doc"} to family ${updated.name}`, body.docId);
+          return json({ family: buildFamilyTree(updated, docsById), precedence });
+        }
+        check(false, "Unknown family action.");
+      }
+      // Layer 5: Portfolio Risk Map, Horizon Brief, Faceted Cmd+K Search & Multi-Doc Q&A
+      if (req.method === "GET" && route === "/api/portfolio") {
+        const docs = [...store.documents()];
+        const riskMap = buildPortfolioRiskMap(docs, {
+          vendors: getVendors(),
+          businessUnits: getBusinessUnits(),
+        });
+        const horizon = buildHorizonBrief(docs);
+        return json({ riskMap, horizon });
+      }
+      if (req.method === "GET" && route === "/api/search") {
+        const docs = [...store.documents()];
+        const q = url.searchParams.get("q") || "";
+        const filters = {
+          buId: url.searchParams.get("buId") || undefined,
+          vendorId: url.searchParams.get("vendorId") || undefined,
+          lifecycleState: url.searchParams.get("lifecycleState") || undefined,
+          minRisk: url.searchParams.has("minRisk") ? Number(url.searchParams.get("minRisk")) : undefined,
+          maxRisk: url.searchParams.has("maxRisk") ? Number(url.searchParams.get("maxRisk")) : undefined,
+          minValueUsd: url.searchParams.has("minValueUsd") ? Number(url.searchParams.get("minValueUsd")) : undefined,
+          hasHiddenRedlines: url.searchParams.get("hasHiddenRedlines") === "true" ? true : undefined,
+        };
+        return json(searchRepository(docs, q, filters));
+      }
+      if (post && route === "/api/portfolio/qa") {
+        const body = await requestBody(req, 32_768);
+        check(typeof body.question === "string" && body.question.trim(), "Ask a portfolio question.");
+        const docs = [...store.documents()];
+        return json(answerPortfolioQuestion(docs, body.question, { limit: Number(body.limit) || 6 }));
+      }
+      // Layer 5: Institutional Memory & Weekly Playbook Gap Report
+      if (req.method === "GET" && route === "/api/memory") {
+        const memory = getMemory();
+        const docs = [...store.documents()];
+        const playbooks = [...docs.flatMap((d) => d.policies || [])];
+        const windowDays = Number(url.searchParams.get("windowDays")) || 7;
+        const gapReport = generateWeeklyPlaybookGapReport(docs, playbooks, memory, { windowDays });
+        return json({ memory, gapReport });
+      }
+      if (post && route === "/api/memory") {
+        const user = store.require(req);
+        store.authorize(user, "round");
+        const body = await requestBody(req, 128_000);
+        let memory = getMemory();
+        const author = user.name || body.author || "Reviewer";
+
+        if (body.type === "upsert") {
+          memory = upsertCounterpartyProfile(memory, body.counterparty, body.patch || body, author);
+          store.writeCollection("memory", memory);
+          store.log(user, `Updated counterparty memory · ${body.counterparty}`, null);
+          return json({ memory });
+        }
+        if (body.type === "outcome") {
+          memory = recordNegotiationOutcome(memory, { ...body, actor: author });
+          store.writeCollection("memory", memory);
+          store.log(user, `Recorded negotiation outcome · ${body.counterparty}`, body.matterId || null);
+          return json({ memory });
+        }
+        if (body.type === "reset") {
+          const result = resetCounterpartyMemory(memory, body.counterparty);
+          store.writeCollection("memory", result.store);
+          store.log(user, `Reset counterparty memory · ${body.counterparty}`, null);
+          return json({ memory: result.store, removed: result.removed });
+        }
+        check(false, "Unknown memory action.");
+      }
+      // Layer 5: Bounded Verified Deal Desk Copilot
+      if (post && route === "/api/copilot") {
+        const body = await requestBody(req, 65_536);
+        check(typeof body.question === "string" && body.question.trim(), "Ask Deal Desk Copilot a question.");
+        const docs = [...store.documents()];
+        const reviewId = body.docId || url.searchParams.get("id") || null;
+        const doc = reviewId && store.has(reviewId) ? store.load(reviewId) : null;
+        const families = getFamilies();
+        const family = doc ? families.find((f) => (f.members || []).some((m) => m.docId === doc.id)) || null : null;
+        const enabled = store.aiEnabled() && Boolean(provider);
+        const result = await runDealDeskCopilot({
+          question: body.question,
+          doc,
+          docs,
+          family,
+          vendors: getVendors(),
+          memoryStore: getMemory(),
+          audience: body.audience === "external" ? "external" : "internal",
+          maxSteps: Number(body.maxSteps) || 5,
+          complete: enabled
+            ? ({ system, user: input, schema }) =>
+                complete(provider, { system, input, schema }, { timeoutMs, secrets })
+            : null,
+        });
+        store.log(actor, `Copilot query (${result.mode})`, doc?.id || null);
+        return json(result);
       }
       if (post && route === "/api/projects") {
         const user = store.require(req);

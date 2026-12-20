@@ -146,6 +146,10 @@ function App({ role = "owner", protectedMode = false, name: login, manageAccess 
         toggle(true);
         find("");
       }
+      if (!word && (e.metaKey || e.ctrlKey) && e.key.toLowerCase() === "k" && !document.querySelector("dialog")) {
+        e.preventDefault();
+        show({ type: "portfolio", tab: "copilot" });
+      }
       if (e.key === "Escape" && !document.querySelector("dialog")) {
         find(null);
         setDrawer(false);
@@ -592,6 +596,10 @@ function Header() {
         <button onClick={() => show({ type: "intake" })}>
           <FileUp />
           Guided Intake &amp; Assembly
+        </button>
+        <button onClick={() => show({ type: "portfolio", tab: "risk" })}>
+          <Search />
+          Portfolio, Matrix &amp; Copilot
         </button>
         {role === "owner" && (
           <button onClick={() => show({ type: "rename" })}>
