@@ -1,0 +1,285 @@
+// Runs against a local Quill server, creating separate reviews (never edits the
+// original sample). WORD_CHECK=1 also checks a local HTTPS pane outside Office.
+import { chromium } from "playwright";
+import assert from "node:assert/strict";
+import { readFile } from "node:fs/promises";
+import { readDocx } from "../src/domain/docx.js";
+
+const origin = process.env.QUILL_URL || "http://localhost:4173";
+const browser = await chromium.launch(process.env.CHROME ? { executablePath: process.env.CHROME } : {});
+const errors = [];
+async function open(url, width, height) {
+  const page = await browser.newPage({
+    viewport: { width, height },
+    ignoreHTTPSErrors: url.startsWith("https:"),
+  });
+  page.setDefaultTimeout(8000);
+  page.on("pageerror", (e) => errors.push(e.message));
+  await page.goto(url);
+  return page;
+}
+const button = (scope, name) => scope.getByRole("button", { name, exact: true });
+const click = (p, name) => button(p, name).click();
+const dialog = (p) => p.getByRole("dialog");
+const visible = (locator) => locator.waitFor({ state: "visible" });
+const heading = (p, name) => visible(p.getByRole("heading", { name, exact: true }));
+const thread = (p, text) => p.locator(".discussion").filter({ hasText: text });
+const payment = "Extend payment terms";
+const renewal = "Adjust renewal notice";
+const noOverflow = async (page) =>
+  assert.ok(
+    await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth),
+    "Horizontal overflow",
+  );
+
+// Playwright considers offscreen headings visible. Count the titles actually
+// readable inside the scrollable list before any keyboard or pointer action.
+async function checkIssues(page, minimum) {
+  await heading(page, payment);
+  await page.evaluate(() => document.fonts.ready);
+  await noOverflow(page);
+  const titles = await page.locator(".cards").evaluate((list) => {
+    const bounds = list.getBoundingClientRect();
+    return [...list.querySelectorAll(".activeIssue, .issueSummary strong")]
+      .filter((title) => {
+        const rect = title.getBoundingClientRect();
+        return (
+          rect.height > 0 &&
+          rect.top >= bounds.top &&
+          rect.bottom <= bounds.bottom &&
+          rect.left >= 0 &&
+          rect.right <= innerWidth &&
+          title.scrollWidth <= title.clientWidth
+        );
+      })
+      .map((title) => title.textContent);
+  });
+  const { width, height } = page.viewportSize();
+  assert.ok(titles.length >= minimum, `${width}x${height}: only ${titles.length} readable issues: ${titles}`);
+  assert.deepEqual(titles.slice(0, 2), [payment, renewal]);
+  await button(page, "Track edit").click({ trial: true });
+  console.log(`${width}x${height}: ${titles.length} fully visible issue headings ✓`);
+}
+
+try {
+  const a = await open(origin, 1440, 900);
+  await visible(a.getByText("Saved", { exact: true }));
+  await click(a, "Documents");
+  await click(dialog(a), "Fresh sample");
+  await a.waitForURL((url) => url.searchParams.get("id") && url.searchParams.get("id") !== "sample");
+  const docId = new URL(a.url()).searchParams.get("id");
+  const read = async () => (await fetch(`${origin}/api/doc?id=${docId}`)).json();
+  assert.equal((await read()).revision, 1);
+  await checkIssues(a, 5);
+  if (process.env.QUILL_SCREENSHOT) await a.screenshot({ path: process.env.QUILL_SCREENSHOT });
+
+  let pane;
+  if (process.env.WORD_CHECK) {
+    const port = process.env.QUILL_HTTPS_PORT || 3000;
+    pane = await open(`https://localhost:${port}/word.html?id=${docId}`, 300, 720);
+    await visible(pane.getByText("Word is not connected."));
+    assert.ok(await pane.evaluate(() => !!window.Office?.onReady), "Office.js did not load");
+    await checkIssues(pane, 4);
+    await pane.setViewportSize({ width: 340, height: 800 });
+    await visible(pane.getByText("Word is not connected."));
+    await checkIssues(pane, 5);
+  }
+
+  await click(a, "Share");
+  const other = await dialog(a).getByRole("link", { name: "Open as Maya Chen" }).getAttribute("href");
+  assert.equal(new URL(other).searchParams.get("id"), docId);
+  const b = await open(other, 1270, 850);
+  await visible(dialog(a).getByTitle("Maya Chen"));
+  await click(dialog(a), "Close");
+
+  await button(a, payment).focus();
+  await a.keyboard.press("Alt+ArrowDown");
+  await heading(a, renewal);
+  await a.keyboard.press("Alt+h");
+  await heading(a, "Clarify deliverable ownership");
+  await a.keyboard.press("Alt+ArrowUp");
+  await heading(a, renewal);
+  await a.keyboard.press("Alt+e");
+  await heading(dialog(a), "Edit suggestion");
+  await a.keyboard.press("Escape");
+  await button(a, "Dismiss").press("Enter");
+  await visible(button(b, "Suggestions 5"));
+  await button(a, "Undo").press("Enter");
+  await visible(button(b, "Suggestions 6"));
+  await click(a, /§ 2 Extend payment terms/);
+  await heading(a, payment);
+  console.log("Alt+Down/Up/H/E, keyboard dismissal and synced undo ✓");
+
+  await click(a, "Track edit");
+  await click(b, "Changes 2");
+  await heading(b, payment);
+  await click(b, "Accept");
+  await visible(a.locator("#clause-p2:not(.tracked)").filter({ hasText: "thirty (30)" }));
+  await heading(a, renewal);
+  await click(a, "Track edit");
+  await click(b, /§ 3 Adjust renewal notice/);
+  await heading(b, renewal);
+  await click(b, "Reject");
+  await visible(a.locator("#clause-p3:not(.tracked)").filter({ hasText: "ninety (90)" }));
+  const decisions = (await read()).changes;
+  for (const [clauseId, status] of [
+    ["p2", "accepted"],
+    ["p3", "rejected"],
+  ]) {
+    const change = decisions.find((c) => c.clauseId === clauseId && c.status === status);
+    assert.ok(change, `${clauseId} ${status}`);
+    assert.equal(change.status, status);
+    assert.equal(change.appliedBy, "Alex Morgan");
+    assert.equal(change.reviewedBy, "Maya Chen");
+  }
+
+  const internal = "Keep the negotiating limit private.";
+  const external = "Can we approve this?";
+  const reply = "Yes, confirmed.";
+  await click(a, "Add comment");
+  await dialog(a).getByLabel("Comment", { exact: true }).fill(internal);
+  await click(dialog(a), "Post comment");
+  await visible(thread(a, internal).getByText("Internal only"));
+  await click(a, "Add comment");
+  await dialog(a)
+    .getByLabel(/Audience/)
+    .selectOption("external");
+  await dialog(a).getByLabel("Comment", { exact: true }).fill(external);
+  await click(dialog(a), "Post comment");
+  await click(b, "Comments 4");
+  const response = thread(b, external).getByLabel("Reply", { exact: true });
+  await response.fill(reply);
+  await response.press("Enter");
+  await visible(thread(a, external).getByText(reply));
+  await click(thread(a, external), "Resolve");
+  await thread(b, external).waitFor({ state: "hidden" });
+  await click(b, "Resolved threads");
+  await click(thread(b, external), "Reopen");
+  await visible(thread(a, external).getByText(reply));
+  console.log("Two reviewers: track, accept, reject, comment audiences, reply, resolve, reopen ✓");
+
+  await click(a, "Compare");
+  await a.locator(".comparison ins").first().waitFor();
+  await click(dialog(a), "Close");
+  await click(a, "Review settings");
+  const settings = dialog(a);
+  assert.ok(await button(settings, "Run review").isDisabled());
+  await click(settings, "Firm");
+  await settings.getByLabel(/^Instructions/).fill("Net 60");
+  await visible(settings.getByText("Recognized · 1"));
+  await settings.getByText("Playbooks, rules & approvals").waitFor();
+  await settings.getByLabel("Rules to run").selectOption("payment");
+  await settings
+    .getByRole("checkbox", { name: /I confirm I represent Northstar Labs, Inc\. \(Client\)/ })
+    .check();
+  await visible(settings.getByText("Payment terms · 1 flagged"));
+  await click(settings, "Run review");
+  await visible(button(b, "Client Firm Full document"));
+  await visible(a.locator("#clause-p2 ins").filter({ hasText: "sixty (60)" }));
+  const reviewed = await read();
+  assert.deepEqual(
+    reviewed.rules.filter((r) => r.revision === reviewed.revision).map((r) => r.ruleId),
+    ["payment"],
+  );
+
+  await click(a, "Brief");
+  await dialog(a).getByLabel("Ask about this contract").fill("When are invoices due?");
+  await click(dialog(a), "Ask");
+  const answer = dialog(a).locator('[aria-live="polite"]');
+  await visible(answer.locator("blockquote").filter({ hasText: "thirty (30)" }));
+  await click(answer, /Fees and Payment/);
+  await visible(a.locator("#clause-p2 mark").filter({ hasText: "thirty (30)" }));
+  console.log("Compare, party confirmation, one-rule review, brief Q&A with accepted-text citation ✓");
+
+  const proposed = "The parties will approve each statement of work in writing.";
+  await a.locator("#clause-p1").dblclick();
+  await dialog(a).getByLabel("Proposed paragraph").fill(proposed);
+  await click(dialog(a), "Save suggestion");
+  await click(b, /^Suggestions \d+/);
+  const reviewer = pane || b;
+  await click(reviewer, /Suggested wording/);
+  await heading(reviewer, "Suggested wording");
+  await click(reviewer, "Track edit");
+  await visible(a.locator("#clause-p1.tracked"));
+  await b.locator("#card-p1").waitFor({ state: "hidden" });
+  assert.equal(
+    (await read()).changes.find((c) => c.clauseId === "p1").appliedBy,
+    pane ? "Word Reviewer" : "Maya Chen",
+  );
+  console.log(
+    pane ? "Manual proposal, Office.js, disconnected HTTPS pane → HTTP sync ✓" : "Manual proposal ✓",
+  );
+
+  await click(a, "Export");
+  const preview = dialog(a).getByRole("region", { name: "Inspected document text" });
+  await visible(dialog(a).getByText("Counterparty preview"));
+  await visible(dialog(a).getByText("DOCX inspected"));
+  assert.doesNotMatch(await preview.innerText(), /Keep the negotiating limit private|Can we approve this/);
+  await dialog(a)
+    .getByRole("checkbox", { name: /Can we approve this/ })
+    .check();
+  await visible(preview.getByText(external));
+  await visible(preview.getByText(reply, { exact: false }));
+  await click(dialog(a), "Marked only");
+  await visible(preview.locator("ins").first());
+  await dialog(a).getByLabel("Save as sent round").check();
+  const downloaded = a.waitForEvent("download");
+  await click(dialog(a), "Download DOCX");
+  const file = await downloaded;
+  assert.match(file.suggestedFilename(), /Counterparty - redline\.docx$/);
+  const bytes = await readFile(await file.path());
+  const parsed = await readDocx(bytes, file.suggestedFilename());
+  assert.equal(parsed.changes.length, 2);
+  assert.ok(parsed.changes.some((c) => c.after === proposed));
+  assert.deepEqual(
+    parsed.comments.map((c) => c.text),
+    [external],
+  );
+  assert.deepEqual(
+    parsed.comments[0].replies.map((r) => r.text),
+    [reply],
+  );
+
+  await click(a, "Negotiation rounds");
+  await click(dialog(a), "Try demo return");
+  await visible(dialog(a).getByText(/Simulated return/));
+  await click(dialog(a), /Untracked.*Amount/);
+  await visible(dialog(a).locator("ins").filter({ hasText: "USD 5,760" }));
+  await click(dialog(a), "Counter");
+  await dialog(a).getByLabel("Decision rationale").fill("Decline the added fee.");
+  await click(dialog(a), "Track counter");
+  await visible(button(dialog(a), /Amount.*Countered/));
+  await click(dialog(a), "Current draft");
+  await heading(a, "Counter · Amount");
+  await visible(b.locator("#clause-p2.tracked del").filter({ hasText: "USD 5,760" }));
+  console.log("Sent round, demo return, untracked fee detected and countered in the shared draft ✓");
+
+  const chooser = a.waitForEvent("filechooser");
+  await click(a, "Open DOCX");
+  await (
+    await chooser
+  ).setFiles({
+    name: file.suggestedFilename(),
+    mimeType: "application/vnd.openxmlformats-officedocument.wordprocessingml.document",
+    buffer: bytes,
+  });
+  await heading(dialog(a), "Review document");
+  assert.ok(![null, "sample", docId].includes(new URL(a.url()).searchParams.get("id")));
+  await click(dialog(a), "Close");
+  await heading(a, "Revised wording");
+  await click(a, "Comments 1");
+  await visible(thread(a, external).getByText(reply));
+  assert.equal(await thread(a, internal).count(), 0);
+  console.log("Inspected external DOCX, selected thread only, tracked edits and replies reopened ✓");
+
+  await b.setViewportSize({ width: 390, height: 844 });
+  await click(b, "Open review");
+  await click(b, "Review settings");
+  await heading(dialog(b), "Review document");
+  await noOverflow(b);
+  await click(dialog(b), "Close");
+  console.log("Mobile review panel ✓");
+  assert.deepEqual(errors, []);
+} finally {
+  await browser.close();
+}

@@ -1,0 +1,729 @@
+import http from "node:http";
+import https from "node:https";
+import fs from "node:fs";
+import path from "node:path";
+import { pathToFileURL } from "node:url";
+import { createInterface } from "node:readline/promises";
+import { randomUUID } from "node:crypto";
+import { check, Workspace } from "./access.js";
+import { create, view, update } from "./state.js";
+import { assistBrief } from "../domain/brief.js";
+import { collectFirstPass } from "../domain/firstpass.js";
+import { lookupPrecedent, PRECEDENT_LABEL } from "../domain/precedent.js";
+import {
+  applyProjectSettings,
+  PROJECT_LIMITS,
+  publicProject,
+  stripProjectRuntime,
+  validateAttachment,
+  validateProject,
+} from "../domain/projects.js";
+import {
+  activePlaybook,
+  collectCommentDraft,
+  collectRedlineAi,
+  collectRewriteAi,
+  summarizeRedlines,
+} from "../domain/redlines.js";
+import {
+  collectPlaybookDraft,
+  collectPlaybookFindings,
+  playbookList,
+  resolvePlaybook,
+} from "../domain/playbook.js";
+import {
+  briefSystem,
+  FIRST_PASS_VERSION,
+  PLAYBOOK_GENERATE_VERSION,
+  PROMPT_VERSION,
+  REDLINE_REVIEW_VERSION,
+} from "../domain/prompts.js";
+import {
+  briefSchema,
+  clauseRewriteSchema,
+  commentDraftSchema,
+  complete,
+  playbookGenerateSchema,
+  playbookRunSchema,
+  providerLabel,
+  redlineReviewSchema,
+  resolveProvider,
+} from "../domain/model.js";
+
+function broadcast(set) {
+  const names = Array.from(set, (c) => c.name);
+  for (const { res } of set) res.write(`event: presence\ndata: ${JSON.stringify(names)}\n\n`);
+}
+const types = {
+  html: "text/html; charset=utf-8",
+  js: "text/javascript; charset=utf-8",
+  css: "text/css",
+  woff2: "font/woff2",
+  woff: "font/woff",
+  xml: "application/xml",
+  png: "image/png",
+  svg: "image/svg+xml",
+};
+function describe(doc) {
+  const { id, title, revision, versions, matter, owner, rounds } = doc;
+  const lastRound = rounds?.at(-1)?.name || "";
+  return {
+    id,
+    title,
+    revision,
+    createdAt: versions.at(-1).createdAt,
+    matter,
+    owner,
+    lastRound,
+    round: lastRound,
+  };
+}
+
+async function requestBody(req, limit) {
+  check(
+    req.headers["content-type"]?.split(";")[0] === "application/json",
+    "Use this workspace to make changes.",
+    403,
+  );
+  const chunks = [];
+  let n = 0;
+  for await (const chunk of req) {
+    n += chunk.length;
+    check(n <= limit, "Request too large.", 413);
+    chunks.push(chunk);
+  }
+  const body = JSON.parse(Buffer.concat(chunks));
+  check(body && typeof body === "object", "Invalid request.");
+  return body;
+}
+
+export function createHandler(options) {
+  const store = new Workspace(options);
+  const clients = new Map();
+  const provider = resolveProvider(options.env || process.env, options.ai?.provider);
+  const timeoutMs = options.ai?.timeoutMs ?? Number(process.env.QUILL_AI_TIMEOUT_MS || 8000);
+  const secrets = [options.env?.QUILL_AI_KEY || process.env.QUILL_AI_KEY].filter(Boolean);
+  const aiPublic = (actor) => {
+    const canConfigure = !store.protectedMode || actor.role === "owner";
+    return {
+      enabled: store.aiEnabled(),
+      provider: providerLabel(provider),
+      promptVersion: PROMPT_VERSION,
+      promptVersions: {
+        brief: PROMPT_VERSION,
+        firstPass: FIRST_PASS_VERSION,
+        playbookGenerate: PLAYBOOK_GENERATE_VERSION,
+        redlineReview: REDLINE_REVIEW_VERSION,
+      },
+      canConfigure,
+      usage: canConfigure ? store.readUsage().slice(0, 50) : [],
+    };
+  };
+  const loadLinkedProject = (reviewId) => {
+    const project = store.projectForReview(reviewId);
+    if (!project) return { project: null, attachments: [] };
+    return { project, attachments: store.attachmentsFor(project) };
+  };
+  const rememberUsage = (actor, action, documentId, promptVersion) => {
+    store.logUsage(actor, action, documentId, {
+      provider: providerLabel(provider),
+      promptVersion,
+    });
+  };
+  const sample = () => create("sample", null, store.meta?.users.find((u) => u.role === "owner")?.name);
+  store.onRevoke = (token) => {
+    for (const set of clients.values())
+      for (const client of set)
+        if (client.token === token) {
+          set.delete(client);
+          client.res.end();
+        }
+  };
+  function save(doc) {
+    store.write(store.docFile(doc.id), doc);
+    for (const client of clients.get(doc.id) || [])
+      client.res.write(`event: update\ndata: ${doc.revision}\n\n`);
+  }
+  function remove(id, owner) {
+    check(store.has(id), "Document not found", 404);
+    const file = store.docFile(id);
+    store.unlinkReview(id);
+    if (id === "sample") store.write(file, sample());
+    else fs.unlinkSync(path.join(store.folder, file));
+    store.log(owner, owner ? "Deleted review" : "Retention expired", id);
+    for (const client of clients.get(id) || []) client.res.end();
+  }
+  function sweep() {
+    if (!store.meta?.days) return;
+    const cutoff = store.now() - store.meta.days * 86400_000;
+    for (const doc of store.documents()) if (Date.parse(describe(doc).createdAt) <= cutoff) remove(doc.id);
+  }
+  if (!store.has("sample")) save(sample());
+  sweep();
+  const maintenance =
+    store.protectedMode &&
+    setInterval(() => {
+      for (const [token, session] of store.sessions) if (session.expires <= store.now()) store.revoke(token);
+      try {
+        sweep();
+      } catch {
+        console.error("Quill could not apply retention. Check storage and key access.");
+      }
+    }, 60_000).unref();
+
+  async function serve(req, res) {
+    const json = (data, status = 200) => {
+      res.writeHead(status, { "Content-Type": "application/json" });
+      res.end(JSON.stringify(data));
+    };
+    res.setHeader("Cache-Control", "no-store");
+    res.setHeader("X-Content-Type-Options", "nosniff");
+    res.setHeader("Referrer-Policy", "no-referrer");
+    try {
+      if (!/^(localhost|127\.0\.0\.1)(:\d+)?$/.test(req.headers.host))
+        return json({ error: "Open on localhost" }, 403);
+      const url = new URL(req.url, "http://localhost");
+      const route = url.pathname;
+      if (!route.startsWith("/api/")) {
+        if (route !== "/word.html") res.setHeader("X-Frame-Options", "SAMEORIGIN");
+        const target = route === "/" ? "index.html" : route.slice(1);
+        if (!/^[\w.-]+\.(html|js|css|woff2?|png|svg|xml)$/.test(target) || !fs.existsSync(`dist/${target}`))
+          return res.writeHead(404).end();
+        res.setHeader("Content-Type", types[target.split(".").pop()]);
+        return fs.createReadStream(`dist/${target}`).pipe(res);
+      }
+      res.setHeader("Cross-Origin-Resource-Policy", "same-origin");
+      const origin = `${req.socket.encrypted ? "https" : "http"}://${req.headers.host}`;
+      check(!req.headers.origin || req.headers.origin === origin, "Open this workspace directly.", 403);
+      check(
+        !req.headers["sec-fetch-site"] || req.headers["sec-fetch-site"] === "same-origin",
+        "Use this workspace directly.",
+        403,
+      );
+      const post = req.method === "POST";
+      if (req.method === "GET" && route === "/api/session") return json(store.session(req));
+      if (post && store.protectedMode && route === "/api/login")
+        return json(await store.login(req, res, await requestBody(req, 4096)));
+      if (post && store.protectedMode && route === "/api/logout") {
+        await requestBody(req, 4096);
+        return json(store.logout(req, res));
+      }
+      const actor = store.require(req);
+      if (route === "/api/ai") {
+        if (post) {
+          const owner = store.require(req, store.protectedMode);
+          const body = await requestBody(req, 4096);
+          store.setAi(owner, body.enabled);
+        }
+        return json(aiPublic(store.require(req, post && store.protectedMode)));
+      }
+      if (store.protectedMode && route === "/api/access") {
+        if (post) {
+          const body = await requestBody(req, 4096);
+          const owner = store.require(req, true);
+          switch (body.type) {
+            case "add":
+              await store.add(req, body);
+              break;
+            case "role":
+              store.setRole(owner, body);
+              break;
+            case "retention":
+              check(
+                Number.isInteger(body.days) && body.days >= 0 && body.days <= 3650,
+                "Choose 0–3650 days.",
+              );
+              store.log(owner, `Set retention: ${body.days ? body.days + " days" : "manual"}`, null, {
+                days: body.days,
+              });
+              sweep();
+              break;
+            case "delete":
+              remove(body.id, owner);
+              break;
+            default:
+              check(false, "Unknown setting.");
+          }
+        }
+        return json(store.details(store.require(req)));
+      }
+      if (req.method === "GET" && (route === "/api/list" || route === "/api/policies" || route === "/api/playbooks")) {
+        const items = [];
+        const saved = [];
+        for (const doc of store.documents()) {
+          if (route === "/api/list") items.push(describe(doc));
+          else
+            for (const { id, name, version, settings, author, createdAt, playbook } of doc.policies || []) {
+              const row = { id, name, version, settings, author, createdAt, ...(playbook && { playbook }) };
+              items.push(row);
+              saved.push(row);
+            }
+        }
+        if (route === "/api/playbooks")
+          return json(playbookList(saved).sort((a, b) => Number(b.starter) - Number(a.starter) || b.createdAt.localeCompare(a.createdAt)));
+        return json(items.sort((a, b) => b.createdAt.localeCompare(a.createdAt)));
+      }
+      const id = url.searchParams.get("id") || "sample";
+      if (req.method === "GET") {
+        const doc = store.load(id);
+        if (route === "/api/events") {
+          const set = clients.get(id) || new Set();
+          clients.set(id, set);
+          const client = {
+            name: actor.name || (url.searchParams.get("name") || "Guest").slice(0, 80),
+            token: store.token(req),
+            res,
+          };
+          res.writeHead(200, { "Content-Type": "text/event-stream", Connection: "keep-alive" });
+          set.add(client);
+          broadcast(set);
+          res.write(`event: update\ndata: ${doc.revision}\n\n`);
+          const keepalive = setInterval(() => {
+            if (!store.session(req).role) return res.end();
+            res.write(": online\n\n");
+          }, 15000);
+          res.on("close", () => {
+            clearInterval(keepalive);
+            set.delete(client);
+            if (!set.size) clients.delete(id);
+            broadcast(set);
+          });
+          return;
+        }
+        if (route === "/api/doc") {
+          store.log(actor, "Read review", id);
+          return json(view(doc));
+        }
+        if (route === "/api/version") {
+          store.log(actor, "Read version", id);
+          return json(
+            doc.versions.find((v) => v.revision === Number(url.searchParams.get("revision")))?.snapshot ||
+              null,
+          );
+        }
+      }
+      if (post && route === "/api/playbooks/generate") {
+        const owner = store.require(req, store.protectedMode);
+        const body = await requestBody(req, 200_000);
+        check(typeof body.text === "string" && body.text.trim(), "Choose a TXT or DOCX file with text.");
+        check(body.text.length <= 50000, "Playbook source must be 50,000 characters or less.");
+        const enabled = store.aiEnabled() && Boolean(provider);
+        const before = store.has(id) ? store.load(id).revision : null;
+        const draft = await collectPlaybookDraft(body.text, body.name, {
+          enabled,
+          complete: enabled
+            ? (request) =>
+                complete(
+                  provider,
+                  { ...request, schema: playbookGenerateSchema },
+                  { timeoutMs, secrets },
+                )
+            : undefined,
+        });
+        if (before != null) check(store.load(id).revision === before, "Generate must not change the review.");
+        if (enabled) rememberUsage(owner, "AI playbook generate", store.has(id) ? id : null, PLAYBOOK_GENERATE_VERSION);
+        return json({ ...draft, promptVersion: PLAYBOOK_GENERATE_VERSION });
+      }
+      if (post && route === "/api/comment-draft") {
+        const body = await requestBody(req, 8192);
+        check(typeof body.clauseId === "string" && body.clauseId, "Choose a paragraph to draft a comment.");
+        check(store.has(id), "Document not found", 404);
+        const doc = store.load(id);
+        const before = doc.revision;
+        const enabled = store.aiEnabled() && Boolean(provider);
+        const saved = [...store.documents()].flatMap((item) => item.policies || []);
+        const playbook = activePlaybook(doc, saved);
+        const draft = await collectCommentDraft(
+          doc,
+          { clauseId: body.clauseId, style: body.style || "internal" },
+          {
+            enabled,
+            playbook,
+            complete: enabled
+              ? (request) =>
+                  complete(
+                    provider,
+                    { ...request, schema: commentDraftSchema },
+                    { timeoutMs, secrets },
+                  )
+              : undefined,
+          },
+        );
+        check(store.load(id).revision === before, "Comment draft must not change the review.");
+        if (enabled) rememberUsage(actor, "AI comment draft", id, draft.promptVersion);
+        return json({ ...draft, revision: before });
+      }
+      if (post && route === "/api/assist") {
+        const body = await requestBody(req, 8192);
+        check(typeof body.question === "string" && body.question.trim(), "Ask a question about this contract.");
+        check(body.question.length <= 500, "Question must be 500 characters or less.");
+        check(store.has(id), "Document not found", 404);
+        const doc = store.load(id);
+        const before = doc.revision;
+        const enabled = store.aiEnabled() && Boolean(provider);
+        const result = await assistBrief(doc, body.question, {
+          enabled,
+          complete: enabled
+            ? ({ question, party, spans }) =>
+                complete(
+                  provider,
+                  {
+                    system: briefSystem,
+                    input: JSON.stringify({ question, party, spans }),
+                    schema: briefSchema,
+                  },
+                  { timeoutMs, secrets },
+                )
+            : undefined,
+        });
+        check(store.load(id).revision === before, "Assist must not change the review.");
+        if (enabled) rememberUsage(actor, "AI assist", id, result.generated ? PROMPT_VERSION : null);
+        return json({
+          ...result,
+          revision: before,
+          promptVersion: result.generated ? PROMPT_VERSION : null,
+        });
+      }
+      if (req.method === "GET" && route === "/api/projects") {
+        const reviewId = url.searchParams.get("reviewId");
+        const items = [...store.projects()].map((project) =>
+          publicProject(project, store.attachmentsFor(project)),
+        );
+        if (reviewId) return json(items.find((item) => item.reviewIds.includes(reviewId)) || null);
+        return json(items.sort((a, b) => String(b.updatedAt).localeCompare(String(a.updatedAt))));
+      }
+      if (req.method === "GET" && route === "/api/project") {
+        const projectId = url.searchParams.get("projectId");
+        const reviewId = url.searchParams.get("id") || url.searchParams.get("reviewId");
+        const project = projectId ? store.loadProject(projectId) : store.projectForReview(reviewId || "sample");
+        if (!project) return json(null);
+        store.log(actor, "Read project", reviewId || project.reviewIds[0] || null);
+        return json(publicProject(project, store.attachmentsFor(project)));
+      }
+      if (req.method === "GET" && route === "/api/precedent") {
+        const reviewId = url.searchParams.get("id") || "sample";
+        check(store.has(reviewId), "Document not found", 404);
+        const doc = store.load(reviewId);
+        const clauseId = url.searchParams.get("clauseId");
+        const clause = doc.clauses.find((item) => item.id === clauseId) || doc.clauses.find((item) => item.kind === "p");
+        const query = url.searchParams.get("q") || clause?.text || "";
+        const found = lookupPrecedent(query, [...store.documents()], { excludeId: reviewId });
+        store.log(actor, "Read workspace precedent", reviewId);
+        return json({ ...found, label: PRECEDENT_LABEL, clauseId: clause?.id || null });
+      }
+      if (post && route === "/api/projects") {
+        const user = store.require(req);
+        store.authorize(user, "linkProject");
+        const body = await requestBody(req, 200_000);
+        const author = user.name || body.author || "Alex Morgan";
+        const now = new Date().toISOString();
+        if (body.type === "create") {
+          check(typeof body.name === "string" && body.name.trim(), "Enter a project name.");
+          const reviewId = body.reviewId || url.searchParams.get("id") || "sample";
+          check(store.has(reviewId), "Document not found", 404);
+          const existing = store.projectForReview(reviewId);
+          if (existing) store.unlinkReview(reviewId, { keepOrphans: true });
+          const project = validateProject({
+            id: randomUUID(),
+            name: body.name.trim(),
+            instructions: typeof body.instructions === "string" ? body.instructions : "",
+            reviewIds: [reviewId],
+            attachments: [],
+            author,
+            createdAt: now,
+            updatedAt: now,
+          });
+          store.saveProject(project);
+          const current = store.load(reviewId);
+          const linked = update(
+            current,
+            { type: "linkProject", projectId: project.id, expectedRevision: current.revision },
+            author,
+            user.role,
+          );
+          save(linked);
+          store.log(user, "Created project", reviewId);
+          return json({ project: publicProject(project, []), doc: view(linked) });
+        }
+        const projectId = body.projectId || body.id;
+        check(store.hasProject(projectId), "Project not found", 404);
+        let project = store.loadProject(projectId);
+        if (body.type === "update") {
+          project = validateProject({
+            ...project,
+            name: typeof body.name === "string" && body.name.trim() ? body.name.trim() : project.name,
+            instructions:
+              typeof body.instructions === "string" ? body.instructions : project.instructions || "",
+            updatedAt: now,
+          });
+          store.saveProject(project);
+          store.log(user, "Updated project", project.reviewIds[0] || null);
+          return json(publicProject(project, store.attachmentsFor(project)));
+        }
+        if (body.type === "attach") {
+          check(project.attachments.length < PROJECT_LIMITS.attachments, "A project can keep 12 attachments.");
+          const file = validateAttachment({
+            id: randomUUID(),
+            projectId: project.id,
+            name: String(body.name || "").trim(),
+            text: String(body.text || ""),
+            createdAt: now,
+          });
+          store.saveAttachment(file);
+          project = validateProject({
+            ...project,
+            attachments: [
+              ...project.attachments,
+              { id: file.id, name: file.name, chars: file.text.length, createdAt: now },
+            ],
+            updatedAt: now,
+          });
+          store.saveProject(project);
+          store.log(user, "Attached project file", project.reviewIds[0] || null);
+          return json(publicProject(project, store.attachmentsFor(project)));
+        }
+        if (body.type === "link") {
+          const reviewId = body.reviewId || url.searchParams.get("id") || "sample";
+          check(store.has(reviewId), "Document not found", 404);
+          const previous = store.projectForReview(reviewId);
+          if (previous && previous.id !== project.id) store.unlinkReview(reviewId);
+          project = store.loadProject(projectId);
+          if (!project.reviewIds.includes(reviewId))
+            project = validateProject({
+              ...project,
+              reviewIds: [...project.reviewIds, reviewId],
+              updatedAt: now,
+            });
+          store.saveProject(project);
+          const current = store.load(reviewId);
+          const linked = update(
+            current,
+            { type: "linkProject", projectId: project.id, expectedRevision: current.revision },
+            author,
+            user.role,
+          );
+          save(linked);
+          store.log(user, "Linked project", reviewId);
+          return json({ project: publicProject(project, store.attachmentsFor(project)), doc: view(linked) });
+        }
+        check(false, "Unknown project action.");
+      }
+      if (post && (route === "/api/action" || route === "/api/first-pass")) {
+        const body = await requestBody(req, 8_000_000);
+        const user = store.require(req);
+        const action =
+          route === "/api/first-pass"
+            ? {
+                type: "run",
+                expectedRevision: body.expectedRevision,
+                settings: body.settings,
+                ...(body.ruleId && { ruleId: body.ruleId }),
+              }
+            : body.action;
+        check(typeof action?.type === "string", "Choose an action.");
+        store.authorize(user, action.type);
+        const author = user.name || body.author;
+        if (typeof author !== "string" || !author.trim() || author.length > 80)
+          return json({ error: "Enter your name." }, 400);
+        check(store.has(id), "Document not found", 404);
+        let nextAction = action;
+        let aiError = null;
+        if (action.type === "redlines") {
+          const current = store.load(id);
+          check(
+            action.expectedRevision === current.revision,
+            "Another reviewer updated this document. Check the changes and retry.",
+            409,
+          );
+          const enabled = store.aiEnabled() && Boolean(provider);
+          const saved = [...store.documents()].flatMap((item) => item.policies || []);
+          const playbook = resolvePlaybook(action.settings || current.settings || {}, saved);
+          const review = summarizeRedlines(current, {
+            source: ["tracked", "return", "auto"].includes(action.source) ? action.source : "auto",
+            playbook,
+            settings: current.settings,
+          });
+          const redlineAi = await collectRedlineAi(current, review, playbook, {
+            enabled,
+            complete: enabled
+              ? (request) =>
+                  complete(provider, { ...request, schema: redlineReviewSchema }, { timeoutMs, secrets })
+              : undefined,
+          });
+          const { redlineAi: _ignored, playbook: _draft, ...safe } = action;
+          nextAction = { ...safe, playbook, redlineAi };
+          if (enabled) rememberUsage(user, "AI redline review", id, REDLINE_REVIEW_VERSION);
+        }
+        if (action.type === "rewrite") {
+          const current = store.load(id);
+          const enabled = store.aiEnabled() && Boolean(provider);
+          const rewritten = await collectRewriteAi(current, action, {
+            enabled,
+            complete: enabled
+              ? (request) =>
+                  complete(provider, { ...request, schema: clauseRewriteSchema }, { timeoutMs, secrets })
+              : undefined,
+          });
+          const { rewriteAfter: _ignored, after: _after, ...safe } = action;
+          nextAction = { ...safe, rewriteAfter: rewritten?.after };
+        }
+        if (action.type === "insertMissing") {
+          const current = store.load(id);
+          const saved = [...store.documents()].flatMap((item) => item.policies || []);
+          const playbook = resolvePlaybook(current.settings || {}, saved);
+          const { playbook: _draft, ...safe } = action;
+          nextAction = { ...safe, playbook };
+        }
+        if (action.type === "run") {
+          const current = store.load(id);
+          check(
+            action.expectedRevision === current.revision,
+            "Another reviewer updated this document. Check the changes and retry.",
+            409,
+          );
+          const enabled = store.aiEnabled() && Boolean(provider);
+          const saved = [...store.documents()].flatMap((item) => item.policies || []);
+          const playbook = resolvePlaybook(action.settings || {}, saved);
+          const linked = loadLinkedProject(id);
+          const settings = applyProjectSettings(
+            {
+              ...(action.settings || {}),
+              playbook,
+              playbookId: action.settings?.playbookId || playbook.id,
+              playbookVersion: playbook.version,
+            },
+            linked.project,
+            linked.attachments,
+          );
+          const scoped = { ...action, settings };
+          let aiFindings = [];
+          try {
+            aiFindings = await collectFirstPass(current, scoped, {
+              enabled,
+              complete: enabled
+                ? (request) => complete(provider, request, { timeoutMs, secrets })
+                : undefined,
+            });
+          } catch (error) {
+            if (!error?.firstPassFailed) throw error;
+            aiError = error.message;
+          }
+          const playbookFindings = await collectPlaybookFindings(current, playbook, settings, {
+            enabled,
+            complete: enabled
+              ? (request) =>
+                  complete(provider, { ...request, schema: playbookRunSchema }, { timeoutMs, secrets })
+              : undefined,
+          });
+          const { aiFindings: _ignored, playbookFindings: _draft, attachments: _files, ...safe } = action;
+          nextAction = { ...safe, settings, aiFindings, playbookFindings };
+          if (enabled) rememberUsage(user, "AI first pass", id, FIRST_PASS_VERSION);
+        }
+        const doc = ["import", "sample"].includes(nextAction.type)
+          ? create(randomUUID(), nextAction.type === "sample" ? null : nextAction.doc, author)
+          : update(
+              store.load(id),
+              nextAction,
+              author,
+              user.role,
+              nextAction.type === "policy"
+                ? [...store.documents()].flatMap((item) => item.policies || [])
+                : undefined,
+            );
+        if (doc.settings) {
+          const linked = store.projectForReview(doc.id);
+          doc.settings = stripProjectRuntime(doc.settings);
+          if (linked) doc.settings.projectId = linked.id;
+          else delete doc.settings.projectId;
+        }
+        save(doc);
+        store.log(user, `${nextAction.type} · v${doc.revision}`, doc.id);
+        return json(
+          route === "/api/first-pass"
+            ? {
+                ...view(doc),
+                promptVersion: store.aiEnabled() && provider ? FIRST_PASS_VERSION : null,
+                ...(aiError ? { aiError } : {}),
+              }
+            : { ...view(doc), ...(aiError ? { aiError } : {}) },
+        );
+      }
+      return json({ error: "Not found" }, 404);
+    } catch (e) {
+      return json({ error: e.status ? e.message : "Unable to process document." }, e.status || 400);
+    }
+  }
+  serve.dispose = () => clearInterval(maintenance);
+  return serve;
+}
+
+async function passphrase() {
+  if (!process.stdin.isTTY) {
+    let input = "";
+    for await (const chunk of process.stdin) input += chunk;
+    return input.replace(/\r?\n$/, "");
+  }
+  const prompt = createInterface({ input: process.stdin, terminal: true });
+  try {
+    process.stdout.write("Owner passphrase (12+ characters; hidden): ");
+    const password = await prompt.question("");
+    process.stdout.write("\nRepeat passphrase: ");
+    check(password === (await prompt.question("")), "Passphrases did not match.");
+    return password;
+  } finally {
+    prompt.close();
+    process.stdout.write("\n");
+  }
+}
+
+export async function main() {
+  const args = process.argv.slice(2);
+  const init = args[0] === "--init";
+  const protectedMode = init || args.includes("--protected");
+  const options = {
+    folder: process.env.QUILL_DATA || (protectedMode ? "quill-protected-v2" : "quill-demo-v2"),
+    keyFile: process.env.QUILL_KEY_FILE,
+    protectedMode,
+  };
+  if (init) {
+    check(args.length === 3, 'Usage: node server.js --init username "Full Name"');
+    const workspace = await Workspace.init(options, {
+      username: args[1],
+      name: args[2],
+      password: await passphrase(),
+    });
+    console.log(
+      `Workspace initialized. Back up the key separately: ${workspace.keyFile}\nStart with node server.js --protected`,
+    );
+    return;
+  }
+  check(
+    args.every((arg) => ["--protected", "--word"].includes(arg)),
+    "Use --protected and/or --word.",
+  );
+  const serve = createHandler(options);
+  const port = Number(process.env.PORT || 4173);
+  http
+    .createServer(serve)
+    .listen(port, "127.0.0.1", () =>
+      console.log(
+        `Quill · ${protectedMode ? "Protected workspace" : "Local demo · no sign-in or encryption"} · http://localhost:${port}`,
+      ),
+    );
+  if (!args.includes("--word")) return;
+  const httpsPort = Number(process.env.QUILL_HTTPS_PORT || 3000);
+  const tls =
+    process.env.QUILL_KEY && process.env.QUILL_CERT
+      ? { key: fs.readFileSync(process.env.QUILL_KEY), cert: fs.readFileSync(process.env.QUILL_CERT) }
+      : await (await import("office-addin-dev-certs")).getHttpsServerOptions();
+  https
+    .createServer(tls, serve)
+    .listen(httpsPort, "127.0.0.1", () => console.log(`Word · https://localhost:${httpsPort}/word.html`));
+}
+
+if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {
+  main().catch((error) => {
+    console.error(error.message);
+    process.exit(1);
+  });
+}

@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { sample } from "../review.js";
+import { sample } from "../src/domain/review.js";
 import { loadFixtures, runEval } from "./run.js";
 import {
   formatReport,
