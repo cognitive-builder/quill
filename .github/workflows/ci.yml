@@ -74,7 +74,7 @@ jobs:
           set -euo pipefail
           DATA_DIR="$(mktemp -d)"
           LOG_FILE="$(mktemp)"
-          QUILL_DATA="$DATA_DIR" PORT=4173 node server.js >"$LOG_FILE" 2>&1 &
+          QUILL_DEMO=1 QUILL_DATA="$DATA_DIR" PORT=4173 node server.js >"$LOG_FILE" 2>&1 &
           SERVER_PID=$!
           trap 'kill "$SERVER_PID" 2>/dev/null || true; rm -rf "$DATA_DIR" "$LOG_FILE"' EXIT
           for i in $(seq 1 30); do

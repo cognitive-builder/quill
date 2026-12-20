@@ -6,6 +6,7 @@ import { pathToFileURL } from "node:url";
 import { createInterface } from "node:readline/promises";
 import { randomUUID } from "node:crypto";
 import { check, Workspace } from "./access.js";
+import { seedDemoWorkspace } from "./demo.js";
 import { create, view, update } from "./state.js";
 import { assistBrief } from "../domain/brief.js";
 import { checkConsistency } from "../domain/consistency.js";
@@ -141,6 +142,7 @@ function describe(doc) {
     owner,
     lastRound,
     round: lastRound,
+    hasReturn: Boolean(rounds?.at(-1)?.returns?.length),
   };
 }
 
@@ -279,6 +281,7 @@ export function createHandler(options) {
     const cutoff = store.now() - store.meta.days * 86400_000;
     for (const doc of store.documents()) if (Date.parse(describe(doc).createdAt) <= cutoff) remove(doc.id);
   }
+  if (options.demo && !store.protectedMode) seedDemoWorkspace(store);
   if (!store.has("sample")) save(sample());
   sweep();
   const maintenance =
@@ -1635,6 +1638,7 @@ export async function main() {
   const protectedMode = init || args.includes("--protected");
   const options = {
     folder: process.env.QUILL_DATA || (protectedMode ? "quill-protected-v2" : "quill-demo-v2"),
+    demo: process.env.QUILL_DEMO === "1" || (!process.env.QUILL_DATA && process.env.QUILL_DEMO !== "0"),
     keyFile: process.env.QUILL_KEY_FILE,
     protectedMode,
   };

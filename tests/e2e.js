@@ -63,10 +63,62 @@ async function checkIssues(page, minimum) {
 
 try {
   const a = await open(origin, 1440, 900);
-  await visible(a.getByText("Saved", { exact: true }));
-  await click(a, "Documents");
-  await click(dialog(a), "Fresh sample");
+  const nav = (label) =>
+    a.getByRole("navigation", { name: "Main" }).getByRole("link", { name: label, exact: true }).click();
+  await visible(a.getByRole("heading", { name: /Good (morning|afternoon|evening), Alex/ }));
+  for (const page of [
+    "Dashboard",
+    "My Work",
+    "Intake",
+    "Workflows",
+    "Vendors",
+    "Approvals",
+    "Playbooks",
+    "Obligations",
+    "Reports",
+    "Administration",
+    "Ask Quill",
+    "Portfolio",
+  ]) {
+    await nav(page);
+    await heading(a, page);
+    assert.equal(await dialog(a).count(), 0, `Unexpected dialog on ${page}`);
+    await noOverflow(a);
+  }
+  const portfolioUrl = a.url();
+  await a.reload();
+  await heading(a, "Portfolio");
+  const openFromPortfolio = async (locator) => {
+    await visible(locator);
+    const title = await locator.getAttribute("aria-label");
+    await locator.press("Enter");
+    await visible(a.locator(".desk .stage"));
+    const id = new URL(a.url()).searchParams.get("id");
+    const doc = await (await fetch(`${origin}/api/doc?id=${id}`)).json();
+    assert.ok(title.includes(doc.title), `Expected ${title} to open ${doc.title}`);
+    await a.goBack();
+    assert.equal(a.url(), portfolioUrl);
+    await heading(a, "Portfolio");
+  };
+  await openFromPortfolio(a.locator('main button[aria-label^="Open "]').first());
+  await openFromPortfolio(a.locator('main circle[role="button"]').first());
+  await a.goForward();
+  await visible(a.locator(".desk .stage"));
+  await a.goBack();
+  await nav("Home");
+  await a.setViewportSize({ width: 390, height: 844 });
+  await visible(a.locator(".wsBrief"));
+  await noOverflow(a);
+  await click(a, "Workspace navigation");
+  await nav("Dashboard");
+  await heading(a, "Dashboard");
+  await noOverflow(a);
+  await a.setViewportSize({ width: 1440, height: 900 });
+  await nav("Contracts");
+  await click(a, "Fresh sample");
   await a.waitForURL((url) => url.searchParams.get("id") && url.searchParams.get("id") !== "sample");
+  await visible(a.getByText("Saved", { exact: true }));
+  console.log("Home, routed workspaces, portfolio brief and risk map, browser history, mobile navigation ✓");
   const docId = new URL(a.url()).searchParams.get("id");
   const read = async () => (await fetch(`${origin}/api/doc?id=${docId}`)).json();
   assert.equal((await read()).revision, 1);
@@ -171,7 +223,9 @@ try {
   await settings.getByText("Playbooks, rules & approvals").waitFor();
   await settings.getByLabel("Rules to run").selectOption("payment");
   await settings
-    .getByRole("checkbox", { name: /I confirm I represent Northstar Labs, Inc\. \(Client\)/ })
+    .getByRole("checkbox", {
+      name: /I confirm I represent Northstar Labs, Inc\. \(Client\)/,
+    })
     .check();
   await visible(settings.getByText("Payment terms · 1 flagged"));
   await click(settings, "Run review");
@@ -212,7 +266,9 @@ try {
   );
 
   await click(a, "Export");
-  const preview = dialog(a).getByRole("region", { name: "Inspected document text" });
+  const preview = dialog(a).getByRole("region", {
+    name: "Inspected document text",
+  });
   await visible(dialog(a).getByText("Counterparty preview"));
   await visible(dialog(a).getByText("DOCX inspected"));
   assert.doesNotMatch(await preview.innerText(), /Keep the negotiating limit private|Can we approve this/);

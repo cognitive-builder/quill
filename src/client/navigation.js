@@ -1,0 +1,43 @@
+import { useEffect, useState } from "react";
+
+// Query routes keep old /?id=... matter and /word.html links valid without
+// requiring a catch-all rewrite in front of the API or Office add-in.
+export function readRoute(search = location.search) {
+  const params = Object.fromEntries(new URLSearchParams(search));
+  return { ...params, view: params.view || (params.id ? "review" : "home") };
+}
+
+export function pageParams(view, docId, params = {}) {
+  const scoped = ["review", "approvals", "portfolio", "playbooks", "obligations", "assistant"].includes(view);
+  return { ...(scoped && { id: docId }), ...params };
+}
+
+export function locationFor(view, params = {}) {
+  const search = new URLSearchParams();
+  if (view !== "home" && view !== "review") search.set("view", view);
+  for (const [key, value] of Object.entries(params)) {
+    if (key !== "view" && value != null && value !== "") search.set(key, value);
+  }
+  if (view === "review" && !search.has("id")) search.set("id", "sample");
+  return search.size ? `/?${search}` : "/";
+}
+
+export function useNavigation(close, current) {
+  const [route, setRoute] = useState(readRoute);
+  function apply() {
+    close();
+    setRoute(readRoute());
+  }
+  useEffect(() => {
+    window.addEventListener("popstate", apply);
+    return () => window.removeEventListener("popstate", apply);
+  }, []);
+  function navigate(view, params = {}, { replace = false } = {}) {
+    const next = locationFor(view, pageParams(view, current.current?.id, params));
+    if (next !== location.pathname + location.search) {
+      history[replace ? "replaceState" : "pushState"](null, "", next);
+    }
+    apply();
+  }
+  return { route, navigate };
+}

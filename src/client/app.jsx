@@ -4,7 +4,6 @@ import {
   Feather,
   FileText,
   FolderOpen,
-  BookOpen,
   History,
   CircleHelp,
   CloudCheck,
@@ -26,25 +25,14 @@ import {
   MessageSquare,
   FileUp,
   PanelRight,
-  FileDiff,
   GitCompareArrows,
   ShieldCheck,
   MousePointer2,
   NotebookText,
 } from "lucide-react";
-import {
-  Context,
-  useDesk,
-  Avatar,
-  Menu,
-  Icon,
-  Diff,
-  headingFor,
-  word,
-  openChange,
-  response,
-  link,
-} from "./ui.jsx";
+import { Context, useDesk, Avatar, Menu, Icon, Diff, headingFor, word, openChange, response } from "./ui.jsx";
+import { useNavigation } from "./navigation.js";
+import { Workspace, Sidebar } from "./workspace.jsx";
 import Review from "./panel.jsx";
 import Dialogs from "./dialogs.jsx";
 import { readDocx } from "../domain/docx.js";
@@ -55,6 +43,7 @@ import "@fontsource/source-serif-4/latin-600.css";
 import "@fontsource/source-serif-4/latin-700.css";
 import "./style.css";
 import "./upgrade.css";
+import "./workspace.css";
 
 const params = new URLSearchParams(location.search);
 const key = "quill.user" + (word ? ".word" : "");
@@ -74,6 +63,7 @@ function arrayBufferToBase64(buffer) {
 
 function App({ role = "owner", protectedMode = false, name: login, manageAccess }) {
   const current = useRef(null),
+    citationRef = useRef(null),
     bridge = useRef(null),
     timer = useRef(null),
     uploader = useRef(null);
@@ -101,6 +91,11 @@ function App({ role = "owner", protectedMode = false, name: login, manageAccess 
   const author = useRef(name);
   const [search, find] = useState(null);
   const close = () => show(null);
+  const { route, navigate } = useNavigation(close, current);
+  const [navOpen, setNavOpen] = useState(false);
+  const [assistantOpen, setAssistantOpen] = useState(false);
+  const reviewing = !word && route.view === "review";
+  const requestedId = word ? id : route.id || id;
   function toast(message) {
     clearTimeout(timer.current);
     setNotice(message);
@@ -112,7 +107,6 @@ function App({ role = "owner", protectedMode = false, name: login, manageAccess 
     current.current = next;
     setSource(null);
     setDoc(next);
-    document.title = next.title + " · Quill";
     if (first) {
       setPlaybookDraft(null);
       setRange(null);
@@ -127,12 +121,6 @@ function App({ role = "owner", protectedMode = false, name: login, manageAccess 
       find(null);
       setMarkup("All markup");
       document.querySelector(".stage")?.scrollTo(0, 0);
-      if (!word)
-        history.replaceState(
-          null,
-          "",
-          url(next.id) + (params.has("as") ? "&as=" + encodeURIComponent(author.current) : ""),
-        );
     }
   }
   const refresh = async (requested) => {
@@ -141,18 +129,25 @@ function App({ role = "owner", protectedMode = false, name: login, manageAccess 
   };
   useEffect(() => {
     const listener = (e) => {
-      if (!word && (e.metaKey || e.ctrlKey) && e.key === "f" && !document.querySelector("dialog")) {
+      if (reviewing && (e.metaKey || e.ctrlKey) && e.key === "f" && !document.querySelector("dialog")) {
         e.preventDefault();
         toggle(true);
         find("");
       }
-      if (!word && (e.metaKey || e.ctrlKey) && e.key.toLowerCase() === "k" && !document.querySelector("dialog")) {
+      if (
+        !word &&
+        (e.metaKey || e.ctrlKey) &&
+        e.key.toLowerCase() === "k" &&
+        !document.querySelector("dialog")
+      ) {
         e.preventDefault();
-        show({ type: "portfolio", tab: "copilot" });
+        navigate("contracts", { search: "1" });
       }
       if (e.key === "Escape" && !document.querySelector("dialog")) {
         find(null);
         setDrawer(false);
+        setNavOpen(false);
+        setAssistantOpen(false);
       }
     };
     window.addEventListener("keydown", listener);
@@ -166,9 +161,9 @@ function App({ role = "owner", protectedMode = false, name: login, manageAccess 
       window.removeEventListener("keydown", listener);
       desktop.removeEventListener("change", resize);
     };
-  }, []);
+  }, [reviewing]);
   useEffect(() => {
-    if (word) return;
+    if (!reviewing) return;
     const readRange = () => {
       const selection = window.getSelection();
       if (!selection?.rangeCount || selection.isCollapsed) return;
@@ -197,17 +192,51 @@ function App({ role = "owner", protectedMode = false, name: login, manageAccess 
         setRange(null);
         return;
       }
-      setRange({ clauseId, start, end: start + quote.length, quote, revision: d.revision });
+      setRange({
+        clauseId,
+        start,
+        end: start + quote.length,
+        quote,
+        revision: d.revision,
+      });
       select(clauseId);
     };
     document.addEventListener("selectionchange", readRange);
     return () => document.removeEventListener("selectionchange", readRange);
-  }, []);
+  }, [reviewing]);
+  useEffect(() => {
+    setNavOpen(false);
+    if (route.view === "assistant") setAssistantOpen(false);
+    if (reviewing && doc) document.title = doc.title + " · Quill";
+  }, [route, doc?.title]);
+  useEffect(() => {
+    if (word || !route.id || current.current?.id === requestedId) return;
+    const controller = new AbortController();
+    setError("");
+    response("/api/doc" + url(requestedId), { signal: controller.signal })
+      .then((next) => {
+        if (!controller.signal.aborted) receive(next);
+      })
+      .catch((e) => {
+        if (!controller.signal.aborted) setError(e.message);
+      });
+    return () => controller.abort();
+  }, [requestedId]);
+  useEffect(() => {
+    if (!reviewing || !route.clause || doc?.id !== requestedId) return;
+    const clause = doc.clauses.find((c) => c.id === route.clause);
+    if (!clause) return toast("This clause is no longer available.");
+    jump(clause.id);
+    const evidence = citationRef.current;
+    citationRef.current = null;
+    if (evidence?.clauseId === clause.id && evidence.docId === doc.id) reveal(evidence);
+  }, [route, doc?.id]);
   useEffect(() => {
     author.current = name;
-    if (!word && params.has("as") && !protectedMode) history.replaceState(null, "", link({ id }, name));
     sessionStorage.setItem(key, name);
-    refresh(id).catch((e) => setError(e.message));
+    if (id !== requestedId) return;
+    if (word || !route.id || current.current?.id === id) refresh(id).catch((e) => setError(e.message));
+    if (!word && !reviewing) return;
     const stream = new EventSource("/api/events" + url(id) + "&name=" + encodeURIComponent(name));
     stream.onopen = () => setOnline(true);
     stream.onerror = () => setOnline(false);
@@ -216,7 +245,7 @@ function App({ role = "owner", protectedMode = false, name: login, manageAccess 
       if (Number(e.data) > current.current?.revision) refresh(id).catch((e) => toast(e.message));
     });
     return () => stream.close();
-  }, [id, name]);
+  }, [id, name, requestedId, reviewing]);
   async function send(action) {
     const doc = current.current;
     try {
@@ -228,7 +257,10 @@ function App({ role = "owner", protectedMode = false, name: login, manageAccess 
           author: author.current,
         }),
       });
-      if (doc.id === current.current.id) receive(next);
+      if (doc.id === current.current.id) {
+        receive(next);
+        if (!word && next.id !== doc.id) navigate("review", { id: next.id });
+      }
       if (next.aiError) toast(next.aiError);
       return next;
     } catch (e) {
@@ -270,7 +302,10 @@ function App({ role = "owner", protectedMode = false, name: login, manageAccess 
       return toast("Source has changed. Rerun review.");
     close();
     jump(c.id);
-    focus(c.id, { evidence: e.quote ? e : null, issueId: item.changeId || item.id || "" });
+    focus(c.id, {
+      evidence: e.quote ? e : null,
+      issueId: item.changeId || item.id || "",
+    });
     if (innerWidth <= 835) setDrawer(false);
   }
   const selection = word ? wordSelection : range;
@@ -305,8 +340,13 @@ function App({ role = "owner", protectedMode = false, name: login, manageAccess 
     }
     show({ type: "edit", clauseId, change: c });
   }
-  async function openDoc(docId) {
+  async function openDoc(docId, citation) {
     if (bridge.current) return toast("Disconnect Word before switching documents.");
+    if (!word) {
+      citationRef.current = citation?.quote ? { ...citation, docId } : null;
+      navigate("review", { id: docId, clause: citation?.clauseId });
+      return;
+    }
     try {
       receive(await response("/api/doc" + url(docId)));
       close();
@@ -314,16 +354,23 @@ function App({ role = "owner", protectedMode = false, name: login, manageAccess 
       toast(e.message);
     }
   }
-  if (!doc)
+  if (!doc || doc.id !== requestedId)
     return (
       <main className="loading">
         <Feather /> {error || "Opening Quill…"}
-        {error && <a href="/">Open sample</a>}
+        {error && <a href="/">Back to Home</a>}
       </main>
     );
   const selectedClause = doc.clauses.find((c) => c.id === selected) || doc.clauses[0];
   const ctx = {
     doc,
+    route,
+    navigate,
+    navOpen,
+    setNavOpen,
+    assistantOpen,
+    setAssistantOpen,
+    ask: () => navigate("assistant"),
     act,
     name,
     setName,
@@ -388,9 +435,14 @@ function App({ role = "owner", protectedMode = false, name: login, manageAccess 
               const next = await response("/api/import-pdf", {
                 method: "POST",
                 headers: { "Content-Type": "application/json" },
-                body: JSON.stringify({ name: f.name, dataBase64, author: author.current }),
+                body: JSON.stringify({
+                  name: f.name,
+                  dataBase64,
+                  author: author.current,
+                }),
               });
               receive(next);
+              if (!word) navigate("review", { id: next.id });
               toast("PDF opened");
               show({ type: "settings" });
             } else {
@@ -408,9 +460,9 @@ function App({ role = "owner", protectedMode = false, name: login, manageAccess 
           <WordHeader bridge={bridge} />
           <Review />
         </div>
-      ) : (
+      ) : reviewing ? (
         <div className="desk">
-          <Rail />
+          <Sidebar compact />
           <Header />
           <main>
             {visible && (
@@ -429,6 +481,8 @@ function App({ role = "owner", protectedMode = false, name: login, manageAccess 
             </div>
           </main>
         </div>
+      ) : (
+        <Workspace />
       )}
       {modal && <Dialogs key={modal.type} />}
       {notice && !modal && (
@@ -506,53 +560,22 @@ function Split({ side }) {
     />
   );
 }
-function Rail() {
-  const { show, name } = useDesk();
-  return (
-    <nav className="rail">
-      <button className="brand" title="Quill · Documents" onClick={() => show({ type: "files" })}>
-        <Feather size={29} />
-      </button>
-      {[
-        [FolderOpen, "Documents", "files"],
-        [FileText, "Review document", "desk"],
-        [BookOpen, "Playbook", "settings"],
-        [NotebookText, "Review brief", "brief"],
-        [FolderOpen, "Matter project", "project"],
-        [GitCompareArrows, "Negotiation rounds", "rounds"],
-        [FileDiff, "Compare versions", "compare"],
-        [History, "Version history", "history"],
-        [ShieldCheck, "Governance & approvals", "governance"],
-        [FileUp, "Guided intake & assembly", "intake"],
-        [Search, "Portfolio, matrix & copilot (Cmd+K)", "portfolio"],
-      ].map(([icon, label, type]) => (
-        <Icon
-          key={type}
-          icon={icon}
-          label={label}
-          size={21}
-          className={type === "desk" ? "active" : ""}
-          onClick={() =>
-            type === "desk"
-              ? document.querySelector(".stage").scrollTo({ top: 0, behavior: "smooth" })
-              : show({ type })
-          }
-        />
-      ))}
-      <div className="push" />
-      <button title="Microsoft Word add-in" onClick={() => show({ type: "word" })}>
-        <span className="wordLogo">W</span>
-      </button>
-      <Icon icon={CircleHelp} size={21} label="Help" onClick={() => show({ type: "help" })} />
-      <button title="Reviewer profile" onClick={() => show({ type: "share" })}>
-        <Avatar name={name} />
-      </button>
-    </nav>
-  );
-}
 function Header() {
-  const { show, doc, people, name, online, role, protectedMode, manageAccess, setDrawer, toggle, upload } =
-    useDesk();
+  const {
+    show,
+    doc,
+    people,
+    name,
+    online,
+    role,
+    protectedMode,
+    manageAccess,
+    setDrawer,
+    toggle,
+    upload,
+    navigate,
+    setNavOpen,
+  } = useDesk();
   return (
     <header>
       <Menu
@@ -565,7 +588,7 @@ function Header() {
           </>
         }
       >
-        <button onClick={() => show({ type: "files" })}>
+        <button onClick={() => navigate("contracts")}>
           <FolderOpen /> All documents
         </button>
         <button disabled={role === "viewer"} onClick={upload}>
@@ -592,21 +615,21 @@ function Header() {
           <FolderOpen />
           Matter project
         </button>
-        <button onClick={() => show({ type: "governance" })}>
+        <button onClick={() => navigate("approvals", { tab: "lifecycle" })}>
           <ShieldCheck />
           Governance &amp; Approvals
         </button>
-        <button onClick={() => show({ type: "intake" })}>
+        <button onClick={() => navigate("intake")}>
           <FileUp />
           Guided Intake &amp; Assembly
         </button>
-        <button onClick={() => show({ type: "portfolio", tab: "risk" })}>
+        <button onClick={() => navigate("portfolio")}>
           <Search />
-          Portfolio, Matrix &amp; Copilot
+          Portfolio &amp; matrix
         </button>
-        <button onClick={() => show({ type: "operations", tab: "obligations" })}>
+        <button onClick={() => navigate("obligations")}>
           <History />
-          Renewals, ROI &amp; Provenance
+          Obligations &amp; renewals
         </button>
         {role === "owner" && (
           <button onClick={() => show({ type: "rename" })}>
@@ -622,6 +645,12 @@ function Header() {
           <CircleHelp /> Quick guide
         </button>
       </Menu>
+      <Icon
+        icon={PanelLeft}
+        className="wsMenuBtn"
+        label="Workspace navigation"
+        onClick={() => setNavOpen(true)}
+      />
       <button className="version" onClick={() => show({ type: "history" })}>
         v{doc.revision}
         <ChevronDown size={12} />

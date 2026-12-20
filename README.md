@@ -33,6 +33,8 @@ Quill helps legal and commercial teams inspect a draft, apply playbook-driven pr
 
 ## Workflow
 
+The browser opens **Home**. The daily brief, upcoming notices, approvals, recent contracts and returned drafts link to the underlying work. **Dashboard** is a separate portfolio view with drill-downs; **My Work** is the task queue. Use `Ctrl`/`⌘` + `K` to find contracts. The main navigation is a set of bookmarkable pages: reload and browser Back/Forward preserve the page and URL filters. Existing `/?id=…` review links and `/word.html` still open the editor directly. In Review Desk, expand the compact navigation to switch workspaces.
+
 1. **Inspect** — Open the sample (or import a DOCX). Select paragraphs or outline entries; review proposals and tracked markup.
 2. **Decide** — Verify rule evidence, then track, accept, reject, or dismiss. Use a second browser seat via **Share** to exercise multi-reviewer flow on the same local server.
 3. **Collaborate** — Comment with the intended audience. Suggest custom wording where needed; keep one active revision per paragraph.
@@ -54,6 +56,14 @@ node server.js
 Open **http://localhost:4173**. Keep the terminal running. The prebuilt client under `dist/` runs without `npm install`, network access, Office, API keys, or a subscription. Do not open the HTML files as `file://`. Set `PORT` to change the HTTP port. Use one server process per data folder.
 
 Example DOCX files: `examples/original.docx`, `examples/marked-up.docx`.
+
+The default **empty** local demo folder starts with synthetic contracts, approvals and deadlines. Existing data is never reset on startup. For a fresh walkthrough without touching prior work, point `QUILL_DATA` at a new folder:
+
+```sh
+QUILL_DATA="$(mktemp -d)" QUILL_DEMO=1 PORT=4180 node server.js
+```
+
+`QUILL_DEMO=0` keeps the single review sample. Custom folders only receive the portfolio fixture if explicitly enabled. Protected workspaces never receive the portfolio fixture.
 
 **Protected workspace** (optional):
 

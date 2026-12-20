@@ -719,6 +719,13 @@ export function Settings() {
   const [s, set] = useState(() => ({
     ...defaults,
     ...doc.settings,
+    ...(modal.book && {
+      ...(!modal.book.starter && policySettings({ ...defaults, approvalRouting: "manual", ...modal.book.settings })),
+      playbookId: modal.book.id,
+      playbookVersion: modal.book.version,
+      policyId: modal.book.starter ? undefined : modal.book.id,
+      policyVersion: modal.book.starter ? undefined : modal.book.version,
+    }),
     clientName: doc.settings.clientName || names.clientName,
     providerName: doc.settings.providerName || names.providerName,
     changedOnly: Boolean(doc.rounds?.at(-1)?.returns?.length),
@@ -735,6 +742,7 @@ export function Settings() {
   const setDraft = setPlaybookDraft || setLocalDraft;
   const [books, setBooks] = useState(() => [
     { id: "starter:msa", name: "MSA starter", version: 1, starter: true, playbook: starterMsa() },
+    ...(modal.book && modal.book.id !== "starter:msa" ? [modal.book] : []),
   ]);
   const confirmation = useRef(null);
   useEffect(() => {

@@ -1,0 +1,496 @@
+.ws {
+  display: grid;
+  grid-template-columns: 216px minmax(0, 1fr);
+  background: #f6f7fb;
+  height: 100dvh;
+  line-height: 1.5;
+  color: #192742;
+}
+.wsMain {
+  display: flex;
+  flex-direction: column;
+  min-height: 0;
+}
+.wsSidebar {
+  display: flex;
+  flex-direction: column;
+  gap: 19px;
+  padding: 0 13px 12px;
+  overflow: auto;
+  background: #121f3a;
+  color: white;
+  scrollbar-width: thin;
+  scrollbar-color: #37486a transparent;
+}
+.wsLogo,
+.wsTop,
+.wsWelcome,
+.wsCardHead,
+.wsBriefLabel,
+.wsCrumbs {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+}
+.wsLogo {
+  min-height: 64px;
+}
+.wsLogo button:first-child {
+  font-size: 24px;
+  letter-spacing: -0.9px;
+  font-weight: 650;
+  padding: 0 10px;
+  gap: 10px;
+}
+.wsLogo span {
+  background: #456cfa;
+  color: white;
+  display: grid;
+  place-items: center;
+  border-radius: 10px;
+  width: 33px;
+  height: 33px;
+}
+.wsLogo span svg {
+  width: 21px;
+  height: 21px;
+}
+.wsGroup {
+  padding: 0 12px 7px;
+  color: #92a6ca;
+  font-size: 10px;
+  font-weight: 650;
+  text-transform: uppercase;
+  letter-spacing: 1.3px;
+}
+.wsSidebar a,
+.wsSidebar > button {
+  color: #c9d4e9;
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  flex-shrink: 0;
+  border-radius: 8px;
+  font-weight: 500;
+  font-size: 13px;
+  min-height: 37px;
+  padding: 7px 12px;
+}
+.wsSidebar a + a {
+  margin-top: 2px;
+}
+.wsSidebar a:hover,
+.wsSidebar button:hover {
+  color: white;
+  background: #ffffff14;
+}
+.wsSidebar a[aria-current] {
+  background: #315bdb;
+  color: white;
+}
+.wsSidebar a[title="Ask Quill"]:not([aria-current]) svg {
+  color: #b6a9ff;
+}
+.wsSidebar .wsProfile {
+  margin-top: auto;
+  border-top: 1px solid #ffffff20;
+  border-radius: 0;
+  justify-content: flex-start;
+  text-align: left;
+  color: #fff;
+  padding-top: 16px;
+}
+.wsProfile small {
+  color: #a4b5d0;
+  display: block;
+  font-size: 11px;
+}
+.wsRail {
+  grid-area: rail;
+  gap: 9px;
+  padding: 0 0 10px;
+  align-items: center;
+}
+.wsRail a,
+.wsRail > button {
+  padding: 0;
+  width: 39px;
+  height: 39px;
+  justify-content: center;
+}
+.wsRail .wsProfile {
+  padding: 0;
+  border: 0;
+}
+.wsScrim,
+.wsOpen {
+  position: fixed;
+  inset: 0;
+  z-index: 80;
+}
+.wsScrim,
+.wsScrim:hover {
+  background: #111c3755;
+  border-radius: 0;
+}
+.wsOpen {
+  right: auto;
+  width: min(250px, 85vw);
+  z-index: 81;
+}
+.wsMenuBtn {
+  display: none;
+}
+.wsTop {
+  flex-shrink: 0;
+  padding: 0 32px;
+  min-height: 64px;
+  background: white;
+  border-bottom: 1px solid var(--line);
+  font-size: 13px;
+}
+.wsCrumbs {
+  color: var(--muted);
+  gap: 9px;
+}
+.wsCrumbs b {
+  color: var(--text);
+}
+.wsCrumbs button {
+  padding: 5px 0;
+}
+.wsSearch {
+  width: clamp(195px, 22vw, 360px);
+  background: #f7f8fb;
+  justify-content: flex-start;
+  padding: 8px 11px;
+  border: 1px solid #e6eaf2;
+  color: #67758c;
+  font-weight: 450;
+  font-size: 12.5px;
+  gap: 9px;
+}
+.wsSearch kbd {
+  font: inherit;
+  font-size: 11px;
+  margin-left: auto;
+  background: white;
+  border: 1px solid #e0e4ed;
+  border-radius: 4px;
+  padding: 0 5px;
+}
+.wsAsk {
+  color: #493fba;
+  background: #f0efff;
+  padding: 9px 13px;
+  font-weight: 600;
+}
+.wsAsk:hover {
+  background: #e9e6ff;
+}
+.wsScroll {
+  overflow: auto;
+  flex: 1;
+}
+.wsContent {
+  width: 100%;
+  margin: auto;
+  max-width: 1460px;
+  padding: 31px 32px 50px;
+  overflow-wrap: anywhere;
+}
+.wsContent > h1,
+.wsWelcome h1 {
+  font-size: clamp(24px, 2.15vw, 32px);
+  font-weight: 650;
+  letter-spacing: -1.1px;
+  line-height: 1.25;
+  margin: 0 0 24px;
+}
+.wsWelcome {
+  margin-bottom: 22px;
+  flex-wrap: wrap;
+}
+.wsWelcome h1 {
+  margin: 5px 0 0;
+}
+.wsWelcome > div > span {
+  color: var(--muted);
+  font-size: 13px;
+  font-weight: 500;
+}
+.wsBrief {
+  display: grid;
+  grid-template-columns: 0.86fr repeat(4, 1fr);
+  align-items: center;
+  background: linear-gradient(114deg, #203e88, #254dba 58%, #2f5bd5);
+  color: white;
+  border-radius: 14px;
+  padding: 21px 8px;
+  margin: 0 0 22px;
+  box-shadow: 0 4px 8px #354ca10e;
+}
+.wsBriefLabel {
+  justify-content: center;
+  font-size: 15px;
+  letter-spacing: -0.3px;
+  font-weight: 620;
+  gap: 8px;
+}
+.wsBrief button {
+  padding: 2px 0 2px clamp(14px, 2.3vw, 44px);
+  flex-direction: column;
+  gap: 4px;
+  align-items: flex-start;
+  border-radius: 0;
+  border-left: 1px solid #ffffff35;
+  white-space: normal;
+  text-align: left;
+}
+.wsBrief button:hover {
+  background: #ffffff10;
+  color: white;
+}
+.wsBrief strong {
+  font-size: 29px;
+  line-height: 1.15;
+  letter-spacing: -1px;
+}
+.wsBrief button span {
+  color: #e4ebff;
+  display: flex;
+  gap: 4px;
+  align-items: center;
+  font-weight: 450;
+}
+.wsBrief button svg,
+.wsCardHead svg {
+  width: 14px;
+  height: 14px;
+}
+.wsGrid,
+.wsBooks {
+  display: grid;
+  grid-template-columns: minmax(0, 1.38fr) minmax(0, 1fr);
+  gap: 20px;
+}
+.wsCard {
+  background: white;
+  border: 1px solid #e1e6ef;
+  border-radius: 13px;
+  padding: 0 21px 8px;
+  box-shadow: 0 1px 3px #162a5705;
+}
+.wsCardHead {
+  min-height: 59px;
+  border-bottom: 1px solid #edf0f6;
+}
+.wsCardHead h2 {
+  font-size: 16px;
+  letter-spacing: -0.4px;
+}
+.wsCardHead button {
+  color: var(--blue);
+  padding: 5px 0 5px 6px;
+  font-size: 12px;
+}
+.wsRow {
+  width: 100%;
+  min-height: 68px;
+  padding: 11px 0;
+  gap: 13px;
+  text-align: left;
+  border-radius: 0;
+}
+.wsRow + .wsRow {
+  border-top: 1px solid #edf0f6;
+}
+.wsRow:focus-visible {
+  outline-offset: -1px;
+}
+.wsRow[aria-pressed="true"] {
+  color: var(--blue);
+  background: var(--wash);
+}
+.wsRow > svg {
+  color: #7687a1;
+}
+.wsRow > svg:last-child {
+  width: 15px;
+  color: #97a5ba;
+}
+.wsText {
+  flex: 1;
+}
+.wsText b,
+.wsText small,
+.wsProfile b {
+  display: block;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.wsText b {
+  font-weight: 590;
+  font-size: 13.5px;
+}
+.wsText small {
+  margin-top: 3px;
+}
+.wsTag,
+.wsGlyph,
+.wsDay {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  background: #eef3fa;
+  color: #435977;
+  font-size: 11px;
+  font-weight: 580;
+  padding: 4px 8px;
+  border-radius: 6px;
+  text-transform: capitalize;
+  flex-shrink: 0;
+}
+.wsGlyph {
+  width: 34px;
+  height: 34px;
+  border-radius: 10px;
+}
+.wsCard .red {
+  color: #af3546;
+  background: #fff0ef;
+}
+.wsCard .amber {
+  color: #975213;
+  background: #fff5e4;
+}
+.wsCard .blue {
+  color: #315bdb;
+  background: var(--wash);
+}
+.wsDay {
+  flex-direction: column;
+  font-size: 10px;
+  line-height: 1.15;
+  color: #265d62;
+  background: #e6f6f3;
+  width: 40px;
+  text-transform: uppercase;
+}
+.wsDay b {
+  font-size: 17px;
+  letter-spacing: -0.4px;
+}
+.wsEmpty {
+  margin: 18px 0;
+  color: var(--muted);
+  font-size: 13px;
+}
+.wsBooks {
+  grid-template-columns: minmax(210px, 30%) 1fr;
+  align-items: start;
+}
+.wsRule {
+  padding: 14px 0;
+  border-top: 1px solid var(--line);
+}
+.wsRule summary {
+  cursor: pointer;
+  font-weight: 590;
+}
+.wsRule summary small {
+  float: right;
+}
+.wsRule p {
+  margin: 11px 0;
+  font-size: 13px;
+}
+@media (max-width: 1080px) {
+  .wsBrief {
+    grid-template-columns: repeat(4, 1fr);
+    gap: 10px;
+  }
+  .wsBriefLabel {
+    grid-column: 1 / -1;
+    justify-content: flex-start;
+    padding-left: 14px;
+  }
+  .wsBrief button:first-of-type {
+    border-left: none;
+  }
+  .wsGrid {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 12px;
+  }
+  .wsContent {
+    padding: 24px 20px 40px;
+  }
+  .wsCard {
+    padding: 0 14px 5px;
+  }
+  .wsRow {
+    gap: 8px;
+  }
+}
+@media (max-width: 940px) {
+  .ws {
+    grid-template-columns: 1fr;
+  }
+  .wsSidebar:not(.wsOpen) {
+    display: none;
+  }
+  .wsMenuBtn {
+    display: inline-flex;
+  }
+  .wsTop {
+    padding: 0 16px;
+  }
+}
+@media (max-width: 720px) {
+  .wsGrid,
+  .wsBooks {
+    grid-template-columns: 1fr;
+  }
+  .wsCrumbs > :not(b),
+  .wsSearch kbd,
+  .wsSearch span {
+    display: none;
+  }
+  .wsSearch {
+    width: auto;
+    background: transparent;
+    border: none;
+    padding: 4px;
+  }
+  .wsBrief {
+    grid-template-columns: 1fr 1fr;
+    row-gap: 14px;
+    padding: 16px 6px;
+    margin-bottom: 14px;
+  }
+  .wsBrief button:nth-of-type(odd) {
+    border: 0;
+  }
+  .wsBrief button span {
+    font-size: 12px;
+  }
+  .wsBrief strong {
+    font-size: 24px;
+  }
+  .wsContent {
+    padding: 20px 14px;
+  }
+  .wsWelcome {
+    margin-bottom: 16px;
+  }
+  .wsTop {
+    gap: 6px;
+    min-height: 55px;
+    padding: 0 9px;
+  }
+  .wsText b,
+  .wsText small {
+    white-space: normal;
+  }
+}
