@@ -89,7 +89,7 @@
   background: #315bdb;
   color: white;
 }
-.wsSidebar a[title="Ask Quill"]:not([aria-current]) svg {
+.wsSidebar a[aria-label="Ask Quill"]:not([aria-current]) svg {
   color: #b6a9ff;
 }
 .wsSidebar .wsProfile {

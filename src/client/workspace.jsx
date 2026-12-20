@@ -21,6 +21,7 @@ import {
   Menu,
   Network,
   PanelLeft,
+  PanelRightOpen,
   PenLine,
   Plus,
   Search,
@@ -83,15 +84,16 @@ const date = (value, options = { month: "short", day: "numeric" }) =>
 const words = (value) => value?.replaceAll("_", " ");
 
 export function Sidebar({ compact = false }) {
-  const { name, username, doc, role, protectedMode, route, navOpen, setNavOpen, navigate, manageAccess, show, ask } =
-    useDesk();
+  const {
+    name, username, doc, role, protectedMode, route, navOpen, setNavOpen, navigate, manageAccess, show, ask, assistantOpen,
+  } = useDesk();
   function item([key, label, I]) {
     const active = route.view === key;
     const params = pageParams(key, doc.id);
     return (
       <a
         key={key}
-        title={label}
+        title={key === "assistant" ? "Ask Quill · Full page" : label}
         aria-label={label}
         aria-current={active ? "page" : undefined}
         href={locationFor(key, params)}
@@ -140,7 +142,7 @@ export function Sidebar({ compact = false }) {
               icon={GitCompareArrows}
               onClick={() => show({ type: "rounds" })}
             />
-            <Icon label="Ask Quill" icon={Sparkles} onClick={ask} />
+            <Icon label="Ask Quill panel" icon={Sparkles} aria-expanded={assistantOpen} onClick={ask} />
           </>
         ) : (
           groups.map(([title, items]) => (
@@ -165,7 +167,7 @@ export function Sidebar({ compact = false }) {
 }
 
 export function Workspace() {
-  const { route, navigate, setNavOpen, ask } = useDesk();
+  const { route, navigate, setNavOpen, ask, assistantOpen } = useDesk();
   const [, label, , Page] = pages.find(([key]) => key === route.view) || ["", "Page not found"];
   const ownTitle = ["home", "dashboard", "contracts", "work"].includes(route.view);
   useEffect(() => {
@@ -199,8 +201,14 @@ export function Workspace() {
             <kbd>⌘ K</kbd>
           </button>
           {route.view !== "assistant" && (
-            <button className="wsAsk" onClick={ask}>
-              <Sparkles />
+            <button
+              className="wsAsk"
+              aria-label="Ask Quill panel"
+              title="Open Ask Quill in a side panel"
+              aria-expanded={assistantOpen}
+              onClick={ask}
+            >
+              <PanelRightOpen />
               Ask Quill
             </button>
           )}

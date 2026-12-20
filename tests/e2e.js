@@ -70,6 +70,8 @@ async function checkMixedReturn(page) {
   assert.equal(target.sourceId, mixed.id);
   await page.goto(`${origin}/?id=${target.docId}&panel=rounds&issue=${target.sourceId}`);
   await visible(dialog(page).getByRole("button", { pressed: true }).filter({ hasText: "Mixed" }));
+  const active = (issue) => visible(page.locator(`#clause-${sent.rounds.at(-1).sent[issue.source].id}.focus`));
+  await active(mixed);
   await page.setViewportSize({ width: 390, height: 844 });
   await page.reload();
   const modal = dialog(page);
@@ -78,9 +80,12 @@ async function checkMixedReturn(page) {
   assert.equal(await picker.inputValue(), mixed.id);
   const other = issues.find((item) => item.tracking === "Untracked");
   await picker.selectOption(other.id);
+  await active(other);
+  assert.ok(await modal.evaluate((el) => el.contains(document.activeElement)), "Keep keyboard focus in the return");
   assert.equal(new URL(page.url()).searchParams.get("issue"), other.id);
   await picker.selectOption(mixed.id);
   await page.reload();
+  await active(mixed);
   await visible(modal.getByText(/Word base: Fees are \$75/));
   assert.ok(await modal.evaluate((el) => el.scrollWidth <= el.clientWidth), "Mixed review overflow");
   for (const name of ["Accept", "Counter", "Escalate"]) {
@@ -232,6 +237,18 @@ try {
     await visible(dialog(a).getByRole("button", { pressed: true }).filter({ hasText: /Untracked|Mixed/ }));
     assert.equal(new URL(a.url()).searchParams.get("issue"), source.sourceId);
     assert.equal(new URL(a.url()).searchParams.get("id"), source.docId);
+    const doc = await (await fetch(`${origin}/api/doc?id=${source.docId}`)).json();
+    const round = doc.rounds.at(-1);
+    const issue = round.returns.at(-1).issues.find((row) => row.id === source.sourceId);
+    const anchor = round.sent[issue.source]?.id;
+    if (anchor) {
+      await visible(a.locator(`#clause-${anchor}.focus`));
+      const section = doc.clauses.slice(0, doc.clauses.findIndex((c) => c.id === anchor) + 1)
+        .findLast((c) => c.kind === "heading");
+      if (section) assert.equal(
+        await a.locator(".sections button.selected div").innerText(), section.text.replace(/^\d+(\.\d+)*\.\s*/, ""),
+      );
+    }
     await a.goBack();
     await visible(a.locator(".wsBrief"));
   }
@@ -341,7 +358,11 @@ try {
   await visible(a.locator(".desk .stage"));
   await a.goBack();
   await nav("Home");
-  await click(a, "Ask Quill");
+  const homeUrl = a.url();
+  await click(a, "Ask Quill panel");
+  await visible(a.locator(".aqPanel"));
+  assert.equal(a.url(), homeUrl);
+  assert.equal(await button(a, "Ask Quill panel").getAttribute("aria-expanded"), "true");
   const question = "What is the liability cap?";
   await a.getByLabel("Question for Quill").fill(question);
   await click(a, "Send question");
@@ -349,6 +370,9 @@ try {
   await visible(citation);
   await click(a, "Expand Ask Quill");
   await heading(a, "Ask Quill");
+  assert.equal(new URL(a.url()).searchParams.get("view"), "assistant");
+  assert.equal(await a.locator(".aqPanel").count(), 0);
+  await visible(a.locator(".aqPage").getByRole("log").getByText(question, { exact: true }));
   await a.getByLabel("Question for Quill").fill("Any exceptions?");
   await click(a, "Send question");
   await visible(a.locator(".aqTurn").nth(1));
@@ -407,7 +431,7 @@ try {
     await noOverflow(phone);
     await marker.tap();
     await phone.waitForURL((url) => url.searchParams.get("id") === "demo-insights");
-    await button(phone, "Ask Quill").tap();
+    await button(phone, "Ask Quill panel").tap();
     await phone.getByLabel("Question for Quill").fill(question);
     await button(phone, "Send question").tap();
     const source = phone.locator(".aqSource").first();

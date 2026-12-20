@@ -3,7 +3,7 @@ import { ArrowUpRight, Check, FileOutput, Flag, Pencil, Plus, ScanText, Upload }
 import { focusedDiff, readDocx } from "../domain/docx.js";
 import { issueListText } from "../domain/redlines.js";
 import { isHiddenReturnIssue, isResolvedReturnIssue } from "../domain/rounds.js";
-import { Modal, useDesk, shortTime } from "./ui.jsx";
+import { Modal, useDesk, shortTime, word } from "./ui.jsx";
 import "./rounds.css";
 
 const modes = { redline: "Redline", clean: "Clean", original: "Original" };
@@ -254,6 +254,12 @@ function Inspector({ round, result, issue, canEdit, busy, submit }) {
   const [reason, explain] = useState("");
   const decision = status(issue);
   const id = issue.decisions.at(-1)?.clauseId || sent?.id;
+  const anchored = id && doc.clauses.some((p) => p.id === id);
+  useLayoutEffect(() => {
+    // Align the outline and manuscript without moving keyboard focus out of
+    // the dialog, changing the review tab or navigating a connected Word doc.
+    if (!word && anchored) focus(id, { panel: false });
+  }, [doc.id, id, anchored]);
   const prior = useMemo(() => {
     const past = [];
     if (!id) return past;
@@ -289,7 +295,7 @@ function Inspector({ round, result, issue, canEdit, busy, submit }) {
     <div className="roundInspector">
       <div className="line">
         <b>{issue.tags.join(" · ")}</b>
-        {id && doc.clauses.some((p) => p.id === id) && (
+        {anchored && (
           <button
             className="blueText"
             onClick={() => {

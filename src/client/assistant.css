@@ -164,6 +164,8 @@
   min-height: 132px;
   padding: 24px 0;
   overflow: auto;
+  scroll-padding-block: 18px;
+  border-bottom: 1px solid #e6ebf4;
   overscroll-behavior: contain;
 }
 .aqInner {
@@ -362,7 +364,7 @@
   height: 15px;
 }
 .aqBottom {
-  padding-bottom: 12px;
+  padding-block: 14px 12px;
   font-size: 13px;
 }
 .aqBottom > :not(.aqFoot, form) {
@@ -537,6 +539,9 @@
 @media (max-height: 760px) {
   .aqStream {
     padding-block: 14px;
+  }
+  .aqBottom {
+    padding-block: 10px 6px;
   }
   .aqMark {
     width: 40px;

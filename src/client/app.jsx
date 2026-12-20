@@ -604,6 +604,7 @@ function Header() {
     upload,
     navigate,
     setNavOpen,
+    assistantOpen,
     ask,
   } = useDesk();
   return (
@@ -681,7 +682,13 @@ function Header() {
         label="Workspace navigation"
         onClick={() => setNavOpen(true)}
       />
-      <Icon icon={Sparkles} className="wsMenuBtn" label="Ask Quill" onClick={ask} />
+      <Icon
+        icon={Sparkles}
+        className="wsMenuBtn"
+        label="Ask Quill panel"
+        aria-expanded={assistantOpen}
+        onClick={ask}
+      />
       <button className="version" onClick={() => show({ type: "history" })}>
         v{doc.revision}
         <ChevronDown size={12} />
