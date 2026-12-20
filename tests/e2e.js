@@ -108,6 +108,48 @@ async function checkMixedReturn(page) {
   return returned.id;
 }
 
+async function checkRenewalEvidence() {
+  const page = await open(origin, 1440, 900);
+  await page.getByRole("link", { name: "Ask Quill", exact: true }).click();
+  await visible(page.locator(".aqPage"));
+  assert.equal(await page.locator(".aqPanel").count(), 0);
+  await click(page.locator(".aqScopes"), "Portfolio");
+  await page.getByLabel("Question for Quill").fill("Which contracts renew automatically?");
+  await click(page, "Send question");
+  const rows = page.locator(".aqTurn .aqEvidence");
+  await visible(rows.first());
+  assert.equal(await rows.count(), 13);
+  assert.equal(await rows.locator(".aqPending").count(), 6);
+  const voice = rows.filter({ hasText: "Voice Recognition API" });
+  await visible(voice.getByText("Tracked edit · Not accepted"));
+  const quote = await voice.locator(".aqQuote").innerText();
+  assert.match(quote, /60 days/);
+  assert.doesNotMatch(quote, /thirty \(30\)/);
+  for (const source of [rows.nth(2), rows.last()]) {
+    await source.scrollIntoViewIfNeeded();
+    assert.ok(await source.evaluate((row) => {
+      const stream = row.closest(".aqStream").getBoundingClientRect();
+      const box = row.getBoundingClientRect();
+      const composer = document.querySelector(".aqBottom form").getBoundingClientRect();
+      return box.top >= stream.top && box.bottom <= stream.bottom && composer.top - stream.bottom >= 10;
+    }), "The whole source must scroll clear of the question form");
+  }
+  await voice.getByRole("button").press("Enter");
+  await page.waitForURL((url) => url.searchParams.get("id") === "demo-voice" && url.searchParams.get("clause") === "term");
+  await visible(page.locator("#clause-term mark"));
+  assert.equal(await page.locator("#clause-term mark").innerText(), quote);
+  const comparison = page.locator("#clause-term + .pendingEdit");
+  await visible(comparison.getByText("Tracked edit · Not accepted"));
+  assert.match(await comparison.locator("del").innerText(), /60/);
+  assert.match(await comparison.locator("ins").innerText(), /thirty \(30\)/);
+  assert.doesNotMatch(await page.locator("#clause-term").innerText(), /thirty \(30\)/);
+  await visible(page.locator(".aqPanel").getByRole("log"));
+  await page.goBack();
+  await visible(voice.getByText("Tracked edit · Not accepted"));
+  await page.close();
+  console.log("Cross-matter pending notices, accepted quote, separate tracked comparison and composer clearance ✓");
+}
+
 async function checkReviewExceptions(page, mixedId) {
   await page.goto(origin);
   const ref = `Matter ${mixedId.slice(0, 8)}`;
@@ -277,6 +319,8 @@ try {
     await visible(a.getByText("No active reminders."));
     await click(a, "Close notifications");
   }
+  if (riskMap.totalContracts === 22 && riskMap.points.some((p) => p.docId === "demo-voice"))
+    await checkRenewalEvidence();
   const vanguard = riskMap.points.find((doc) => doc.docId === "demo-item-bank");
   if (vanguard) {
     await nav("My Work");

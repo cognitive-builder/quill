@@ -3,7 +3,7 @@ import { isDeepStrictEqual } from "node:util";
 import { ASSISTANT_VERSION, MAX_QUOTE, citedAnswer, localAnswer } from "../domain/assistant.js";
 import { locateCitation } from "../domain/brief.js";
 import { locateAttachmentCitation } from "../domain/projects.js";
-import { check } from "./access.js";
+import { check, citationState } from "./access.js";
 
 const MAX_THREADS = 20;
 const MAX_TURNS = 20;
@@ -76,14 +76,31 @@ function findThread(store, rows, owner, threadId) {
   return thread;
 }
 
+// Add warnings after access checks, never to saved answers, provider input or
+// provenance. A later revision must not lend its edits to an old quotation.
+export function citationView(store) {
+  const states = new Map();
+  return (span) => {
+    if (span.attachmentId) return span;
+    if (!states.has(span.docId)) states.set(span.docId, citationState(store, span.docId));
+    const { revision, pending } = states.get(span.docId);
+    if (span.revision != null && span.revision !== revision) return { ...span, currentRevision: revision };
+    const pendingStatus = pending.get(span.clauseId);
+    return pendingStatus ? { ...span, pendingStatus } : span;
+  };
+}
+
 function historyView(store, rows, owner) {
   const checked = new Set();
+  const display = citationView(store);
   return {
     threads: rows
       .filter((row) => row.owner === owner && accessible(store, row, checked))
       .map(({ id, title, updatedAt, turns }) => ({
         id, title, updatedAt,
-        turns: turns.map(({ contextDocIds, ...turn }) => turn),
+        turns: turns.map(({ contextDocIds, ...turn }) => ({
+          ...turn, evidence: turn.evidence.map(display),
+        })),
       })),
   };
 }

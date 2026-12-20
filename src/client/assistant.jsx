@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useId, useRef, useState } from "react";
 import {
   ArrowUp,
   ArrowUpRight,
@@ -22,7 +22,7 @@ import {
   Trash2,
   X,
 } from "lucide-react";
-import { Diff, Icon, openChange, response, useDesk } from "./ui.jsx";
+import { Icon, PendingEdit, openChange, response, useDesk } from "./ui.jsx";
 import { matterReference } from "./insights-data.js";
 import ReviewExceptions from "./review-exceptions.jsx";
 import "./assistant.css";
@@ -201,6 +201,7 @@ function AnswerMode({ ai, busy, configure, open, toggle }) {
 
 function Evidence({ item, number, distinguish }) {
   const { doc, openDoc } = useDesk();
+  const notice = useId();
   const title = item.title || item.docId;
   if (item.attachmentId)
     return (
@@ -216,14 +217,13 @@ function Evidence({ item, number, distinguish }) {
         <blockquote>{item.quote}</blockquote>
       </details>
     );
-  // Derive pending edits from the current review, never from the model or
-  // saved answer. A partial selection must not expand into a full clause.
-  const currentDoc = item.docId === doc.id;
-  const stale = currentDoc && item.revision !== doc.revision;
-  const pending =
-    currentDoc &&
-    !stale &&
-    doc.changes.find((change) => change.clauseId === item.clauseId && openChange(change));
+  // The open review can be newer than the server's history snapshot. Only
+  // show draft wording for a complete, current paragraph, never a selection.
+  const current = item.docId === doc.id && doc.revision >= item.revision;
+  const revision = current ? Math.max(doc.revision, item.currentRevision || 0) : item.currentRevision ?? item.revision;
+  const stale = item.revision !== revision;
+  const pending = current && doc.changes.find((change) => change.clauseId === item.clauseId && openChange(change));
+  const status = stale ? null : current ? pending?.status : item.pendingStatus;
   const showDiff =
     pending &&
     pending.before === item.quote &&
@@ -231,9 +231,10 @@ function Evidence({ item, number, distinguish }) {
     pending.after?.length <= 4000 &&
     doc.clauses.some((c) => c.id === item.clauseId && c.text === item.quote);
   return (
-    <>
+    <div className="aqEvidence">
       <button
         className="aqSource"
+        aria-describedby={status ? notice : undefined}
         onClick={() => openDoc(item.docId, item, { keepConversation: true })}
         title="Show exact quote in Review Desk"
       >
@@ -245,21 +246,12 @@ function Evidence({ item, number, distinguish }) {
         <small>
           {distinguish && <span title={item.docId}>{matterReference(item)} · </span>}
           Accepted text{item.excerpt && " · Excerpt"}{item.revision && ` · v${item.revision}`}
-          {stale && ` · Now v${doc.revision}. Ask again to refresh.`}
+          {stale && ` · Now v${revision}. Ask again to refresh.`}
         </small>
         <span className="aqQuote">{item.quote}</span>
       </button>
-      {pending && (
-        <div className="aqPending">
-          <strong>{pending.status === "tracked" ? "Tracked edit" : "Proposed edit"} · Not accepted</strong>
-          {showDiff ? (
-            <Diff before={pending.before} after={pending.after} brief />
-          ) : (
-            "The answer excludes a pending edit to this paragraph."
-          )}
-        </div>
-      )}
-    </>
+      {status && <PendingEdit id={notice} className="aqPending" status={status} change={showDiff && pending} />}
+    </div>
   );
 }
 

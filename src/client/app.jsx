@@ -1,4 +1,4 @@
-import { useState, useRef, useEffect } from "react";
+import { Fragment, useState, useRef, useEffect } from "react";
 import { createRoot } from "react-dom/client";
 import {
   Feather,
@@ -31,7 +31,7 @@ import {
   MousePointer2,
   NotebookText,
 } from "lucide-react";
-import { Context, useDesk, Avatar, Menu, Icon, Diff, headingFor, word, openChange, response } from "./ui.jsx";
+import { Context, useDesk, Avatar, Menu, Icon, Diff, PendingEdit, headingFor, word, openChange, response } from "./ui.jsx";
 import { useNavigation } from "./navigation.js";
 import { Workspace, Sidebar } from "./workspace.jsx";
 import Assistant from "./assistant.jsx";
@@ -927,11 +927,12 @@ function Manuscript() {
               change &&
               (markup === "All markup" || (markup === "Tracked only" && change.status === "tracked"));
             const plain = change?.status === "tracked" && markup === "Clean draft" ? change.after : c.text;
+            const cited = source?.clauseId === c.id && c.text.slice(source.start, source.end) === source.quote;
             const Tag = c.kind === "title" ? "h1" : c.kind === "heading" ? "h2" : "p";
-            return (
+            const paragraph = (
               <Tag
-                key={c.id}
                 id={"clause-" + c.id}
+                aria-describedby={cited && change ? `pending-${c.id}` : undefined}
                 tabIndex={0}
                 className={
                   (active ? "focus " : "") + (highlight ? "match " : "") + (render ? change.status : "")
@@ -942,7 +943,7 @@ function Manuscript() {
                 }}
                 onDoubleClick={() => role !== "viewer" && propose(c.id)}
               >
-                {source?.clauseId === c.id && c.text.slice(source.start, source.end) === source.quote ? (
+                {cited ? (
                   <>
                     {c.text.slice(0, source.start)}
                     <mark>{source.quote}</mark>
@@ -984,6 +985,20 @@ function Manuscript() {
                   )
                 )}
               </Tag>
+            );
+            // Keep the pending comparison outside the accepted paragraph so
+            // selections and the citation's offsets still address its text.
+            return (
+              <Fragment key={c.id}>
+                {paragraph}
+                {cited && change && (
+                  <PendingEdit
+                    id={`pending-${c.id}`}
+                    status={change.status}
+                    change={change.before === c.text && change.after !== c.text ? change : null}
+                  />
+                )}
+              </Fragment>
             );
           })}
           <div className="endMark">◆</div>

@@ -41,6 +41,24 @@
   color: inherit;
   border-bottom: 2px solid #d9a02f;
 }
+.pendingEdit {
+  padding: 9px 12px;
+  border-radius: 9px;
+  background: #fff8e9;
+  color: #754611;
+  font: 12.5px/1.55 Inter, system-ui, sans-serif;
+}
+.pendingEdit > div {
+  margin-top: 3px;
+  white-space: pre-wrap;
+}
+.paper .pendingEdit {
+  margin: 13px 0;
+  font-size: 0.82em;
+}
+.paper .pendingEdit > div {
+  font: 1.13em/1.6 var(--serif);
+}
 .checkSelected {
   color: #254ab5;
   background: #edf2ff;

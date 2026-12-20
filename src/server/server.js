@@ -7,7 +7,7 @@ import { randomUUID } from "node:crypto";
 import { isDeepStrictEqual } from "node:util";
 import { check, Workspace } from "./access.js";
 import { seedDemoWorkspace } from "./demo.js";
-import { assistant, forgetAssistantDocument } from "./assistant.js";
+import { assistant, citationView, forgetAssistantDocument } from "./assistant.js";
 import {
   assignableAccounts,
   approvalRuntimeInfo,
@@ -1305,7 +1305,8 @@ export function createHandler(options) {
         check(typeof body.question === "string" && body.question.trim() && body.question.length <= 2_000,
           "Ask a portfolio question of up to 2,000 characters.");
         const docs = [...store.documents()];
-        return json(answerPortfolioQuestion(docs, body.question, { limit: Number(body.limit) }));
+        const result = answerPortfolioQuestion(docs, body.question, { limit: Number(body.limit) });
+        return json({ ...result, citations: result.citations.map(citationView(store)) });
       }
       // Layer 5: Institutional Memory & Weekly Playbook Gap Report
       if (req.method === "GET" && route === "/api/memory") {
@@ -1373,6 +1374,7 @@ export function createHandler(options) {
           outputSummary: result.answer.slice(0, 300),
           citations: result.citations,
         });
+        if (result.audience === "internal") return json({ ...result, citations: result.citations.map(citationView(store)) });
         return json(result);
       }
       if (post && route === "/api/projects") {

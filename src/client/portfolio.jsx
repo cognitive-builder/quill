@@ -11,7 +11,7 @@ import {
   ArrowUpRight,
   ShieldCheck,
 } from "lucide-react";
-import { response, useDesk } from "./ui.jsx";
+import { PendingEdit, response, useDesk } from "./ui.jsx";
 import { taskRoute } from "./navigation.js";
 import { accountLabel, matterReference, riskBand, valueSourceLabel } from "./insights-data.js";
 import { riskLayout } from "./risk-layout.js";
@@ -108,10 +108,11 @@ function MorningBrief({ urgent }) {
 function CitationLinks({ citations = [] }) {
   return citations.map((contract) => (
     <div className="clmFeedRow" key={[contract.docId, contract.clauseId, contract.start].join(":")}>
-      <span className="pfSummary">
+      <div className="pfSummary">
         <strong>{contractLabel(contract)}</strong>
         <span className="clmSub">{contract.excerpt && "Excerpt · "}{contract.quote}</span>
-      </span>
+        {contract.pendingStatus && <PendingEdit status={contract.pendingStatus} />}
+      </div>
       <OpenContract contract={contract} />
     </div>
   ));

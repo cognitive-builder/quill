@@ -216,6 +216,33 @@ test("portfolio spans resolve repeated clause IDs, exclude inaccessible document
   assert.equal((await call()).threads.length, 1);
 });
 
+test("portfolio warnings follow the cited review, never the model, draft wording or a later revision", async () => {
+  const { call, store, a, b, denied } = fixture({ enabled: true });
+  a.changes = [
+    { clauseId: "p6", status: "rejected" },
+    { clauseId: "unrelated", status: "proposed" },
+  ];
+  b.changes = [{ clauseId: "p6", status: "tracked", before: b.clauses[0].text, after: "Internal draft $8,000." }];
+  let input;
+  const turn = latest(await call(portfolio, { provider: { complete(request) {
+    input = request.input;
+    return fakeProvider().complete(request);
+  } } }));
+  assert.equal(turn.evidence.find((c) => c.docId === a.id).pendingStatus, undefined);
+  assert.equal(turn.evidence.find((c) => c.docId === b.id).pendingStatus, "tracked");
+  assert.doesNotMatch(JSON.stringify(turn), /Internal draft/);
+  assert.doesNotMatch(input, /pendingStatus|Internal draft/);
+  assert.doesNotMatch(JSON.stringify(store.readCollection("assistant")), /pendingStatus|Internal draft/);
+  b.revision++;
+  b.changes[0].status = "proposed";
+  const old = latest(await call()).evidence.find((c) => c.docId === b.id);
+  assert.equal(old.currentRevision, b.revision);
+  assert.equal(old.pendingStatus, undefined);
+  assert.equal(latest(await call(portfolio)).evidence.find((c) => c.docId === b.id).pendingStatus, "proposed");
+  denied.add(b.id);
+  assert.deepEqual(await call(), { threads: [] });
+});
+
 test("ranking cannot drop another contract and even non-match counts depend on access", async () => {
   const { call, denied, docs } = fixture({ enabled: true });
   docs.set("other", { id: "other", revision: 1, clauses: [{ id: "p6", text: "Effective next month." }] });

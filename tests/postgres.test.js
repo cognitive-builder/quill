@@ -150,7 +150,14 @@ integration(
     const reopened = await start(t, config);
     assert.equal((await reopened("list")).length, 2);
     assert.equal((await reopened("doc?id=existing")).revision, 2);
-    assert.deepEqual(await reopened("assistant"), history);
+    const expected = structuredClone(history);
+    for (const span of expected.threads[0].turns[0].evidence) {
+      assert.equal(span.revision, 1);
+      assert.equal(span.pendingStatus, "proposed");
+      delete span.pendingStatus;
+      span.currentRevision = 2;
+    }
+    assert.deepEqual(await reopened("assistant"), expected, "only the live revision warning may change");
     const storage = await openPostgres(config, (s) => s.storage);
     t.after(() => storage.pool.end());
     await storage.transaction(async () => {
@@ -410,7 +417,7 @@ integration(
   },
 );
 
-integration("lists and reminder ticks skip version objects, with a safe fallback for older reviews", async (t) => {
+integration("lists, reminders and citation warnings skip version objects, with a safe fallback for older reviews", async (t) => {
   const config = { ...workspace(t), demo: true };
   const call = await start(t, config);
   const storage = await openPostgres(config, (s) => s.storage);
@@ -429,6 +436,16 @@ integration("lists and reminder ticks skip version objects, with a safe fallback
   await storage.transaction(() => processNotifications(storage.tx.client, storage.tenantId, storage.store));
   assert.ok((await call("notifications")).unread > 0);
   assert.deepEqual(bodies, []);
+
+  await call("assistant", {
+    type: "ask", scope: "portfolio", docId: "sample", question: "Which contracts renew automatically?",
+  });
+  bodies.length = 0;
+  const { threads } = await call("assistant");
+  const voice = threads[0].turns[0].evidence.find((c) => c.docId === "demo-voice");
+  assert.equal(voice.pendingStatus, "tracked");
+  assert.match(voice.quote, /60 days/);
+  assert.deepEqual(bodies, [], "displaying history must not read every cited contract body");
 
   const item = list.find((r) => r.hasReturn);
   const object = await storage.transaction(async () => {

@@ -85,7 +85,13 @@ function normalizeOwner(record) {
   return { ...record, legacyOwner: record.owner, owner: null, ownerUsername: null };
 }
 
-// The only listing fields that otherwise require opening the immutable body.
+function pendingEdits(doc) {
+  return (doc.changes || [])
+    .filter((c) => c.status === "tracked" || c.status === "proposed")
+    .map((c) => [c.clauseId, c.status]);
+}
+
+// Listing and citation fields that otherwise require opening the immutable body.
 // Keep last-version time separate from administrative edits and creation.
 export function reviewIndexFields(doc) {
   const latest = doc.rounds?.at(-1);
@@ -94,7 +100,18 @@ export function reviewIndexFields(doc) {
     versionAt: doc.versions.at(-1).createdAt,
     lastRound: latest?.name || "",
     hasReturn: Boolean(latest?.returns?.length),
+    pendingEdits: pendingEdits(doc),
   };
+}
+
+// Only the status, never proposed wording, belongs in a citation warning.
+export function citationState(store, id) {
+  check(store.has(id), "Document not found.", 404);
+  const row = store.storage?.contractMetadata?.(store.docFile(id), false);
+  if (row?.indexFields?.pendingEdits)
+    return { revision: row.revision, pending: new Map(row.indexFields.pendingEdits) };
+  const doc = store.load(id);
+  return { revision: doc.revision, pending: new Map(pendingEdits(doc)) };
 }
 
 function validatePassword(password) {

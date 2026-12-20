@@ -133,6 +133,14 @@ export function Diff({ before = "", after = "", brief = false }) {
     return v;
   });
 }
+export function PendingEdit({ status, change, id, className = "" }) {
+  return (
+    <div className={`pendingEdit ${className}`} id={id} role="note">
+      <strong>{status === "tracked" ? "Tracked edit" : "Proposed edit"} · Not accepted</strong>
+      {change && <div><Diff before={change.before} after={change.after} brief /></div>}
+    </div>
+  );
+}
 export function Choice({ value, onChange, options }) {
   return (
     <div className="choice">
