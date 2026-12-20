@@ -78,6 +78,42 @@ function identity({ username, name, role }) {
   return { username, name, role };
 }
 
+// Never promote a legacy display label into an access-bearing account. Keep
+// the original as historical context when the record is next persisted.
+function normalizeOwner(record) {
+  if (Object.hasOwn(record, "ownerUsername")) return record;
+  return { ...record, legacyOwner: record.owner, owner: null, ownerUsername: null };
+}
+
+function pendingEdits(doc) {
+  return (doc.changes || [])
+    .filter((c) => c.status === "tracked" || c.status === "proposed")
+    .map((c) => [c.clauseId, c.status]);
+}
+
+// Listing and citation fields that otherwise require opening the immutable body.
+// Keep last-version time separate from administrative edits and creation.
+export function reviewIndexFields(doc) {
+  const latest = doc.rounds?.at(-1);
+  return {
+    createdAt: doc.createdAt || doc.versions[0].createdAt,
+    versionAt: doc.versions.at(-1).createdAt,
+    lastRound: latest?.name || "",
+    hasReturn: Boolean(latest?.returns?.length),
+    pendingEdits: pendingEdits(doc),
+  };
+}
+
+// Only the status, never proposed wording, belongs in a citation warning.
+export function citationState(store, id) {
+  check(store.has(id), "Document not found.", 404);
+  const row = store.storage?.contractMetadata?.(store.docFile(id), false);
+  if (row?.indexFields?.pendingEdits)
+    return { revision: row.revision, pending: new Map(row.indexFields.pendingEdits) };
+  const doc = store.load(id);
+  return { revision: doc.revision, pending: new Map(pendingEdits(doc)) };
+}
+
 function validatePassword(password) {
   check(
     typeof password === "string" && password.trim().length >= 12 && password.length <= 256,
@@ -209,6 +245,10 @@ export class Workspace {
     else action();
   }
 
+  outsideTransaction(work) {
+    return this.storage ? this.storage.outsideTransaction(work) : work();
+  }
+
   docFile(id) {
     check(typeof id === "string" && /^[a-z0-9-]{1,60}$/.test(id), "Document not found", 404);
     return this.protectedMode ? `doc-${id}.enc` : `${id}.json`;
@@ -220,15 +260,60 @@ export class Workspace {
 
   load(id) {
     check(this.has(id), "Document not found", 404);
-    return this.read(this.docFile(id));
+    const doc = this.read(this.docFile(id));
+    if (!this.protectedMode) return doc;
+    for (const step of doc.approvals || []) {
+      if (step.assignee && !step.assigneeUsername && ["pending", "waiting_dependency"].includes(step.status)) {
+        step.legacyAssignee = step.assignee;
+        step.assignee = null;
+      }
+    }
+    return normalizeOwner(doc);
   }
 
-  *documents() {
+  *documentIds() {
     const pattern = this.protectedMode ? /^doc-([a-z0-9-]{1,60})\.enc$/ : /^([a-z0-9-]{1,60})\.json$/;
     for (const file of this.files()) {
       if (/^(project-|attach-|col-|ai\.)/.test(file)) continue;
       const match = file.match(pattern);
-      if (match) yield this.load(match[1]);
+      if (match) yield match[1];
+    }
+  }
+
+  *documents() {
+    for (const id of this.documentIds()) yield this.load(id);
+  }
+
+  *reviewIndex() {
+    for (const id of this.documentIds()) {
+      if (!this.has(id)) continue;
+      const row = this.storage?.contractMetadata(this.docFile(id), false);
+      // Old PostgreSQL records acquire their projection on the next save.
+      const doc = row?.indexFields ? row : this.load(id);
+      const { createdAt, versionAt, lastRound, hasReturn } = row?.indexFields || reviewIndexFields(doc);
+      const { title, matter, revision, owner, ownerUsername } = this.protectedMode ? normalizeOwner(doc) : doc;
+      yield {
+        id, title, matter, revision, owner, ownerUsername, createdAt, versionAt, updatedAt: doc.updatedAt || versionAt,
+        lastRound, round: lastRound, hasReturn,
+      };
+    }
+  }
+
+  *savedPolicies() {
+    for (const id of this.documentIds()) {
+      if (!this.has(id)) continue;
+      const doc = this.storage?.contractMetadata(this.docFile(id), false) || this.load(id);
+      yield* doc.policies || [];
+    }
+  }
+
+  *reminderSources(ids = this.documentIds()) {
+    for (const id of ids) {
+      // Explicit ids come from tenant-wide jobs. Check the current request's
+      // matter grants before decoding even the title or approval steps.
+      if (!this.has(id)) continue;
+      const { title, approvals } = this.storage?.contractMetadata(this.docFile(id)) || this.load(id);
+      yield { id, title, approvals };
     }
   }
 
@@ -242,7 +327,10 @@ export class Workspace {
     if (!this.exists(file)) {
       return typeof fallback === "function" ? fallback() : structuredClone(fallback);
     }
-    return this.read(file);
+    const value = this.read(file);
+    return this.protectedMode && name === "obligations"
+      ? value.map((item) => item.owner ? normalizeOwner(item) : item)
+      : value;
   }
 
   writeCollection(name, data) {
@@ -448,7 +536,10 @@ export class Workspace {
     const token = this.token(req);
     const session = this.sessions.get(token);
     if (session && session.expires <= this.now()) this.revoke(token);
-    const user = this.meta.users.find((u) => u.username === this.sessions.get(token)?.username);
+    const active = this.sessions.get(token);
+    const user = active && this.meta.users.find((u) =>
+      u.username === active.username && u.role !== "disabled" && (u.sessionVersion || 0) === active.version);
+    if (active && !user) this.revoke(token);
     return { protectedMode: true, ...(user && identity(user)) };
   }
 
@@ -472,19 +563,22 @@ export class Workspace {
       typeof username === "string" && typeof password === "string" && password.length <= 256,
       "Enter your username and passphrase.",
     );
-    const user = this.meta.users.find((u) => u.username === username.trim().toLowerCase());
-    const candidate = user || this.meta.users[0];
+    const login = username.trim().toLowerCase();
+    const before = this.meta.users.find((u) => u.username === login);
+    const candidate = before || this.meta.users[0];
     this.computing++;
     let digest;
     try {
-      digest = await hash(password, candidate.salt);
+      digest = await this.outsideTransaction(() => hash(password, candidate.salt));
     } finally {
       this.computing--;
     }
+    // An administrator can remove access while derivation is running.
+    const user = this.meta.users.find((u) => u.username === login);
     if (
       !timingSafeEqual(digest, Buffer.from(candidate.digest, "hex")) ||
-      !this.meta.users.includes(user) ||
-      user.role === "disabled"
+      !before || !user || user.role === "disabled" || user.role !== before.role ||
+      user.salt !== before.salt || user.digest !== before.digest || user.sessionVersion !== before.sessionVersion
     ) {
       this.failures.push(this.now());
       this.log(null, "Failed sign-in");
@@ -493,7 +587,9 @@ export class Workspace {
     this.log(user, "Signed in");
     this.revoke(this.token(req));
     const token = randomBytes(32).toString("hex");
-    this.sessions.set(token, { username: user.username, expires: this.now() + lifetime });
+    this.sessions.set(token, {
+      username: user.username, version: user.sessionVersion || 0, expires: this.now() + lifetime,
+    });
     this.cookie(req, res, token);
     return { protectedMode: true, ...identity(user) };
   }
@@ -513,12 +609,12 @@ export class Workspace {
 
   async add(req, body) {
     this.require(req, true);
-    const user = await account(body);
+    const user = await this.outsideTransaction(() => account(body));
     const owner = this.require(req, true);
     const { users } = this.meta;
     check(
-      !users.some((u) => u.username === user.username || u.name.toLowerCase() === user.name.toLowerCase()),
-      "That username or display name is already in use.",
+      !users.some((u) => u.username === user.username),
+      "That username is already in use.",
       409,
     );
     this.log(owner, `Added ${user.username} as ${user.role}`, null, { users: [...users, user] });
@@ -529,7 +625,7 @@ export class Workspace {
     const { users } = this.meta;
     const target = users.find((u) => u.username === username);
     check(target && username !== owner.username, "Select another account.");
-    const next = users.map((u) => (u === target ? { ...u, role } : u));
+    const next = users.map((u) => (u === target ? { ...u, role, sessionVersion: (u.sessionVersion || 0) + 1 } : u));
     this.log(owner, `Changed ${username} to ${role}`, null, { users: next });
     for (const [token, session] of this.sessions) if (session.username === username) this.revoke(token);
   }

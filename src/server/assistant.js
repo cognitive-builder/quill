@@ -1,8 +1,9 @@
 import { randomUUID } from "node:crypto";
+import { isDeepStrictEqual } from "node:util";
 import { ASSISTANT_VERSION, MAX_QUOTE, citedAnswer, localAnswer } from "../domain/assistant.js";
 import { locateCitation } from "../domain/brief.js";
 import { locateAttachmentCitation } from "../domain/projects.js";
-import { check } from "./access.js";
+import { check, citationState } from "./access.js";
 
 const MAX_THREADS = 20;
 const MAX_TURNS = 20;
@@ -17,8 +18,8 @@ function loadDocument(store, id) {
 function portfolioDocuments(store) {
   // Don't retain whole reviews, comments or version snapshots while searching.
   const docs = new Map();
-  for (const { id, title, revision, clauses } of store.documents()) {
-    if (store.has(id)) docs.set(id, { id, title, revision, clauses });
+  for (const { id, title, matter, revision, clauses } of store.documents()) {
+    if (store.has(id)) docs.set(id, { id, title, matter, revision, clauses });
   }
   return docs;
 }
@@ -50,13 +51,17 @@ function selectedClause(doc, clauseId, selection) {
   return span;
 }
 
-function sourceIds(turn) {
-  return new Set([turn.docId, ...turn.evidence.map((span) => span.docId), ...(turn.contextDocIds || [])]);
+export function assistantSourceIds(turn) {
+  const ids = new Set([turn.docId, ...(turn.contextDocIds || [])]);
+  for (const list of [turn.evidence, turn.coverage?.oppositeCitations, turn.coverage?.reviewNeeded]) {
+    for (const item of list || []) ids.add(item.docId);
+  }
+  return ids;
 }
 
 function accessible(store, thread, checked = new Set()) {
   for (const turn of thread.turns) {
-    for (const id of sourceIds(turn)) {
+    for (const id of assistantSourceIds(turn)) {
       if (!checked.has(id) && !store.has(id)) return false;
       checked.add(id);
     }
@@ -75,21 +80,44 @@ function findThread(store, rows, owner, threadId) {
   return thread;
 }
 
+// Add warnings after access checks, never to saved answers, provider input or
+// provenance. A later revision must not lend its edits to an old quotation.
+export function citationView(store) {
+  const states = new Map();
+  const display = (span) => {
+    if (span.attachmentId) return span;
+    if (!states.has(span.docId)) states.set(span.docId, citationState(store, span.docId));
+    const { revision, pending } = states.get(span.docId);
+    if (span.revision != null && span.revision !== revision) return { ...span, currentRevision: revision };
+    const pendingStatus = pending.get(span.clauseId);
+    return pendingStatus ? { ...span, pendingStatus } : span;
+  };
+  return {
+    citations: (rows) => rows.map(display),
+    coverage: (data) => data?.oppositeCitations
+      ? { ...data, oppositeCitations: data.oppositeCitations.map(display) } : data,
+  };
+}
+
 function historyView(store, rows, owner) {
   const checked = new Set();
+  const view = citationView(store);
   return {
     threads: rows
       .filter((row) => row.owner === owner && accessible(store, row, checked))
       .map(({ id, title, updatedAt, turns }) => ({
         id, title, updatedAt,
-        turns: turns.map(({ contextDocIds, ...turn }) => turn),
+        turns: turns.map(({ contextDocIds, ...turn }) => ({
+          ...turn, evidence: view.citations(turn.evidence),
+          ...(turn.coverage && { coverage: view.coverage(turn.coverage) }),
+        })),
       })),
   };
 }
 
 export function forgetAssistantDocument(store, docId) {
   const rows = store.readCollection("assistant", []);
-  const keep = rows.filter((thread) => !thread.turns.some((turn) => sourceIds(turn).has(docId)));
+  const keep = rows.filter((thread) => !thread.turns.some((turn) => assistantSourceIds(turn).has(docId)));
   if (keep.length !== rows.length) store.writeCollection("assistant", keep);
 }
 
@@ -109,7 +137,9 @@ function checkCurrentSources(store, docId, revision, evidence) {
   }
 }
 
-export async function assistant({ store, actor, body, provider, timeoutMs, secrets, rememberUsage, authorize }) {
+export async function assistant({
+  store, actor, body, provider, timeoutMs, secrets, rememberUsage, authorize, outside = (work) => work(),
+}) {
   const owner = store.protectedMode ? actor?.username : null;
   check(!store.protectedMode || (typeof owner === "string" && owner), "Sign in to this workspace.", 401);
   let rows = store.readCollection("assistant", []);
@@ -146,8 +176,8 @@ export async function assistant({ store, actor, body, provider, timeoutMs, secre
 
   const local = localAnswer({ doc, docs, clause, file, question, history });
   let result = local;
-  if (local.evidence.length && store.aiEnabled() && provider?.complete) {
-    result = await citedAnswer(local, { provider, timeoutMs, secrets, question, scope, history });
+  if (!local.structured && local.evidence.length && store.aiEnabled() && provider?.complete) {
+    result = await outside(() => citedAnswer(local, { provider, timeoutMs, secrets, question, scope, history }));
     // Do not catch authorization or concurrency errors as provider failures.
     const current = await authorize();
     check(
@@ -156,8 +186,22 @@ export async function assistant({ store, actor, body, provider, timeoutMs, secre
       401,
     );
     checkCurrentSources(store, docId, revision, local.evidence);
+    if (file) check(isDeepStrictEqual(file, linkedFile(store, docId, attachmentId)),
+      "The attachment changed. Ask again using the latest text.", 409);
+    if (docs) {
+      // Portfolio counts and rankings also depend on contracts that didn't
+      // match. Recheck the scanned population, not only the displayed quotes.
+      const currentDocs = portfolioDocuments(store);
+      check(isDeepStrictEqual(currentDocs, docs),
+        "The portfolio changed. Ask again using the latest contracts.", 409);
+    }
     rows = store.readCollection("assistant", []);
-    if (thread) thread = findThread(store, rows, owner, threadId);
+    if (thread) {
+      const currentThread = findThread(store, rows, owner, threadId);
+      check(isDeepStrictEqual(currentThread, thread),
+        "This conversation changed. Refresh and ask again.", 409);
+      thread = currentThread;
+    }
     if (!store.aiEnabled()) result = local;
     rememberUsage(actor, "AI Ask Quill", docId, ASSISTANT_VERSION);
   }
@@ -168,8 +212,9 @@ export async function assistant({ store, actor, body, provider, timeoutMs, secre
     ...(clause && { clauseId }),
     ...(file && { attachmentId }),
     ...result,
-    // Even an uncited model input can influence the answer. Keep its access dependency private.
-    contextDocIds: result.generated ? local.evidence.map((item) => item.docId) : [],
+    // Even a non-match contributes to the denominator. Hide the whole
+    // conversation if access to one of those contracts is revoked.
+    contextDocIds: result.coverage ? [...docs.keys()] : [],
   };
   const turns = [...(thread?.turns || []), turn].slice(-MAX_TURNS);
   const next = {

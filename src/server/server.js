@@ -4,15 +4,18 @@ import fs from "node:fs";
 import { pathToFileURL } from "node:url";
 import { createInterface } from "node:readline/promises";
 import { randomUUID } from "node:crypto";
+import { isDeepStrictEqual } from "node:util";
 import { check, Workspace } from "./access.js";
 import { seedDemoWorkspace } from "./demo.js";
-import { assistant, forgetAssistantDocument } from "./assistant.js";
+import { assistant, citationView, forgetAssistantDocument } from "./assistant.js";
 import {
+  assignableAccounts,
   approvalRuntimeInfo,
   checkEmailApprovalAccess,
   checkMatterRoute,
   installMatterAccess,
   matterPermissions,
+  recheckMatterAccess,
   withMatterAccess,
 } from "./matter-access.js";
 import { inbox, processNotifications } from "./notifications.js";
@@ -25,7 +28,7 @@ import { hiddenRedlines } from "../domain/rounds.js";
 import { collectFirstPass } from "../domain/firstpass.js";
 import { buildPreflightProof, composeCoverEmail } from "../domain/handoff.js";
 import { lookupPrecedent, PRECEDENT_LABEL } from "../domain/precedent.js";
-import { scoreDocumentRisk } from "../domain/risk.js";
+import { extractDealMetrics, scoreDocumentRisk } from "../domain/risk.js";
 import {
   matchVendorForDoc,
   resolveEffectivePolicy,
@@ -34,7 +37,7 @@ import {
   validateBusinessUnit,
   validateVendorProfile,
 } from "../domain/vendors.js";
-import { checkActivationGate, normalizeLifecycle, transitionLifecycle } from "../domain/lifecycle.js";
+import { checkActivationGate, isOpenApproval, normalizeLifecycle, transitionLifecycle } from "../domain/lifecycle.js";
 import {
   applyApprovalDecision,
   buildApproverBoard,
@@ -43,7 +46,7 @@ import {
   nudgeApprovalStep,
   verifyEmailApprovalToken,
 } from "../domain/approvals.js";
-import { createWorkflowRuntime } from "./workflow-runtime.js";
+import { approvalWorkflow, createWorkflowRuntime, syncApprovalWorkflow } from "./workflow-runtime.js";
 import {
   createWorkflowSession,
   pushSessionToWorkflow,
@@ -79,7 +82,8 @@ import {
   upsertCounterpartyProfile,
 } from "../domain/memory.js";
 import { runDealDeskCopilot } from "../domain/agent.js";
-import { extractObligations, scheduleRenewalWatch } from "../domain/obligations.js";
+import { managesMatter, mayDecide } from "../domain/assignments.js";
+import { reconcileObligations, scheduleRenewalWatch } from "../domain/obligations.js";
 import { appendProvenanceEntry, createProvenanceLedger } from "../domain/provenance.js";
 import { dispatchWebhookEvent, handleV1Api } from "./api.js";
 import { createMcpServer } from "./mcp.js";
@@ -144,23 +148,23 @@ const documentReads = new Set([
   "/api/events", "/api/doc", "/api/version", "/api/consistency", "/api/hygiene",
   "/api/risk", "/api/lifecycle", "/api/approvals",
 ]);
-function describe(doc) {
-  const { id, title, revision, versions, matter, owner, rounds } = doc;
-  const lastRound = rounds?.at(-1)?.name || "";
-  return {
-    id,
-    title,
-    revision,
-    createdAt: versions.at(-1).createdAt,
-    matter,
-    owner,
-    lastRound,
-    round: lastRound,
-    hasReturn: Boolean(rounds?.at(-1)?.returns?.length),
-  };
-}
 
-async function requestBody(req, limit) {
+// Receive and validate the complete request before checking out a database
+// client. Large imports must not raise the limit for unrelated endpoints.
+const bodyLimits = {
+  "/api/login": 4096, "/api/logout": 4096, "/api/access": 4096, "/api/ai": 4096,
+  "/api/assignments": 4096, "/api/notifications": 4096,
+  "/api/assist": 8192, "/api/comment-draft": 8192, "/api/approvals/email": 16_384,
+  "/api/business-units": 32_768, "/api/portfolio/qa": 32_768, "/api/v1/webhooks": 32_768,
+  "/api/cover-email": 64_000, "/api/workflows/lint": 100_000,
+  "/api/families": 128_000, "/api/memory": 128_000,
+  "/api/workflows": 200_000, "/api/workflows/sessions": 200_000, "/api/workflows/sessions/update": 200_000,
+  "/api/playbooks/generate": 200_000, "/api/projects": 200_000,
+  "/api/mcp": 262_144, "/mcp": 262_144, "/api/matrix": 512_000,
+  "/api/action": 8_000_000, "/api/first-pass": 8_000_000, "/api/import-pdf": 28_000_000,
+};
+async function requestBody(req, route) {
+  const limit = bodyLimits[route] ?? 65_536;
   check(
     req.headers["content-type"]?.split(";")[0] === "application/json",
     "Use this workspace to make changes.",
@@ -173,9 +177,28 @@ async function requestBody(req, limit) {
     check(n <= limit, "Request too large.", 413);
     chunks.push(chunk);
   }
-  const body = JSON.parse(Buffer.concat(chunks));
+  let body;
+  try {
+    body = JSON.parse(Buffer.concat(chunks));
+  } catch {
+    check(false, "Invalid JSON request.");
+  }
   check(body && typeof body === "object", "Invalid request.");
   return body;
+}
+
+function requestCatalog(url) {
+  const route = url.pathname;
+  if (["/api/session", "/api/login", "/api/logout"].includes(route)) return { recordsOnly: [] };
+  if (["/api/list", "/api/policies", "/api/playbooks"].includes(route)) return { indexOnly: true };
+  if (["/api/doc", "/api/version", "/api/events", "/api/consistency"].includes(route)) {
+    return { documentId: url.searchParams.get("id") || "sample" };
+  }
+  return {
+    includeObligations: route.startsWith("/api/v1/contracts/") ||
+      ["/api/notifications", "/api/v1/obligations", "/api/assignments",
+      "/api/matter-access", "/api/access", "/api/lifecycle"].includes(route),
+  };
 }
 
 export async function openHandler(options) {
@@ -203,12 +226,41 @@ export function createHandler(options) {
     ...(options.workflowOptions || {}),
   });
   let emailApprovalFailures = [];
-  const getBusinessUnits = () =>
-    store.readCollection("business-units", () => store.writeCollection("business-units", seedBusinessUnits()));
-  const getVendors = () =>
-    store.readCollection("vendors", () => store.writeCollection("vendors", seedVendors()));
-  const getWorkflows = () =>
-    store.readCollection("workflows", () => store.writeCollection("workflows", seedWorkflows()));
+  // Defaults are read-only until the first edit. Reading them must not stage
+  // a write before asynchronous assembly or provider work.
+  const getBusinessUnits = () => store.readCollection("business-units", seedBusinessUnits);
+  const getVendors = () => store.readCollection("vendors", seedVendors);
+  const getWorkflows = () => store.readCollection("workflows", seedWorkflows);
+  const savedPlaybooks = (settings) =>
+    typeof settings?.playbookId === "string" && !settings.playbookId.startsWith("starter:")
+      ? [...store.savedPolicies()]
+      : [];
+  function approvalInputs(doc) {
+    const settings = doc.settings || {};
+    const businessUnit = getBusinessUnits().find((b) => b.id === doc.businessUnitId) || null;
+    const vendor = matchVendorForDoc(doc, getVendors());
+    const vendorSource = !vendor ? null : vendor.id === doc.vendorId ? "recorded" : "inferred";
+    return {
+      businessUnit,
+      vendor,
+      vendorSource,
+      verifiedMetadata: Boolean(businessUnit && vendorSource === "recorded"),
+      playbook: resolvePlaybook(settings, savedPlaybooks(settings)),
+      accounts: assignableAccounts(store, doc.id),
+      existingSteps: doc.approvals || [],
+      now: new Date(store.now()).toISOString(),
+    };
+  }
+  function savedApproval(doc, steps, stepId) {
+    check(doc.approvals?.some((s) => s.id === stepId), "Approval step not found.", 404);
+    const step = steps.find((s) => s.id === stepId);
+    check(step && step.status !== "superseded", "This approval step has been superseded.", 409);
+    return step;
+  }
+  function setApprovals(doc, steps) {
+    doc.approvals = steps;
+    if (doc.lifecycle?.activationGate) doc.lifecycle.activationGate.approvalsComplete = !steps.some(isOpenApproval);
+  }
   const getWorkflowSessions = () => store.readCollection("workflow-sessions", []);
   const getMatrices = () => store.readCollection("matrices", []);
   const getFamilies = () => store.readCollection("families", []);
@@ -224,17 +276,31 @@ export function createHandler(options) {
     store.writeCollection("provenance", next);
     return next;
   };
-  const emitWebhook = async (eventType, data) => {
-    const subs = getWebhooks();
-    if (!subs.length) return [];
-    const deliveries = await dispatchWebhookEvent(subs, eventType, data, {
-      deliver: options.webhookDeliver || null,
-    });
+  const logDeliveries = (deliveries) => {
     if (deliveries.length) {
       const prev = getWebhookDeliveries();
-      store.writeCollection("webhook-deliveries", [...prev.slice(-200), ...deliveries]);
+      store.writeCollection("webhook-deliveries", [...prev, ...deliveries].slice(-200));
     }
     return deliveries;
+  };
+  const sendWebhook = (subs, eventType, data) =>
+    dispatchWebhookEvent(subs, eventType, data, { deliver: options.webhookDeliver || null });
+  const emitWebhook = async (eventType, data) => {
+    const subs = getWebhooks();
+    if (!subs.length) return;
+    if (!storage) return logDeliveries(await sendWebhook(subs, eventType, data));
+    // Notifications of real changes are best-effort, and must never escape
+    // a rolled-back transaction. Reopen only the log, after network I/O.
+    store.afterCommit(async () => {
+      try {
+        const deliveries = await sendWebhook(subs, eventType, data);
+        if (deliveries.length) await storage.transaction(() => logDeliveries(deliveries), {
+          lazyRuntime: true, recordsOnly: [store.collectionFile("webhook-deliveries")],
+        });
+      } catch {
+        console.error("Quill could not deliver or log a webhook for a committed change.");
+      }
+    });
   };
   const mcpServer = createMcpServer({
     store,
@@ -277,7 +343,12 @@ export function createHandler(options) {
       promptVersion,
     });
   };
-  const sample = () => create("sample", null, store.meta?.users.find((u) => u.role === "owner")?.name);
+  const sample = () => {
+    const owner = store.meta?.users.find((u) => u.role === "owner");
+    const doc = create("sample", null, owner?.name);
+    if (owner) doc.ownerUsername = owner.username;
+    return doc;
+  };
   store.onRevoke = (token) => {
     for (const set of clients.values())
       for (const client of set)
@@ -286,7 +357,14 @@ export function createHandler(options) {
           client.res.end();
         }
   };
-  function save(doc) {
+  function save(doc, creator) {
+    if (store.protectedMode && creator) {
+      doc.ownerUsername = creator.username;
+      doc.owner = creator.name;
+    }
+    // Decisions and routing changes are updates even when there was no text
+    // revision. Keep the version timestamp separate for the retention policy.
+    doc.updatedAt = new Date(store.now()).toISOString();
     store.write(store.docFile(doc.id), doc);
     store.afterCommit(() => {
       for (const client of clients.get(doc.id) || [])
@@ -316,7 +394,7 @@ export function createHandler(options) {
   function sweep() {
     if (!store.meta?.days) return;
     const cutoff = store.now() - store.meta.days * 86400_000;
-    for (const doc of store.documents()) if (Date.parse(describe(doc).createdAt) <= cutoff) remove(doc.id);
+    for (const { id, versionAt } of store.reviewIndex()) if (Date.parse(versionAt) <= cutoff) remove(id);
   }
   if (options.demo && !store.protectedMode) seedDemoWorkspace(store);
   if (!store.has("sample")) save(sample());
@@ -343,8 +421,109 @@ export function createHandler(options) {
     }, 30_000).unref();
   });
 
-  async function dispatch(req, res, url, tx) {
-    const workflowRuntime = localRuntime || tx?.runtime;
+  async function dispatch(req, res, url, body, tx) {
+    const runtime = () => localRuntime || storage.workflowRuntime();
+    function reauthorize(actor) {
+      const current = store.require(req);
+      check(current.username === actor.username && current.role === actor.role, "Sign in again.", 401);
+      recheckMatterAccess(store, current);
+      return current;
+    }
+    async function unlocked(actor, work) {
+      const result = await store.outsideTransaction(work);
+      reauthorize(actor);
+      return result;
+    }
+    // Compare only inputs used for this operation, not unrelated reviews or
+    // the access log. Guard the entire operation: a provider failure may turn
+    // into a local fallback, but stale data or lost access must never do so.
+    function modelRequest(actor, read) {
+      const inputs = read();
+      const enabled = store.aiEnabled() && Boolean(provider);
+      const run = async (work) => {
+        if (!enabled) return work();
+        const result = await unlocked(actor, work);
+        check(store.aiEnabled(), "AI was turned off. Refresh and try again.", 409);
+        check(isDeepStrictEqual(inputs, read()), "The source changed. Refresh and try again.", 409);
+        return result;
+      };
+      return { inputs, enabled, run };
+    }
+    async function notifyRequests(doc, previous) {
+      const pending = new Set(previous.filter((s) => s.status === "pending").map((s) => s.id));
+      const added = doc.approvals.filter((s) => s.status === "pending" && !pending.has(s.id) &&
+        (!store.protectedMode || s.assigneeUsername));
+      if (added.length) await emitWebhook("approval.requested", {
+        docId: doc.id, title: doc.title, pendingSteps: added.map((s) => s.approverRole),
+      });
+    }
+    async function refreshApprovalRoute(doc, steps, entering = false) {
+      const previous = doc.approvals || [];
+      const changed = steps.length !== previous.length || steps.some((s, i) =>
+        s.id !== previous[i].id || s.status !== previous[i].status || s.slaDueAt !== previous[i].slaDueAt,
+      );
+      if (entering || changed) doc.approvalWorkflowId = await syncApprovalWorkflow(await runtime(), doc, steps);
+      setApprovals(doc, steps);
+      await notifyRequests(doc, previous);
+    }
+    // Removing access is permanent for existing assignments. Granting the
+    // account access again must not resurrect a decision or old email link.
+    async function withdrawAssignments(affected) {
+      const eligible = new Map();
+      for (const doc of affected) {
+        const allowed = new Set(assignableAccounts(store, doc.id).map((u) => u.username));
+        eligible.set(doc.id, allowed);
+        let changed = false;
+        if (doc.ownerUsername && !allowed.has(doc.ownerUsername)) {
+          doc.ownerUsername = doc.owner = null;
+          changed = true;
+        }
+        let reroute = false;
+        for (const [role, username] of Object.entries(doc.approverUsernames || {})) {
+          if (!allowed.has(username)) {
+            delete doc.approverUsernames[role];
+            reroute = true;
+          }
+        }
+        if (reroute && !["active", "cancelled", "terminated", "expired"].includes(doc.lifecycle?.state)) {
+          await refreshApprovalRoute(doc, evaluateApprovals(doc, approvalInputs(doc)));
+        }
+        if (changed || reroute) save(doc);
+      }
+      const obligations = getObligations();
+      let changed = false;
+      for (const item of obligations) {
+        const allowed = eligible.get(item.docId);
+        if (allowed && item.ownerUsername && !allowed.has(item.ownerUsername)) {
+          item.ownerUsername = item.owner = null;
+          changed = true;
+        }
+      }
+      if (changed) store.writeCollection("obligations", obligations);
+    }
+    async function decideApproval(doc, steps, { stepId, decision, actor, channel, note }, user) {
+      const approvals = applyApprovalDecision(steps, {
+        stepId, decision, actor, channel, note, now: new Date(store.now()).toISOString(),
+      });
+      const remainingOpen = approvals.filter(isOpenApproval).length;
+      const signal = { stepId, decision, channel, remainingOpen };
+      const workflowRuntime = await runtime();
+      doc.approvalWorkflowId = await syncApprovalWorkflow(workflowRuntime, doc, steps);
+      const workflow = await workflowRuntime.signalWorkflow(doc.approvalWorkflowId, "approvalDecision", signal);
+      setApprovals(doc, approvals);
+      save(doc);
+      await notifyRequests(doc, steps);
+      if (user) store.log(user, "approvals:decide", doc.id);
+      recordProvenance({
+        docId: doc.id,
+        eventType: channel === "email_link" ? "approvals.email_decide" : "approvals.decide",
+        actor,
+        outputSummary: `Approval decision "${decision}" on step ${stepId} (${remainingOpen} open)`,
+        metadata: signal,
+      });
+      await emitWebhook("approval.decided", { docId: doc.id, title: doc.title, actor, ...signal });
+      return { ...signal, approvals, ...(user && { workflow }) };
+    }
     const json = (data, status = 200) => {
       const result = JSON.stringify(data);
       const send = () => {
@@ -354,59 +533,42 @@ export function createHandler(options) {
       if (tx) store.afterCommit(send);
       else send();
     };
-    res.setHeader("Cache-Control", "no-store");
-    res.setHeader("X-Content-Type-Options", "nosniff");
-    res.setHeader("Referrer-Policy", "no-referrer");
     try {
-      if (!/^(localhost|127\.0\.0\.1)(:\d+)?$/.test(req.headers.host))
-        return json({ error: "Open on localhost" }, 403);
       const route = url.pathname;
-      if (!route.startsWith("/api/") && route !== "/mcp") {
-        if (route !== "/word.html") res.setHeader("X-Frame-Options", "SAMEORIGIN");
-        const target = route === "/" ? "index.html" : route.slice(1);
-        if (!/^[\w.-]+\.(html|js|css|woff2?|png|svg|xml)$/.test(target) || !fs.existsSync(`dist/${target}`))
-          return res.writeHead(404).end();
-        res.setHeader("Content-Type", types[target.split(".").pop()]);
-        return fs.createReadStream(`dist/${target}`).pipe(res);
-      }
-      res.setHeader("Cross-Origin-Resource-Policy", "same-origin");
-      const origin = `${req.socket.encrypted ? "https" : "http"}://${req.headers.host}`;
-      check(!req.headers.origin || req.headers.origin === origin, "Open this workspace directly.", 403);
-      check(
-        !req.headers["sec-fetch-site"] || req.headers["sec-fetch-site"] === "same-origin",
-        "Use this workspace directly.",
-        403,
-      );
       const post = req.method === "POST";
       if (req.method === "GET" && route === "/api/session") return json(store.session(req));
       if (post && store.protectedMode && route === "/api/login")
-        return json(await store.login(req, res, await requestBody(req, 4096)));
+        return json(await store.login(req, res, body));
       if (post && store.protectedMode && route === "/api/logout") {
-        await requestBody(req, 4096);
         return json(store.logout(req, res));
       }
-      // Zero-login HMAC-signed single-use email-link approval endpoint (authenticated solely by signed token)
+      // A signed link is sufficient only in the local demo. A protected
+      // workspace also requires the live session of its assigned account.
       if (post && route === "/api/approvals/email") {
         const nowMs = store.now();
         emailApprovalFailures = emailApprovalFailures.filter((at) => at > nowMs - 60_000);
         check(emailApprovalFailures.length < 20, "Too many invalid approval link attempts. Try again in a minute.", 429);
-        const body = await requestBody(req, 16_384);
+        const recipient = store.protectedMode ? store.require(req) : null;
+        if (recipient) store.authorize(recipient, "round");
         const token = typeof body.token === "string" ? body.token : "";
-        const decision = body.decision === "revision_requested" ? "revision_requested" : "approved";
-        const note = typeof body.note === "string" ? body.note : "";
-        let claims;
         let doc;
+        let steps;
         let step;
         try {
-          // Decode claims first (signature verified below against workspace secret & stored digest)
-          claims = verifyEmailApprovalToken(token, { secret: store.approvalSecret() });
+          const secret = store.approvalSecret();
+          const claims = verifyEmailApprovalToken(token, { secret, now: nowMs });
           check(store.has(claims.reviewId), "Document not found", 404);
           checkEmailApprovalAccess(store, claims.reviewId);
           doc = store.load(claims.reviewId);
-          step = (doc.approvals || []).find((s) => s.id === claims.stepId);
-          check(step, "Approval step not found.", 404);
+          steps = evaluateApprovals(doc, approvalInputs(doc));
+          step = savedApproval(doc, steps, claims.stepId);
+          check(!recipient || mayDecide(recipient, step.assigneeUsername),
+            "Only the assigned account can decide this approval.", 403);
+          check(step.status === "pending" && step.emailTokenDigest && claims.assignee === (step.assigneeUsername || step.assignee),
+            "This approval link is no longer active.", 409);
           verifyEmailApprovalToken(token, {
-            secret: store.approvalSecret(),
+            secret,
+            now: nowMs,
             expectedDigest: step.emailTokenDigest,
             used: Boolean(step.emailTokenUsed),
           });
@@ -416,42 +578,14 @@ export function createHandler(options) {
           }
           throw err;
         }
-        const approverActor = claims.assignee || step.assignee || "Email Approver";
-        const nextApprovals = applyApprovalDecision(doc.approvals || [], {
+        const result = await decideApproval(doc, steps, {
           stepId: step.id,
-          decision,
-          actor: approverActor,
+          decision: body.decision ?? "approved",
+          actor: recipient?.username || step.assignee || "Email Approver",
           channel: "email_link",
-          note,
-        });
-        const updated = { ...doc, approvals: nextApprovals };
-        save(updated);
-        const remaining = nextApprovals.filter((s) => s.status === "pending" || s.status === "waiting_dependency").length;
-        const wfId = `approval-${doc.id}`;
-        if (workflowRuntime.getWorkflow(wfId)) {
-          await workflowRuntime.signalWorkflow(wfId, "approvalDecision", {
-            stepId: step.id,
-            decision,
-            channel: "email_link",
-            remainingOpen: remaining,
-          });
-        }
-        recordProvenance({
-          docId: doc.id,
-          eventType: "approvals.email_decide",
-          actor: approverActor,
-          outputSummary: `Email-link approval decision "${decision}" on step ${step.id} (${remaining} pending)`,
-          metadata: { stepId: step.id, decision, channel: "email_link" },
-        });
-        await emitWebhook("approval.decided", {
-          docId: doc.id,
-          title: doc.title,
-          stepId: step.id,
-          decision,
-          channel: "email_link",
-          actor: approverActor,
-        });
-        return json({ ok: true, reviewId: doc.id, stepId: step.id, decision, remainingOpen: remaining, approvals: nextApprovals });
+          note: typeof body.note === "string" ? body.note : "",
+        }, recipient);
+        return json({ ok: true, reviewId: doc.id, ...result });
       }
       const actor = store.require(req);
       return await withMatterAccess(store, actor, () => authorized(actor, route, post));
@@ -463,31 +597,26 @@ export function createHandler(options) {
     async function authorized(actor, route, post) {
       checkMatterRoute(store, actor, route);
       if (route === "/api/matter-access" && (post || req.method === "GET")) {
-        const body = post ? await requestBody(req, 65_536) : null;
         const result = matterPermissions(store, store.require(req, true), body);
+        if (body) await withdrawAssignments([store.load(body.docId)]);
         if (body) store.afterCommit(() => {
           for (const client of clients.get(body.docId) || []) client.res.end();
         });
         return json(result);
       }
       if (route === "/api/notifications" && (post || req.method === "GET")) {
-        const body = post ? await requestBody(req, 4096) : null;
         return json(await inbox(tx?.client, storage?.tenantId || store.id || "local", store, store.require(req), body));
       }
       if (route === "/api/assistant" && (post || req.method === "GET")) {
-        const body = post ? await requestBody(req, 65_536) : null;
-        const authorize = () => {
-          const current = store.require(req);
-          check(current.username === actor.username, "Sign in again.", 401);
-          return current;
-        };
-        authorize();
-        return json(await assistant({ store, actor, body, provider, timeoutMs, secrets, rememberUsage, authorize }));
+        return json(await assistant({
+          store, actor, body, provider, timeoutMs, secrets, rememberUsage,
+          outside: (work) => store.outsideTransaction(work),
+          authorize: () => reauthorize(actor),
+        }));
       }
       // Layer 6: Native Streamable HTTP Model Context Protocol (MCP) endpoint
       // Accepts both /api/mcp (receives Path=/api protected-mode cookies) and /mcp
       if (post && (route === "/mcp" || route === "/api/mcp")) {
-        const body = await requestBody(req, 262_144);
         const rpcResponse = await mcpServer.handleJsonRpc(body);
         if (!rpcResponse) {
           res.writeHead(204);
@@ -505,10 +634,10 @@ export function createHandler(options) {
           post,
           actor,
           store,
-          requestBody,
+          body,
           check,
           json,
-          workflowRuntime,
+          workflowRuntime: post && route === "/api/v1/obligations" ? await runtime() : null,
           getBusinessUnits,
           getVendors,
           getWorkflowSessions,
@@ -518,6 +647,10 @@ export function createHandler(options) {
           getWebhooks,
           getWebhookDeliveries,
           emitWebhook,
+          testWebhook: async (event, data) => {
+            const subs = getWebhooks();
+            return logDeliveries(await unlocked(actor, () => sendWebhook(subs, event, data)));
+          },
           recordProvenance,
         });
         if (handled !== null) return handled;
@@ -525,14 +658,12 @@ export function createHandler(options) {
       if (route === "/api/ai") {
         if (post) {
           const owner = store.require(req, store.protectedMode);
-          const body = await requestBody(req, 4096);
           store.setAi(owner, body.enabled);
         }
         return json(aiPublic(store.require(req, post && store.protectedMode)));
       }
       if (store.protectedMode && route === "/api/access") {
         if (post) {
-          const body = await requestBody(req, 4096);
           const owner = store.require(req, true);
           switch (body.type) {
             case "add":
@@ -540,6 +671,7 @@ export function createHandler(options) {
               break;
             case "role":
               store.setRole(owner, body);
+              await withdrawAssignments(store.documents());
               break;
             case "retention":
               check(
@@ -560,20 +692,17 @@ export function createHandler(options) {
         }
         return json(store.details(store.require(req)));
       }
-      if (req.method === "GET" && (route === "/api/list" || route === "/api/policies" || route === "/api/playbooks")) {
+      if (req.method === "GET" && route === "/api/list") {
+        const items = [...store.reviewIndex()];
+        return json(items.sort((a, b) => b.updatedAt.localeCompare(a.updatedAt)));
+      }
+      if (req.method === "GET" && (route === "/api/policies" || route === "/api/playbooks")) {
         const items = [];
-        const saved = [];
-        for (const doc of store.documents()) {
-          if (route === "/api/list") items.push(describe(doc));
-          else
-            for (const { id, name, version, settings, author, createdAt, playbook } of doc.policies || []) {
-              const row = { id, name, version, settings, author, createdAt, ...(playbook && { playbook }) };
-              items.push(row);
-              saved.push(row);
-            }
+        for (const { id, name, version, settings, author, createdAt, playbook } of store.savedPolicies()) {
+          items.push({ id, name, version, settings, author, createdAt, ...(playbook && { playbook }) });
         }
         if (route === "/api/playbooks")
-          return json(playbookList(saved).sort((a, b) => Number(b.starter) - Number(a.starter) || b.createdAt.localeCompare(a.createdAt)));
+          return json(playbookList(items).sort((a, b) => Number(b.starter) - Number(a.starter) || b.createdAt.localeCompare(a.createdAt)));
         return json(items.sort((a, b) => b.createdAt.localeCompare(a.createdAt)));
       }
       if (req.method === "GET" && route === "/api/business-units") {
@@ -581,7 +710,6 @@ export function createHandler(options) {
       }
       if (post && route === "/api/business-units") {
         store.require(req, store.protectedMode);
-        const body = await requestBody(req, 32_768);
         const bu = validateBusinessUnit(body);
         const list = getBusinessUnits();
         const idx = list.findIndex((x) => x.id === bu.id);
@@ -595,7 +723,6 @@ export function createHandler(options) {
       if (post && route === "/api/vendors") {
         const user = store.require(req);
         store.authorize(user, "vendor");
-        const body = await requestBody(req, 65_536);
         const vendor = validateVendorProfile(body);
         const list = getVendors();
         const idx = list.findIndex((x) => x.id === vendor.id);
@@ -607,10 +734,11 @@ export function createHandler(options) {
         const docs = [...store.documents()];
         return json({
           columns: buildApproverBoard(docs),
-          runtime: approvalRuntimeInfo(store, workflowRuntime),
+          runtime: approvalRuntimeInfo(store, await runtime()),
         });
       }
       if (req.method === "GET" && route === "/api/workflows/runtime") {
+        const workflowRuntime = await runtime();
         return json({
           runtime: workflowRuntime.info(),
           workflows: workflowRuntime.listWorkflows(),
@@ -621,7 +749,6 @@ export function createHandler(options) {
       }
       if (post && route === "/api/workflows") {
         const user = store.require(req, store.protectedMode);
-        const body = await requestBody(req, 200_000);
         const wf = validateWorkflowTemplate(body);
         for (const tpl of wf.templates || []) {
           const lint = lintTemplate(tpl.body || "");
@@ -635,37 +762,84 @@ export function createHandler(options) {
         return json(wf);
       }
       if (post && route === "/api/workflows/lint") {
-        const body = await requestBody(req, 100_000);
         return json(lintTemplate(body.template || ""));
       }
       if (req.method === "GET" && route === "/api/workflows/sessions") {
         return json(getWorkflowSessions());
       }
-      if (post && route === "/api/workflows/sessions") {
+      const updatingIntake = route === "/api/workflows/sessions/update";
+      const pushingIntake = route === "/api/workflows/sessions/push";
+      if (post && (route === "/api/workflows/sessions" || updatingIntake || pushingIntake)) {
         const user = store.require(req);
         store.authorize(user, "import");
-        const body = await requestBody(req, 200_000);
-        const wfList = getWorkflows();
-        const wf = wfList.find((w) => w.id === body.workflowId);
+        const stale = "This intake has changed. Reload the saved intake before continuing.";
+        let source;
+        if (updatingIntake || pushingIntake) {
+          check(typeof body.sessionId === "string" && body.sessionId.trim(), "A saved intake ID is required.");
+          source = getWorkflowSessions().find((s) => s.id === body.sessionId);
+          check(source, "Saved intake not found or no longer available.", 404);
+          check(
+            body.workflowId === undefined || body.workflowId === source.workflowId,
+            "The saved intake belongs to a different workflow.", 409,
+          );
+          if (pushingIntake && body.expectedRevision !== undefined) check(body.expectedRevision === source.revision, stale, 409);
+        } else {
+          check(
+            body.sessionId === undefined && body.expectedRevision === undefined,
+            "Use the update endpoint to continue a saved intake.",
+          );
+        }
+        const target = pushingIntake ? body.targetWorkflowId : source?.workflowId ?? body.workflowId;
+        const wf = getWorkflows().find((w) => w.id === target);
         check(wf, "Workflow not found.", 404);
-        const bus = getBusinessUnits();
-        const vendors = getVendors();
-        const inputVars = body.variables || body.answers || {};
-        const bu = bus.find((b) => b.id === (body.businessUnitId || inputVars.businessUnitId || inputVars.buId || wf.businessUnitId)) || null;
-        let session = createWorkflowSession(wf, inputVars, {
+        const input = pushingIntake ? {} : body.variables ?? body.answers ?? {};
+        check(typeof input === "object" && !Array.isArray(input), "Provide intake answers as an object.");
+        const savedUnit = source?.businessUnitId ?? source?.variables?.businessUnitId ?? source?.variables?.buId;
+        const unitId = body.businessUnitId !== undefined
+          ? body.businessUnitId
+          : input.businessUnitId ?? input.buId ?? savedUnit ?? wf.businessUnitId;
+        const bu = getBusinessUnits().find((b) => b.id === unitId) || null;
+        check(unitId == null || unitId === "" || bu, "Business unit not found. Choose an available business unit.");
+        const options = {
           createdBy: user.name || body.author || "Alex Morgan",
           businessUnit: bu,
-        });
-        await workflowRuntime.startWorkflow("guided_intake_session", {
-          workflowId: `intake-${session.id}`,
-          input: { sessionId: session.id, workflowId: wf.id },
-        });
+          draft: body.draft === true,
+          expectedRevision: body.expectedRevision,
+        };
+        const session = pushingIntake
+          ? pushSessionToWorkflow(source, wf, options)
+          : updatingIntake
+            ? updateWorkflowSession(wf, source, input, options)
+            : createWorkflowSession(wf, input, options);
+        const generate = session.status === "ready" && session.deflection.action !== "offer_our_paper" &&
+          body.generate !== false && (!updatingIntake || body.regenerate !== false);
+        if (updatingIntake) {
+          // Keep the original Data Manager regeneration API for unlinked packets.
+          const packet = source.generatedArtifacts?.length;
+          check(body.expectedRevision !== undefined || (packet && generate && !body.openAsReview),
+            "Provide the saved intake's expectedRevision.", 409);
+          if (source.completedAt || packet || ["completed", "generated", "escalated"].includes(source.status)) {
+            check(packet && (generate || session.status === "kicked_out"),
+              "This intake is complete. Reuse its details to start a new draft.", 409);
+          }
+        }
+        let artifacts = [];
+        let createdDoc;
+        const rawValue = session.variables.contractValueUsd;
+        const value = rawValue == null || String(rawValue).trim() === "" ? null : Number(rawValue);
+        const dealVariables = {
+          ...(Number.isFinite(value) && value >= 0 && { contractValueUsd: value }),
+          ...(session.variables.effectiveDate && { effectiveDate: session.variables.effectiveDate }),
+          ...(typeof session.variables.includesRegulatedData === "boolean" && {
+            includesRegulatedData: session.variables.includesRegulatedData,
+          }),
+          ...(session.variables.paperOrigin && { paperOrigin: session.variables.paperOrigin }),
+        };
         if (session.status === "kicked_out") {
-          const vMatch = vendors.find((v) =>
-            v.legalName.toLowerCase().includes(String(session.variables.counterpartyName || "").toLowerCase()),
-          );
+          const name = String(session.variables.counterpartyName || "").trim().toLowerCase();
+          const vMatch = name && getVendors().find((v) => v.legalName.toLowerCase().includes(name));
           const title = `${session.variables.counterpartyName || "Vendor"} · ${wf.name}`;
-          const createdDoc = create(
+          createdDoc = create(
             randomUUID(),
             {
               title,
@@ -674,7 +848,7 @@ export function createHandler(options) {
                 {
                   id: "p2",
                   kind: "p",
-                  text: `Intake kickout routed to Legal Review Desk. Counterparty: ${session.variables.counterpartyName || "TBD"}. Estimated Contract Value: USD ${(session.variables.contractValueUsd || 0).toLocaleString()}. Effective Date: ${session.variables.effectiveDate || "TBD"}.`,
+                  text: `Intake kickout routed to Legal Review Desk. Counterparty: ${session.variables.counterpartyName || "TBD"}. Estimated Contract Value: ${dealVariables.contractValueUsd == null ? "Not provided" : `USD ${value.toLocaleString("en-US")}`}. Effective Date: ${session.variables.effectiveDate || "TBD"}.`,
                 },
               ],
             },
@@ -682,94 +856,105 @@ export function createHandler(options) {
           );
           createdDoc.businessUnitId = bu?.id || null;
           createdDoc.vendorId = vMatch?.id || null;
-          createdDoc.dealVariables = {
-            contractValueUsd: Number(session.variables.contractValueUsd) || 0,
-            effectiveDate: session.variables.effectiveDate || null,
-            includesRegulatedData: Boolean(session.variables.includesRegulatedData),
-            paperOrigin: session.variables.paperOrigin || "counterparty",
-          };
+          createdDoc.dealVariables = dealVariables;
           createdDoc.lifecycle = transitionLifecycle(createdDoc, {
             to: "internal_review",
             actor: user.name || "Intake Router",
             reason: session.deflection.message,
           });
-          save(createdDoc);
-          session = { ...session, linkedReviewId: createdDoc.id };
-        } else if (session.status === "ready" && body.generate !== false) {
-          const artifacts = await generatePacket(wf, session);
-          session = {
-            ...session,
-            generatedArtifacts: artifacts.map(({ docxBase64: _b, ...meta }) => meta),
-          };
+        } else if (generate) {
+          artifacts = await unlocked(user, () => generatePacket(wf, session));
+          check(isDeepStrictEqual(wf, getWorkflows().find((w) => w.id === target)) &&
+            isDeepStrictEqual(bu, getBusinessUnits().find((b) => b.id === unitId) || null),
+            "The workflow or business unit changed. Reload the intake and try again.", 409);
+          session.generatedArtifacts = artifacts.map(({ docxBase64: _b, ...meta }) => meta);
           if (body.openAsReview && artifacts[0]?.doc) {
-            const createdDoc = create(randomUUID(), artifacts[0].doc, user.name || "Alex Morgan");
+            // Label the workspace copy, not the legal text or the exported file.
+            const id = randomUUID();
+            const title = [session.variables.counterpartyName, artifacts[0].name || wf.name, id.slice(0, 8)]
+              .filter(Boolean).join(" · ");
+            createdDoc = create(id, { ...artifacts[0].doc, title }, user.name || "Alex Morgan");
             createdDoc.businessUnitId = bu?.id || null;
-            createdDoc.dealVariables = {
-              contractValueUsd: Number(session.variables.contractValueUsd) || 0,
-              effectiveDate: session.variables.effectiveDate || null,
-              paperOrigin: "our_paper",
-            };
-            save(createdDoc);
-            session = { ...session, linkedReviewId: createdDoc.id };
+            createdDoc.dealVariables = { ...dealVariables, paperOrigin: "our_paper" };
           }
-          const sessions = [session, ...getWorkflowSessions()];
-          store.writeCollection("workflow-sessions", sessions);
-          await workflowRuntime.signalWorkflow(`intake-${session.id}`, "submitAnswers", {
-            status: "completed",
-            variables: session.variables,
-          });
-          return json({ session, artifacts });
         }
-        const sessions = [session, ...getWorkflowSessions()];
-        store.writeCollection("workflow-sessions", sessions);
-        await workflowRuntime.signalWorkflow(`intake-${session.id}`, "submitAnswers", {
-          status: session.status,
+        if (createdDoc) session.linkedReviewId = createdDoc.id;
+        session.completedAt = generate || session.status === "kicked_out" ? session.updatedAt : null;
+        const runtimeId = `intake-${session.id}`;
+        const workflowRuntime = await runtime();
+        if (!workflowRuntime.getWorkflow(runtimeId)) {
+          await workflowRuntime.startWorkflow("guided_intake_session", {
+            workflowId: runtimeId,
+            input: { sessionId: session.id, workflowId: wf.id },
+          });
+        }
+
+        // Assembly yields to other requests. Check again immediately before
+        // writing either the matter or the session.
+        const sessions = getWorkflowSessions();
+        if (source) check(sessions.find((s) => s.id === source.id)?.revision === source.revision, stale, 409);
+        if (createdDoc) save(createdDoc, user);
+        const next = updatingIntake
+          ? sessions.map((s) => (s.id === session.id ? session : s))
+          : [session, ...sessions];
+        store.writeCollection("workflow-sessions", next);
+        await workflowRuntime.signalWorkflow(runtimeId, "submitAnswers", {
+          status: generate ? "completed" : session.status,
+          revision: session.revision,
+          linkedReviewId: session.linkedReviewId,
           variables: session.variables,
         });
-        return json({ session, artifacts: [] });
-      }
-      if (post && route === "/api/workflows/sessions/update") {
-        const user = store.require(req);
-        store.authorize(user, "import");
-        const body = await requestBody(req, 200_000);
-        const sessions = getWorkflowSessions();
-        const idx = sessions.findIndex((s) => s.id === body.sessionId);
-        check(idx >= 0, "Workflow session not found.", 404);
-        const existing = sessions[idx];
-        const wf = getWorkflows().find((w) => w.id === existing.workflowId);
-        check(wf, "Workflow not found.", 404);
-        const bu = getBusinessUnits().find((b) => b.id === (body.businessUnitId || existing.businessUnitId)) || null;
-        let updated = updateWorkflowSession(wf, existing, body.variables || {}, { businessUnit: bu });
-        let artifacts = [];
-        if (updated.status === "ready" && body.regenerate !== false) {
-          artifacts = await generatePacket(wf, updated);
-          updated = {
-            ...updated,
-            generatedArtifacts: artifacts.map(({ docxBase64: _b, ...meta }) => meta),
-          };
-        }
-        const nextList = sessions.map((s, i) => (i === idx ? updated : s));
-        store.writeCollection("workflow-sessions", nextList);
-        return json({ session: updated, artifacts });
-      }
-      if (post && route === "/api/workflows/sessions/push") {
-        const user = store.require(req);
-        store.authorize(user, "import");
-        const body = await requestBody(req, 65_536);
-        const sessions = getWorkflowSessions();
-        const source = sessions.find((s) => s.id === body.sessionId);
-        check(source, "Source workflow session not found.", 404);
-        const targetWf = getWorkflows().find((w) => w.id === body.targetWorkflowId);
-        check(targetWf, "Target workflow not found.", 404);
-        const bu = getBusinessUnits().find((b) => b.id === (body.businessUnitId || source.businessUnitId)) || null;
-        const pushed = pushSessionToWorkflow(source, targetWf, {
-          createdBy: user.name || "Alex Morgan",
-          businessUnit: bu,
-        });
-        store.writeCollection("workflow-sessions", [pushed, ...sessions]);
-        return json({ session: pushed });
+        return json(pushingIntake ? { session } : { session, artifacts });
       }
       const id = url.searchParams.get("id") || "sample";
+      if (post && route === "/api/assignments") {
+        check(store.protectedMode, "Account assignments require a protected workspace.", 403);
+        const owner = store.require(req, true);
+        const doc = store.load(id);
+        const account = assignableAccounts(store, id).find((u) => u.username === body.username);
+        check(account, "Choose an active owner or reviewer with access to this matter.");
+        check(["matter", "approval", "obligation"].includes(body.kind), "Choose an assignment type.");
+        const current = (username) => check(body.expectedUsername === (username ?? null),
+          "The assignment changed. Refresh before assigning again.", 409);
+        let target = id;
+        let stepId;
+        if (body.kind === "obligation") {
+          const obligations = getObligations();
+          const item = obligations.find((row) => row.docId === id && row.id === body.obligationId);
+          check(item, "Obligation not found.", 404);
+          current(item.ownerUsername);
+          item.ownerUsername = account.username;
+          item.owner = account.name;
+          item.updatedAt = new Date(store.now()).toISOString();
+          item.updatedBy = owner.username;
+          target = item.id;
+          store.writeCollection("obligations", obligations);
+        } else {
+          if (body.kind === "matter") {
+            current(doc.ownerUsername);
+            doc.owner = account.name;
+            doc.ownerUsername = account.username;
+          } else {
+            const inputs = approvalInputs(doc);
+            const step = evaluateApprovals(doc, inputs).find((s) => s.id === body.stepId);
+            check(step && isOpenApproval(step) && step.status === body.expectedStatus,
+              "This approval changed. Refresh before assigning again.", 409);
+            current(step.assigneeUsername);
+            target = step.approverRole;
+            doc.approverUsernames = { ...doc.approverUsernames, [target]: account.username };
+            await refreshApprovalRoute(doc, evaluateApprovals(doc, inputs));
+            stepId = doc.approvals.find((s) => s.approverRole === target && s.status !== "superseded").id;
+          }
+          save(doc);
+        }
+        const summary = `Assigned ${body.kind} ${target} to @${account.username}`;
+        store.log(owner, summary, id);
+        recordProvenance({
+          docId: id, eventType: `assignment.${body.kind}`, actor: owner.username, outputSummary: summary,
+          metadata: { target, previous: body.expectedUsername, username: account.username },
+        });
+        return json({ username: account.username, stepId });
+      }
       if (req.method === "GET" && documentReads.has(route)) {
         const doc = store.load(id);
         if (route === "/api/events") {
@@ -818,8 +1003,7 @@ export function createHandler(options) {
         }
         if (route === "/api/risk") {
           const linked = loadLinkedProject(id);
-          const saved = [...store.documents()].flatMap((item) => item.policies || []);
-          const playbook = resolvePlaybook(doc.settings || {}, saved);
+          const playbook = resolvePlaybook(doc.settings || {}, savedPlaybooks(doc.settings));
           return json({
             risk: scoreDocumentRisk(doc, {
               playbook,
@@ -829,44 +1013,38 @@ export function createHandler(options) {
           });
         }
         if (route === "/api/lifecycle") {
-          const bus = getBusinessUnits();
-          const vendors = getVendors();
-          const bu = bus.find((b) => b.id === doc.businessUnitId) || null;
-          const vendor = matchVendorForDoc(doc, vendors);
+          const inputs = approvalInputs(doc);
+          const { businessUnit: bu, vendor } = inputs;
           const policy = resolveEffectivePolicy(undefined, bu);
           const lifecycle = normalizeLifecycle(doc, policy);
           const linked = loadLinkedProject(id);
           const gate = checkActivationGate(doc, {
-            approvals: doc.approvals || [],
+            approvals: evaluateApprovals(doc, inputs),
             attachments: linked.attachments,
-            verifiedMetadata: Boolean(doc.lifecycle?.activationGate?.verifiedMetadata || (bu && vendor)),
+            verifiedMetadata: inputs.verifiedMetadata,
           });
+          lifecycle.activationGate = { ...lifecycle.activationGate, approvalsComplete: gate.approvalsComplete, verifiedMetadata: gate.verifiedMetadata };
           return json({
             lifecycle,
             gate,
             businessUnit: bu,
             vendor,
+            vendorSource: inputs.vendorSource,
             policy,
             dealVariables: doc.dealVariables || {},
+            dealMetrics: extractDealMetrics(doc),
           });
         }
         if (route === "/api/approvals") {
-          const bus = getBusinessUnits();
-          const vendors = getVendors();
-          const bu = bus.find((b) => b.id === doc.businessUnitId) || null;
-          const vendor = matchVendorForDoc(doc, vendors);
-          const saved = [...store.documents()].flatMap((item) => item.policies || []);
-          const playbook = resolvePlaybook(doc.settings || {}, saved);
-          const steps = evaluateApprovals(doc, {
-            playbook,
-            businessUnit: bu,
-            vendor,
-            dealVariables: doc.dealVariables || {},
-            existingSteps: doc.approvals || [],
-          });
+          const workflowRuntime = await runtime();
+          const inputs = approvalInputs(doc);
+          const steps = evaluateApprovals(doc, inputs);
           return json({
             approvals: steps,
-            workflow: workflowRuntime.getWorkflow(`approval-${doc.id}`),
+            ...(inputs.accounts && actor.role === "owner" && { accounts: inputs.accounts }),
+            owner: doc.owner,
+            ownerUsername: doc.ownerUsername,
+            workflow: approvalWorkflow(workflowRuntime, doc, steps),
             runtime: approvalRuntimeInfo(store, workflowRuntime),
           });
         }
@@ -880,12 +1058,10 @@ export function createHandler(options) {
       }
       if (post && route === "/api/playbooks/generate") {
         const owner = store.require(req, store.protectedMode);
-        const body = await requestBody(req, 200_000);
         check(typeof body.text === "string" && body.text.trim(), "Choose a TXT or DOCX file with text.");
         check(body.text.length <= 50000, "Playbook source must be 50,000 characters or less.");
-        const enabled = store.aiEnabled() && Boolean(provider);
-        const before = store.has(id) ? store.load(id).revision : null;
-        const draft = await collectPlaybookDraft(body.text, body.name, {
+        const { enabled, run } = modelRequest(owner, () => store.has(id) ? store.load(id).revision : null);
+        const draft = await run(() => collectPlaybookDraft(body.text, body.name, {
           enabled,
           complete: enabled
             ? (request) =>
@@ -895,21 +1071,18 @@ export function createHandler(options) {
                   { timeoutMs, secrets },
                 )
             : undefined,
-        });
-        if (before != null) check(store.load(id).revision === before, "Generate must not change the review.");
+        }));
         if (enabled) rememberUsage(owner, "AI playbook generate", store.has(id) ? id : null, PLAYBOOK_GENERATE_VERSION);
         return json({ ...draft, promptVersion: PLAYBOOK_GENERATE_VERSION });
       }
       if (post && route === "/api/comment-draft") {
-        const body = await requestBody(req, 8192);
         check(typeof body.clauseId === "string" && body.clauseId, "Choose a paragraph to draft a comment.");
         check(store.has(id), "Document not found", 404);
-        const doc = store.load(id);
-        const before = doc.revision;
-        const enabled = store.aiEnabled() && Boolean(provider);
-        const saved = [...store.documents()].flatMap((item) => item.policies || []);
-        const playbook = activePlaybook(doc, saved);
-        const draft = await collectCommentDraft(
+        const { enabled, run, inputs: { doc, playbook } } = modelRequest(actor, () => {
+          const doc = store.load(id);
+          return { doc, playbook: activePlaybook(doc, savedPlaybooks(doc.settings)) };
+        });
+        const draft = await run(() => collectCommentDraft(
           doc,
           { clauseId: body.clauseId, style: body.style || "internal" },
           {
@@ -924,20 +1097,16 @@ export function createHandler(options) {
                   )
               : undefined,
           },
-        );
-        check(store.load(id).revision === before, "Comment draft must not change the review.");
+        ));
         if (enabled) rememberUsage(actor, "AI comment draft", id, draft.promptVersion);
-        return json({ ...draft, revision: before });
+        return json({ ...draft, revision: doc.revision });
       }
       if (post && route === "/api/assist") {
-        const body = await requestBody(req, 8192);
         check(typeof body.question === "string" && body.question.trim(), "Ask a question about this contract.");
         check(body.question.length <= 500, "Question must be 500 characters or less.");
         check(store.has(id), "Document not found", 404);
-        const doc = store.load(id);
-        const before = doc.revision;
-        const enabled = store.aiEnabled() && Boolean(provider);
-        const result = await assistBrief(doc, body.question, {
+        const { enabled, run, inputs: doc } = modelRequest(actor, () => store.load(id));
+        const result = await run(() => assistBrief(doc, body.question, {
           enabled,
           complete: enabled
             ? ({ question, party, spans }) =>
@@ -951,12 +1120,11 @@ export function createHandler(options) {
                   { timeoutMs, secrets },
                 )
             : undefined,
-        });
-        check(store.load(id).revision === before, "Assist must not change the review.");
+        }));
         if (enabled) rememberUsage(actor, "AI assist", id, result.generated ? PROMPT_VERSION : null);
         return json({
           ...result,
-          revision: before,
+          revision: doc.revision,
           promptVersion: result.generated ? PROMPT_VERSION : null,
         });
       }
@@ -1008,7 +1176,6 @@ export function createHandler(options) {
       if (post && route === "/api/matrix") {
         const user = store.require(req);
         store.authorize(user, "round");
-        const body = await requestBody(req, 512_000);
         const docs = [...store.documents()];
         let matrices = getMatrices();
 
@@ -1047,7 +1214,7 @@ export function createHandler(options) {
           const idx = matrices.findIndex((m) => m.id === body.matrixId);
           check(idx >= 0, "Matrix not found", 404);
           const { matrix, summary } = await rerunMatrix(matrices[idx], docs, {
-            workflowRuntime,
+            workflowRuntime: await runtime(),
             force: Boolean(body.force),
           });
           matrices = matrices.map((m, i) => (i === idx ? matrix : m));
@@ -1074,7 +1241,6 @@ export function createHandler(options) {
       if (post && route === "/api/families") {
         const user = store.require(req);
         store.authorize(user, "round");
-        const body = await requestBody(req, 128_000);
         const docs = [...store.documents()];
         const docsById = new Map(docs.map((d) => [d.id, d]));
         let families = getFamilies();
@@ -1136,10 +1302,12 @@ export function createHandler(options) {
         return json(searchRepository(docs, q, filters));
       }
       if (post && route === "/api/portfolio/qa") {
-        const body = await requestBody(req, 32_768);
-        check(typeof body.question === "string" && body.question.trim(), "Ask a portfolio question.");
+        check(typeof body.question === "string" && body.question.trim() && body.question.length <= 2_000,
+          "Ask a portfolio question of up to 2,000 characters.");
         const docs = [...store.documents()];
-        return json(answerPortfolioQuestion(docs, body.question, { limit: Number(body.limit) || 6 }));
+        const result = answerPortfolioQuestion(docs, body.question, { limit: Number(body.limit) });
+        const display = citationView(store);
+        return json({ ...display.coverage(result), citations: display.citations(result.citations) });
       }
       // Layer 5: Institutional Memory & Weekly Playbook Gap Report
       if (req.method === "GET" && route === "/api/memory") {
@@ -1153,7 +1321,6 @@ export function createHandler(options) {
       if (post && route === "/api/memory") {
         const user = store.require(req);
         store.authorize(user, "round");
-        const body = await requestBody(req, 128_000);
         let memory = getMemory();
         const author = user.name || body.author || "Reviewer";
 
@@ -1179,31 +1346,28 @@ export function createHandler(options) {
       }
       // Layer 5: Bounded Verified Deal Desk Copilot
       if (post && route === "/api/copilot") {
-        const body = await requestBody(req, 65_536);
         check(typeof body.question === "string" && body.question.trim(), "Ask Deal Desk Copilot a question.");
-        const docs = [...store.documents()];
         const reviewId = body.docId || url.searchParams.get("id") || null;
-        const doc = reviewId && store.has(reviewId) ? store.load(reviewId) : null;
-        const families = getFamilies();
-        const family = doc ? families.find((f) => (f.members || []).some((m) => m.docId === doc.id)) || null : null;
-        const enabled = store.aiEnabled() && Boolean(provider);
-        const result = await runDealDeskCopilot({
+        const emptyMemory = createMemoryStore();
+        const { enabled, run, inputs } = modelRequest(actor, () => {
+          const docs = [...store.documents()].sort((a, b) => a.id.localeCompare(b.id));
+          const doc = docs.find((d) => d.id === reviewId) || null;
+          const family = doc ? getFamilies().find((f) => f.members?.some((m) => m.docId === doc.id)) || null : null;
+          return { doc, docs, family, vendors: getVendors(), memoryStore: store.readCollection("memory", emptyMemory) };
+        });
+        const result = await run(() => runDealDeskCopilot({
           question: body.question,
-          doc,
-          docs,
-          family,
-          vendors: getVendors(),
-          memoryStore: getMemory(),
+          ...inputs,
           audience: body.audience === "external" ? "external" : "internal",
           maxSteps: Number(body.maxSteps) || 5,
           complete: enabled
             ? ({ system, user: input, schema }) =>
                 complete(provider, { system, input, schema }, { timeoutMs, secrets })
             : null,
-        });
-        store.log(actor, `Copilot query (${result.mode})`, doc?.id || null);
+        }));
+        store.log(actor, `Copilot query (${result.mode})`, inputs.doc?.id || null);
         recordProvenance({
-          docId: doc?.id || null,
+          docId: inputs.doc?.id || null,
           eventType: "copilot.query",
           actor: actor.name || "Reviewer",
           model: result.mode === "ai_verified" ? providerLabel(provider) : "deterministic",
@@ -1211,12 +1375,15 @@ export function createHandler(options) {
           outputSummary: result.answer.slice(0, 300),
           citations: result.citations,
         });
-        return json(result);
+        if (result.audience === "external") return json(result);
+        const display = citationView(store);
+        return json({
+          ...result, citations: display.citations(result.citations), exceptions: display.coverage(result.exceptions),
+        });
       }
       if (post && route === "/api/projects") {
         const user = store.require(req);
         store.authorize(user, "linkProject");
-        const body = await requestBody(req, 200_000);
         const author = user.name || body.author || "Alex Morgan";
         const now = new Date().toISOString();
         if (body.type === "create") {
@@ -1314,17 +1481,22 @@ export function createHandler(options) {
         const user = store.require(req);
         store.authorize(user, "round");
         check(store.has(id), "Document not found", 404);
-        const body = await requestBody(req, 65_536);
         let doc = store.load(id);
-        const bus = getBusinessUnits();
-        const vendors = getVendors();
+        check(managesMatter(user, doc.ownerUsername), "Only the matter or workspace owner can update the lifecycle.", 403);
         if (body.businessUnitId !== undefined) doc = { ...doc, businessUnitId: body.businessUnitId || null };
         if (body.vendorId !== undefined) doc = { ...doc, vendorId: body.vendorId || null };
         if (body.dealVariables && typeof body.dealVariables === "object") {
+          const value = body.dealVariables.contractValueUsd;
+          check(value == null || (Number.isFinite(value) && value > 0 && Number.isSafeInteger(Math.round(value * 100))),
+            "Enter a positive USD amount or clear the override.");
           doc = { ...doc, dealVariables: { ...(doc.dealVariables || {}), ...body.dealVariables } };
         }
-        const bu = bus.find((b) => b.id === doc.businessUnitId) || null;
-        const vendor = matchVendorForDoc(doc, vendors);
+        const inputs = approvalInputs(doc);
+        const { businessUnit: bu, vendor } = inputs;
+        check(!body.businessUnitId || bu, "Choose a business unit from the workspace directory.");
+        check(!body.vendorId || inputs.vendorSource === "recorded", "Choose a vendor from the workspace directory.");
+        if (doc.lifecycle?.activationGate) doc.lifecycle.activationGate.verifiedMetadata = inputs.verifiedMetadata;
+        const approvals = evaluateApprovals(doc, inputs);
         const policy = resolveEffectivePolicy(undefined, bu);
         const linked = loadLinkedProject(id);
         if (body.to || body.reversibleAction) {
@@ -1335,25 +1507,26 @@ export function createHandler(options) {
             role: user.role,
             reason: body.reason || "",
             policy,
-            approvals: doc.approvals || [],
+            now: inputs.now,
+            approvals,
             attachments: linked.attachments,
-            verifiedMetadata: Boolean(body.verifiedMetadata || (bu && vendor)),
+            verifiedMetadata: inputs.verifiedMetadata,
             overrideGate: Boolean(body.overrideGate),
           });
           doc = { ...doc, lifecycle };
-          const wfId = `approval-${doc.id}`;
-          if (lifecycle.state === "approval") {
-            await workflowRuntime.startWorkflow("contract_approval_cycle", {
-              workflowId: wfId,
-              input: { reviewId: doc.id, title: doc.title, slaDueAt: lifecycle.slaDueAt },
-            });
-          } else if (body.reversibleAction === "cancel_approval" || body.reversibleAction === "revoke_signature") {
-            if (workflowRuntime.getWorkflow(wfId)) {
-              await workflowRuntime.signalWorkflow(wfId, body.reversibleAction === "cancel_approval" ? "cancelApproval" : "revokeSignature", {
+          if (body.reversibleAction === "cancel_approval" || body.reversibleAction === "revoke_signature") {
+            const workflowRuntime = await runtime();
+            const wf = approvalWorkflow(workflowRuntime, doc);
+            if (wf?.status === "running") {
+              await workflowRuntime.signalWorkflow(wf.workflowId, body.reversibleAction === "cancel_approval" ? "cancelApproval" : "revokeSignature", {
                 actor: user.name || "reviewer",
                 reason: body.reason || body.reversibleAction,
               });
             }
+            setApprovals(doc, approvals.map((s) => s.emailTokenDigest
+              ? { ...s, emailTokenDigest: null, emailTokenUsed: true } : s));
+          } else if (lifecycle.state === "approval" || doc.approvals?.length) {
+            await refreshApprovalRoute(doc, approvals, lifecycle.state === "approval");
           }
           recordProvenance({
             docId: doc.id,
@@ -1368,16 +1541,9 @@ export function createHandler(options) {
             ballInCourt: lifecycle.ballInCourt,
           });
           if (lifecycle.state === "active") {
-            const extracted = extractObligations(doc);
-            const existingObs = getObligations().filter(
-              (o) => o.docId !== doc.id || o.status === "completed" || o.status === "waived",
-            );
-            const keptIds = new Set(existingObs.map((o) => o.id));
-            store.writeCollection("obligations", [
-              ...existingObs,
-              ...extracted.filter((e) => !keptIds.has(e.id)),
-            ]);
-            const watch = await scheduleRenewalWatch(workflowRuntime, doc, extracted);
+            const { extracted, obligations } = reconcileObligations(doc, getObligations());
+            store.writeCollection("obligations", obligations);
+            const watch = await scheduleRenewalWatch(await runtime(), doc, extracted);
             await emitWebhook("contract.activated", {
               docId: doc.id,
               title: doc.title,
@@ -1385,6 +1551,8 @@ export function createHandler(options) {
               renewalWatchId: watch?.workflowId || null,
             });
           }
+        } else if (doc.approvals?.length || ["approval", "signature"].includes(doc.lifecycle?.state)) {
+          await refreshApprovalRoute(doc, approvals);
         }
         save(doc);
         store.log(user, `lifecycle · ${doc.lifecycle?.state || "metadata"}`, doc.id);
@@ -1392,12 +1560,13 @@ export function createHandler(options) {
           doc: view(doc),
           lifecycle: normalizeLifecycle(doc, policy),
           gate: checkActivationGate(doc, {
-            approvals: doc.approvals || [],
+            approvals,
             attachments: linked.attachments,
-            verifiedMetadata: Boolean(body.verifiedMetadata || (bu && vendor)),
+            verifiedMetadata: inputs.verifiedMetadata,
           }),
           businessUnit: bu,
           vendor,
+          vendorSource: inputs.vendorSource,
           policy,
         });
       }
@@ -1405,107 +1574,81 @@ export function createHandler(options) {
         const user = store.require(req);
         store.authorize(user, "round");
         check(store.has(id), "Document not found", 404);
-        const body = await requestBody(req, 65_536);
-        let doc = store.load(id);
-        const bus = getBusinessUnits();
-        const vendors = getVendors();
-        const bu = bus.find((b) => b.id === doc.businessUnitId) || null;
-        const vendor = matchVendorForDoc(doc, vendors);
-        const saved = [...store.documents()].flatMap((item) => item.policies || []);
-        const playbook = resolvePlaybook(doc.settings || {}, saved);
-        let steps = Array.isArray(doc.approvals) ? doc.approvals : [];
+        const doc = store.load(id);
+        const type = body.type || "evaluate";
+        check(["evaluate", "decide", "nudge", "mintEmailToken"].includes(type), "Unknown approval action.");
+        const manages = managesMatter(user, doc.ownerUsername);
+        if (type === "evaluate") check(manages, "Only the matter or workspace owner can save routing.", 403);
+        if (type === "mintEmailToken") checkEmailApprovalAccess(store, doc.id);
+        const inputs = approvalInputs(doc);
+        let steps = evaluateApprovals(doc, inputs);
+        const step = type === "evaluate" ? null : savedApproval(doc, steps, body.stepId);
         let emailLink = null;
-        const wfId = `approval-${doc.id}`;
-
-        if (body.type === "evaluate" || !body.type) {
-          steps = evaluateApprovals(doc, {
-            playbook,
-            businessUnit: bu,
-            vendor,
-            dealVariables: doc.dealVariables || {},
-            existingSteps: steps,
-          });
-          if (steps.some((s) => s.status === "pending")) {
-            await workflowRuntime.startWorkflow("contract_approval_cycle", {
-              workflowId: wfId,
-              input: { reviewId: doc.id, title: doc.title, slaDueAt: doc.lifecycle?.slaDueAt || null },
-            });
+        if (store.protectedMode && step) {
+          check(step.assigneeUsername, "A workspace owner must assign this step first.", 409);
+          const assigned = mayDecide(user, step.assigneeUsername);
+          if (type === "decide") check(assigned, "Only the assigned account can decide this approval.", 403);
+          else check(assigned || manages, "Only the assignee or an owner can manage reminders and links.", 403);
+        }
+        if (type === "decide") {
+          check(body.channel !== "email_link", "Use a signed approval link for email decisions.");
+          let stepId = step.id;
+          // A reviewer may explicitly resolve a revision request on unchanged
+          // terms. Record a new grant rather than overwriting the earlier refusal.
+          if (step.status === "revision_requested" && body.decision === "approved") {
+            check(body.resolveRevision === true && typeof body.note === "string" && body.note.trim(),
+              "A revision was requested. Review the request and explain why it is resolved.", 409);
+            steps = evaluateApprovals(doc, { ...inputs, reissueStepId: step.id });
+            stepId = steps.find((s) => s.approverRole === step.approverRole && s.status === "pending").id;
           }
-        } else if (body.type === "decide") {
-          steps = applyApprovalDecision(steps, {
-            stepId: body.stepId,
+          return json(await decideApproval(doc, steps, {
+            stepId,
             decision: body.decision,
-            actor: user.name || body.author || "Approver",
+            actor: user.username || body.author || "Approver",
             channel: body.channel || "web",
             note: body.note || "",
-          });
-          const remaining = steps.filter((s) => s.status === "pending" || s.status === "waiting_dependency").length;
-          if (workflowRuntime.getWorkflow(wfId)) {
-            await workflowRuntime.signalWorkflow(wfId, "approvalDecision", {
-              stepId: body.stepId,
-              decision: body.decision,
-              channel: body.channel || "web",
-              remainingOpen: remaining,
-            });
-          }
-        } else if (body.type === "nudge") {
-          steps = nudgeApprovalStep(steps, body.stepId);
-          if (workflowRuntime.getWorkflow(wfId)) {
-            await workflowRuntime.signalWorkflow(wfId, "nudgeApprover", { stepId: body.stepId });
-          }
-        } else if (body.type === "mintEmailToken") {
-          checkEmailApprovalAccess(store, doc.id);
-          const idx = steps.findIndex((s) => s.id === body.stepId);
-          check(idx >= 0, "Approval step not found.", 404);
-          const minted = mintEmailApprovalToken({
-            reviewId: doc.id,
-            stepId: steps[idx].id,
-            assignee: steps[idx].assignee,
-            secret: store.approvalSecret(),
-          });
-          steps = steps.map((s, i) =>
-            i === idx ? { ...s, emailTokenDigest: minted.digest, emailTokenUsed: false } : s,
-          );
-          emailLink = minted;
-        } else {
-          check(false, "Unknown approval action.");
+          }, user));
         }
-        doc = { ...doc, approvals: steps };
+        if (type === "nudge") {
+          steps = nudgeApprovalStep(steps, step.id, inputs.now);
+        } else if (type === "mintEmailToken") {
+          check(step.status === "pending", "Only pending approvals can receive an email link.", 409);
+          emailLink = mintEmailApprovalToken({
+            reviewId: doc.id,
+            stepId: step.id,
+            assignee: step.assigneeUsername || step.assignee,
+            secret: store.approvalSecret(),
+            now: store.now(),
+          });
+          step.emailTokenDigest = emailLink.digest;
+          step.emailTokenUsed = false;
+        }
+        const workflowRuntime = await runtime();
+        doc.approvalWorkflowId = await syncApprovalWorkflow(workflowRuntime, doc, steps);
+        if (type === "nudge") {
+          await workflowRuntime.signalWorkflow(doc.approvalWorkflowId, "nudgeApprover", { stepId: step.id });
+        }
+        const previous = doc.approvals || [];
+        setApprovals(doc, steps);
         save(doc);
-        store.log(user, `approvals:${body.type || "evaluate"}`, doc.id);
+        await notifyRequests(doc, previous);
+        store.log(user, `approvals:${type}`, doc.id);
         recordProvenance({
           docId: doc.id,
-          eventType: `approvals.${body.type || "evaluate"}`,
-          actor: user.name || body.author || "Approver",
-          outputSummary: `Approval action ${body.type || "evaluate"} (${steps.filter((s) => s.status === "pending").length} pending)`,
+          eventType: `approvals.${type}`,
+          actor: user.username || body.author || "Approver",
+          outputSummary: `Approval action ${type} (${steps.filter(isOpenApproval).length} open)`,
         });
-        if (body.type === "evaluate" || !body.type) {
-          if (steps.some((s) => s.status === "pending")) {
-            await emitWebhook("approval.requested", {
-              docId: doc.id,
-              title: doc.title,
-              pendingSteps: steps.filter((s) => s.status === "pending").map((s) => s.approverRole),
-            });
-          }
-        } else if (body.type === "decide") {
-          await emitWebhook("approval.decided", {
-            docId: doc.id,
-            title: doc.title,
-            stepId: body.stepId,
-            decision: body.decision,
-          });
-        }
         return json({
           approvals: steps,
           ...(emailLink && { emailLink }),
-          workflow: workflowRuntime.getWorkflow(wfId),
+          workflow: approvalWorkflow(workflowRuntime, doc, steps),
         });
       }
       if (post && route === "/api/cover-email") {
         const user = store.require(req);
         store.authorize(user, "round");
         check(store.has(id), "Document not found", 404);
-        const body = await requestBody(req, 64_000);
         const doc = store.load(id);
         const note = await composeCoverEmail(doc, {
           recipientName: typeof body.recipientName === "string" ? body.recipientName.slice(0, 80) : "Team",
@@ -1522,19 +1665,18 @@ export function createHandler(options) {
       if (post && route === "/api/import-pdf") {
         const user = store.require(req);
         store.authorize(user, "import");
-        const body = await requestBody(req, 28_000_000);
         const author = user.name || body.author || "Alex Morgan";
         check(typeof author === "string" && author.trim() && author.length <= 80, "Enter your name.");
         check(typeof body.dataBase64 === "string" && body.dataBase64.length > 0, "Choose a PDF file.");
         const bytes = Buffer.from(body.dataBase64, "base64");
-        const parsed = await readPdf(bytes, typeof body.name === "string" ? body.name : "document.pdf");
+        const parsed = await unlocked(user, () =>
+          readPdf(bytes, typeof body.name === "string" ? body.name : "document.pdf"));
         const doc = create(randomUUID(), parsed, author);
-        save(doc);
+        save(doc, user);
         store.log(user, `import-pdf · v${doc.revision}`, doc.id);
         return json(view(doc));
       }
       if (post && (route === "/api/action" || route === "/api/first-pass")) {
-        const body = await requestBody(req, 8_000_000);
         const user = store.require(req);
         const action =
           route === "/api/first-pass"
@@ -1553,63 +1695,61 @@ export function createHandler(options) {
         check(store.has(id), "Document not found", 404);
         let nextAction = action;
         let aiError = null;
-        if (action.type === "redlines") {
+        const currentReview = () => {
           const current = store.load(id);
           check(
             action.expectedRevision === current.revision,
             "Another reviewer updated this document. Check the changes and retry.",
             409,
           );
-          const enabled = store.aiEnabled() && Boolean(provider);
-          const saved = [...store.documents()].flatMap((item) => item.policies || []);
-          const playbook = resolvePlaybook(action.settings || current.settings || {}, saved);
+          return current;
+        };
+        if (action.type === "redlines") {
+          const { enabled, run, inputs: { current, playbook } } = modelRequest(user, () => {
+            const current = currentReview();
+            const settings = action.settings || current.settings || {};
+            return { current, playbook: resolvePlaybook(settings, savedPlaybooks(settings)) };
+          });
           const review = summarizeRedlines(current, {
             source: ["tracked", "return", "auto"].includes(action.source) ? action.source : "auto",
             playbook,
             settings: current.settings,
           });
-          const redlineAi = await collectRedlineAi(current, review, playbook, {
+          const redlineAi = await run(() => collectRedlineAi(current, review, playbook, {
             enabled,
             complete: enabled
               ? (request) =>
                   complete(provider, { ...request, schema: redlineReviewSchema }, { timeoutMs, secrets })
               : undefined,
-          });
+          }));
           const { redlineAi: _ignored, playbook: _draft, ...safe } = action;
           nextAction = { ...safe, playbook, redlineAi };
           if (enabled) rememberUsage(user, "AI redline review", id, REDLINE_REVIEW_VERSION);
         }
         if (action.type === "rewrite") {
-          const current = store.load(id);
-          const enabled = store.aiEnabled() && Boolean(provider);
-          const rewritten = await collectRewriteAi(current, action, {
+          const { enabled, run, inputs: current } = modelRequest(user, currentReview);
+          const rewritten = await run(() => collectRewriteAi(current, action, {
             enabled,
             complete: enabled
               ? (request) =>
                   complete(provider, { ...request, schema: clauseRewriteSchema }, { timeoutMs, secrets })
               : undefined,
-          });
+          }));
           const { rewriteAfter: _ignored, after: _after, ...safe } = action;
           nextAction = { ...safe, rewriteAfter: rewritten?.after };
         }
         if (action.type === "insertMissing") {
           const current = store.load(id);
-          const saved = [...store.documents()].flatMap((item) => item.policies || []);
-          const playbook = resolvePlaybook(current.settings || {}, saved);
+          const playbook = resolvePlaybook(current.settings || {}, savedPlaybooks(current.settings));
           const { playbook: _draft, ...safe } = action;
           nextAction = { ...safe, playbook };
         }
         if (action.type === "run") {
-          const current = store.load(id);
-          check(
-            action.expectedRevision === current.revision,
-            "Another reviewer updated this document. Check the changes and retry.",
-            409,
-          );
-          const enabled = store.aiEnabled() && Boolean(provider);
-          const saved = [...store.documents()].flatMap((item) => item.policies || []);
-          const playbook = resolvePlaybook(action.settings || {}, saved);
-          const linked = loadLinkedProject(id);
+          const { enabled, run, inputs: { current, playbook, linked } } = modelRequest(user, () => ({
+            current: currentReview(),
+            playbook: resolvePlaybook(action.settings || {}, savedPlaybooks(action.settings)),
+            linked: loadLinkedProject(id),
+          }));
           const settings = applyProjectSettings(
             {
               ...(action.settings || {}),
@@ -1621,26 +1761,29 @@ export function createHandler(options) {
             linked.attachments,
           );
           const scoped = { ...action, settings };
-          let aiFindings = [];
-          try {
-            aiFindings = await collectFirstPass(current, scoped, {
-              enabled,
-              onStage: (stage) => emitProgress(id, stage),
-              complete: enabled
-                ? (request) => complete(provider, request, { timeoutMs, secrets })
-                : undefined,
-            });
-          } catch (error) {
-            if (!error?.firstPassFailed) throw error;
-            aiError = error.message;
-          }
-          const playbookFindings = await collectPlaybookFindings(current, playbook, settings, {
+          const aiFindings = await run(async () => {
+            try {
+              return await collectFirstPass(current, scoped, {
+                enabled,
+                onStage: (stage) => emitProgress(id, stage),
+                complete: enabled
+                  ? (request) => complete(provider, request, { timeoutMs, secrets })
+                  : undefined,
+              });
+            } catch (error) {
+              if (!error?.firstPassFailed) throw error;
+              aiError = error.message;
+              return [];
+            }
+          });
+          // Recheck the source and permissions between distinct model calls.
+          const playbookFindings = await run(() => collectPlaybookFindings(current, playbook, settings, {
             enabled,
             complete: enabled
               ? (request) =>
                   complete(provider, { ...request, schema: playbookRunSchema }, { timeoutMs, secrets })
               : undefined,
-          });
+          }));
           const { aiFindings: _ignored, playbookFindings: _draft, attachments: _files, ...safe } = action;
           nextAction = { ...safe, settings, aiFindings, playbookFindings };
           if (enabled) rememberUsage(user, "AI first pass", id, FIRST_PASS_VERSION);
@@ -1652,9 +1795,7 @@ export function createHandler(options) {
               nextAction,
               author,
               user.role,
-              nextAction.type === "policy"
-                ? [...store.documents()].flatMap((item) => item.policies || [])
-                : undefined,
+              nextAction.type === "policy" ? [...store.savedPolicies()] : undefined,
             );
         if (doc.settings) {
           const linked = store.projectForReview(doc.id);
@@ -1662,7 +1803,12 @@ export function createHandler(options) {
           if (linked) doc.settings.projectId = linked.id;
           else delete doc.settings.projectId;
         }
-        save(doc);
+        // Persist invalidation with the edit: withdrawing it before the next
+        // explicit evaluation must not make an earlier decision or link live again.
+        if (doc.approvals?.length || ["approval", "signature"].includes(doc.lifecycle?.state)) {
+          await refreshApprovalRoute(doc, evaluateApprovals(doc, approvalInputs(doc)));
+        }
+        save(doc, ["import", "sample"].includes(nextAction.type) ? user : null);
         store.log(user, `${nextAction.type} · v${doc.revision}`, doc.id);
         if (nextAction.type === "run" || route === "/api/first-pass") {
           recordProvenance({
@@ -1689,10 +1835,36 @@ export function createHandler(options) {
     }
   }
   async function serve(req, res) {
+    res.setHeader("Cache-Control", "no-store");
+    res.setHeader("X-Content-Type-Options", "nosniff");
+    res.setHeader("Referrer-Policy", "no-referrer");
     try {
       const url = new URL(req.url, "http://localhost");
-      if (!storage || (!url.pathname.startsWith("/api/") && url.pathname !== "/mcp")) return await dispatch(req, res, url);
-      return await storage.transaction(() => dispatch(req, res, url, storage.tx));
+      check(/^(localhost|127\.0\.0\.1)(:\d+)?$/.test(req.headers.host), "Open on localhost", 403);
+      const route = url.pathname;
+      if (!route.startsWith("/api/") && route !== "/mcp") {
+        if (route !== "/word.html") res.setHeader("X-Frame-Options", "SAMEORIGIN");
+        const target = route === "/" ? "index.html" : route.slice(1);
+        if (!/^[\w.-]+\.(html|js|css|woff2?|png|svg|xml)$/.test(target) || !fs.existsSync(`dist/${target}`))
+          return res.writeHead(404).end();
+        res.setHeader("Content-Type", types[target.split(".").pop()]);
+        return fs.createReadStream(`dist/${target}`).pipe(res);
+      }
+      res.setHeader("Cross-Origin-Resource-Policy", "same-origin");
+      const origin = `${req.socket.encrypted ? "https" : "http"}://${req.headers.host}`;
+      check(!req.headers.origin || req.headers.origin === origin, "Open this workspace directly.", 403);
+      check(!req.headers["sec-fetch-site"] || req.headers["sec-fetch-site"] === "same-origin",
+        "Use this workspace directly.", 403);
+      if (req.method === "POST" && store.protectedMode && !["/api/login", "/api/logout"].includes(route)) {
+        // Avoid buffering an anonymous import. Re-check the full session
+        // against current account data under the lock after the upload.
+        check(store.sessions.has(store.token(req)), "Sign in to this workspace.", 401);
+      }
+      const body = req.method === "POST" ? await requestBody(req, route) : null;
+      if (!storage) return await dispatch(req, res, url, body);
+      return await storage.transaction(() => dispatch(req, res, url, body, storage.tx), {
+        lazyRuntime: true, ...requestCatalog(url),
+      });
     } catch (error) {
       if (res.headersSent) return res.end();
       res.removeHeader("Set-Cookie");

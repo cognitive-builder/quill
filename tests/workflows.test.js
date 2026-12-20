@@ -12,6 +12,7 @@ import {
   seedWorkflows,
   updateWorkflowSession,
 } from "../src/domain/workflows.js";
+import { seedBusinessUnits } from "../src/domain/vendors.js";
 
 test("business-day date math, CSV lookup, safe arithmetic, and Show-If conditions evaluate deterministically", () => {
   // 2026-07-04 is Saturday -> nextBusinessDay is Monday 2026-07-06
@@ -59,6 +60,11 @@ test("starter Mutual NDA workflow computes CSV venues, notice deadlines, entity 
   assert.equal(completed.revision, 2);
   assert.equal(completed.variables.signatoryCount, 2);
   assert.equal(completed.variables.primarySignatoryResolved.fullName, "Dana Lindqvist");
+  const partialSignatory = updateWorkflowSession(nda, completed, {
+    signatories: [{ fullName: "New signer" }],
+  });
+  assert.deepEqual(partialSignatory.missingVariables, ["signatories"]);
+  assert.equal(partialSignatory.variables.primarySignatoryResolved, undefined);
 
   // Push completed NDA session into Order Form workflow carrying matching variables
   const pushed = pushSessionToWorkflow(completed, orderForm);
@@ -67,4 +73,58 @@ test("starter Mutual NDA workflow computes CSV venues, notice deadlines, entity 
   assert.equal(pushed.variables.counterpartyName, "Halvorsen Analytics, Inc.");
   assert.equal(pushed.variables.effectiveDate, "2026-07-01");
   assert.equal(pushed.variables.signatories.length, 2);
+});
+
+test("continuations keep one identity, re-evaluate the selected unit and preserve repeated answers", () => {
+  const [, order, saas] = seedWorkflows();
+  const [ap, rai] = seedBusinessUnits();
+  const partial = createWorkflowSession(order, {
+    counterpartyName: "Test Vendor",
+    paperOrigin: "counterparty",
+    effectiveDate: "2026-06-01",
+    paymentDays: 0,
+    lineItems: [{ description: "Setup", amount: 40_000 }, { description: "Pilot", amount: "" }],
+    signatories: [{ fullName: "A", title: "VP" }, { fullName: "B", title: "GC" }],
+    externalReference: "CRM-123",
+  }, { id: "vendor & pilot", businessUnit: ap });
+  const url = "/?view=intake&workflow=wf-vendor-order&session=vendor%20%26%20pilot";
+  assert.equal(partial.continuationUrl, url);
+  assert.deepEqual(partial.missingVariables, ["lineItems"]);
+  assert.equal(pushSessionToWorkflow(partial, saas).variables.contractValueUsd, undefined);
+  const legacy = { ...partial, continuationUrl: url.replace("view=intake&", "") };
+  const updated = updateWorkflowSession(order, legacy, {
+    lineItems: [partial.variables.lineItems[0], { description: "Pilot", amount: 0 }],
+  }, { businessUnit: rai, expectedRevision: 1 });
+  assert.equal(updated.continuationUrl, url);
+  assert.equal(updated.id, partial.id);
+  assert.equal(updated.status, "ready");
+  assert.equal(updated.businessUnitId, rai.id);
+  assert.equal(updated.variables.businessUnitId, rai.id);
+  assert.equal(updated.variables.externalReference, "CRM-123");
+  assert.deepEqual(updated.variables.signatories, partial.variables.signatories);
+  assert.equal(updated.variables.contractValueUsd, 40_000);
+  assert.equal(updated.deflection.action, "proceed_self_serve");
+  assert.equal(updateWorkflowSession(order, updated).deflection.action, "proceed_self_serve");
+  assert.equal(pushSessionToWorkflow(updated, saas).variables.buDeflectionThresholdUsd, 35_000);
+  assert.throws(() => updateWorkflowSession(order, updated, {}, { expectedRevision: 1 }), { status: 409 });
+});
+
+test("incomplete, explicitly saved and copied high-value answers are not submissions", () => {
+  const [, , saas] = seedWorkflows();
+  const partial = createWorkflowSession(saas, { contractValueUsd: 300_000 });
+  assert.equal(partial.status, "in_progress");
+  const draft = updateWorkflowSession(saas, partial, {
+    counterpartyName: "Test Vendor",
+    effectiveDate: "2026-06-01",
+    includesRegulatedData: false,
+  }, { draft: true });
+  assert.equal(draft.status, "in_progress");
+  assert.deepEqual(draft.missingVariables, []);
+  const submitted = updateWorkflowSession(saas, draft);
+  assert.equal(submitted.status, "kicked_out");
+  const copied = pushSessionToWorkflow(submitted, saas);
+  assert.notEqual(copied.id, submitted.id);
+  assert.equal(copied.status, "in_progress");
+  assert.equal(copied.variables.includesRegulatedData, false);
+  assert.equal(copied.continuationUrl, `/?view=intake&workflow=${saas.id}&session=${copied.id}`);
 });

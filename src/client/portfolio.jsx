@@ -11,8 +11,11 @@ import {
   ArrowUpRight,
   ShieldCheck,
 } from "lucide-react";
-import { response, useDesk } from "./ui.jsx";
+import { PendingEdit, response, useDesk } from "./ui.jsx";
+import { taskRoute } from "./navigation.js";
+import { accountLabel, matterReference, riskBand, valueSourceLabel } from "./insights-data.js";
 import { riskLayout } from "./risk-layout.js";
+import EvidenceGroups from "./review-exceptions.jsx";
 import "./portfolio.css";
 
 const QUADRANT_META = {
@@ -22,23 +25,33 @@ const QUADRANT_META = {
   standard: { label: "Standard", pill: "ok", color: "#1f9d6c" },
 };
 
-function contractDetail({ title, matter, owner, docId }) {
-  return [matter !== title && matter, owner, docId !== title && docId].filter(Boolean).join(" · ");
+function contractDetail({ title, matter, owner, ownerUsername, docId }) {
+  return [matter !== title && matter, owner && accountLabel(owner, ownerUsername), docId !== title && docId].filter(Boolean).join(" · ");
 }
 
 function contractLabel(contract) {
   return [contract.title, contractDetail(contract)].filter(Boolean).join(" · ");
 }
 
+const usd = (n) => Number.isFinite(n) ? `$${n.toLocaleString("en-US")}` : "—";
+
+function RiskPill({ score }) {
+  const band = riskBand(score);
+  const tone = { high: "high", medium: "warning", low: "ok", unscored: "neutral" }[band];
+  return <span className={`clmPill ${tone}`}>{band === "unscored" ? "Unscored" : `${score}/100`}</span>;
+}
+
 function OpenContract({ contract }) {
-  const { openDoc } = useDesk();
+  const { openDoc, navigate } = useDesk();
   return (
     <button
       type="button"
       className="outline"
       style={{ padding: "4px 9px", fontSize: 12 }}
       aria-label={`Open ${contractLabel(contract)}`}
-      onClick={() => openDoc(contract.docId)}
+      onClick={() => contract.task
+        ? navigate(...taskRoute(contract.task, contract.docId, contract.sourceId))
+        : openDoc(contract.docId, contract.clauseId && contract.quote ? contract : undefined)}
     >
       Open <ArrowUpRight size={13} />
     </button>
@@ -53,7 +66,7 @@ function UrgentIssue({ issue }) {
       <div className="pfSummary">
         <strong>{contract.title}</strong>
         <div className="clmSub">{contract.summary}</div>
-        {issue.count > 1 && <div className="clmSub">{contractDetail(contract)}</div>}
+        <div className="clmSub" title={contract.docId}>{matterReference(contract)}</div>
         {contract.reason && (
           <details>
             <summary>Why this approval?</summary>
@@ -93,16 +106,19 @@ function MorningBrief({ urgent }) {
 }
 
 function CitationLinks({ citations = [] }) {
-  const contracts = new Map(citations.map((c) => [c.docId, c]));
-  return [...contracts.values()].map((contract) => (
-    <div className="clmFeedRow" key={contract.docId}>
-      <span>{contractLabel(contract)}</span>
+  return citations.map((contract) => (
+    <div className="clmFeedRow" key={[contract.docId, contract.clauseId, contract.start].join(":")}>
+      <div className="pfSummary">
+        <strong>{contractLabel(contract)}</strong>
+        <span className="clmSub">{contract.excerpt && "Excerpt · "}{contract.quote}</span>
+        {contract.pendingStatus && <PendingEdit status={contract.pendingStatus} />}
+      </div>
       <OpenContract contract={contract} />
     </div>
   ));
 }
 
-function RiskScatterPlot({ points = [], openDoc }) {
+function RiskScatterPlot({ points: contracts, openDoc }) {
   const [focused, setFocused] = useState(null);
   const [active, setActive] = useState(0);
   const [compact, setCompact] = useState(() => globalThis.innerWidth <= 720);
@@ -112,7 +128,10 @@ function RiskScatterPlot({ points = [], openDoc }) {
     phone.addEventListener("change", resize);
     return () => phone.removeEventListener("change", resize);
   }, []);
-  const { W, H, pad, innerW, innerH, maxVal, splitX, splitY, radius, markers } = riskLayout(points, compact);
+  const { W, H, pad, innerW, innerH, maxVal, splitX, splitY, radius, markers, points } = riskLayout(contracts, compact);
+  if (!points.length) {
+    return <div className="clmSub">No contracts have both a risk score and a value to plot.</div>;
+  }
   const maximum = maxVal.toLocaleString("en-US", {
     style: "currency", currency: "USD", notation: "compact", maximumFractionDigits: 2,
   });
@@ -166,8 +185,8 @@ function RiskScatterPlot({ points = [], openDoc }) {
         </g>
         <g>
           {points.map((pt, idx) => {
-            const meta = QUADRANT_META[pt.quadrant] || QUADRANT_META.standard;
-            const value = pt.contractValueUsd ? `$${pt.contractValueUsd.toLocaleString("en-US")}` : "Value unknown";
+            const meta = QUADRANT_META[pt.quadrant];
+            const value = `${valueSourceLabel(pt.contractValueSource)} ${usd(pt.contractValueUsd)}`;
             const label = `${contractLabel(pt)} · ${value} · Risk ${pt.overallRiskScore}/100`;
             const { cx, cy } = markers[idx];
             return (
@@ -179,7 +198,7 @@ function RiskScatterPlot({ points = [], openDoc }) {
                 cx={cx}
                 cy={cy}
                 r={radius}
-                fill={meta.color}
+                fill={meta?.color ?? "#abb8cf"}
                 fillOpacity="0.82"
                 stroke={focused === label ? "#142955" : "#fff"}
                 strokeWidth="1.5"
@@ -198,7 +217,10 @@ function RiskScatterPlot({ points = [], openDoc }) {
           })}
         </g>
       </svg>
-      <div className="clmSub">Risk score by contract value · Scale changes at $100K. Unknown values plot at $0. Lines connect offset dots to their exact values.</div>
+      <div className="clmSub">
+        {points.length} of {contracts.length} contracts have both a score and value. The table includes all contracts.
+        {" "}Scale changes at $100K. Lines connect offset dots to exact values.
+      </div>
       {focused && <div className="clmSub">{focused}</div>}
       <div className="clmScatterLegend">
         {Object.entries(QUADRANT_META).map(([k, m]) => (
@@ -418,8 +440,9 @@ export default function PortfolioPage() {
   const selectedTab = tabs.find(([key]) => key === route.tab) || tabs[0];
   const tab = selectedTab[0];
   const loading = { risk: !portfolio, matrix: !matrices, families: !families, memory: !memoryData }[tab];
-  const riskScore = portfolio?.riskMap.averageRiskScore;
-  const knownValues = portfolio?.riskMap.points.filter((p) => p.contractValueUsd > 0).length;
+  const map = portfolio?.riskMap;
+  const riskScore = map?.averageRiskScore;
+  const riskTone = { high: "rose", medium: "amber", low: "emerald", unscored: "" }[riskBand(riskScore)];
 
   return (
     <div className="clmWrap">
@@ -457,31 +480,27 @@ export default function PortfolioPage() {
                   external
                 </span>
               </div>
-              <div className={`clmKpi ${riskScore == null ? "" : riskScore >= 70 ? "rose" : riskScore >= 45 ? "amber" : "emerald"}`}>
+              <div className={`clmKpi ${riskTone}`}>
                 <small>Avg Risk Score</small>
                 <div className="kpiVal">{riskScore == null ? "—" : `${riskScore}/100`}</div>
-                <span className="kpiMeta">Across {portfolio.riskMap.totalContracts} contracts</span>
+                <span className="kpiMeta">{map.scoredCount} of {map.totalContracts} scored</span>
               </div>
               <div className="clmKpi">
                 <small>Portfolio Value</small>
-                <div className="kpiVal">
-                  {knownValues ? `$${portfolio.riskMap.totalPortfolioValueUsd.toLocaleString("en-US")}` : "—"}
-                </div>
-                <span className="kpiMeta">Value detected for {knownValues} of {portfolio.riskMap.totalContracts}</span>
+                <div className="kpiVal">{usd(map.totalPortfolioValueUsd)}</div>
+                <span className="kpiMeta">{map.valuedCount} of {map.totalContracts} valued · {map.inferredValueCount} inferred</span>
               </div>
-              <div className="clmKpi amber">
+              <div className={`clmKpi ${map.estimatedExposureCount ? "amber" : ""}`}>
                 <small>Estimated Exposure</small>
-                <div className="kpiVal">
-                  {knownValues ? `$${portfolio.riskMap.totalEstimatedExposureUsd.toLocaleString("en-US")}` : "—"}
-                </div>
-                <span className="kpiMeta">Only contracts with known value</span>
+                <div className="kpiVal">{usd(map.totalEstimatedExposureUsd)}</div>
+                <span className="kpiMeta">{map.estimatedExposureCount} of {map.totalContracts} estimated · excludes uncapped liability</span>
               </div>
             </div>
 
             <div className="clmCard tinted">
               <div className="clmCardHead">
                 <strong>Horizon Morning Brief</strong>
-                <span className={`clmPill ${portfolio.horizon.urgent.length ? "high" : "ok"}`}>
+                <span className={`clmPill ${portfolio.horizon.urgent.length ? "high" : "neutral"}`}>
                   {portfolio.horizon.urgent.length} urgent
                 </span>
               </div>
@@ -492,7 +511,9 @@ export default function PortfolioPage() {
             <div className="clmCard">
               <div className="clmCardHead">
                 <strong>Portfolio Risk Map</strong>
-                <span className="clmSub">Select a dot or use the arrow keys, then Enter to open.</span>
+                {map.points.some((p) => p.quadrant) && (
+                  <span className="clmSub">Select a dot or use the arrow keys, then Enter to open.</span>
+                )}
               </div>
               <RiskScatterPlot points={portfolio.riskMap.points} openDoc={openDoc} />
               <div className="clmTableWrap pfTable pfRiskTable">
@@ -509,7 +530,7 @@ export default function PortfolioPage() {
                   </thead>
                   <tbody>
                     {portfolio.riskMap.points.map((pt) => {
-                      const qm = QUADRANT_META[pt.quadrant] || QUADRANT_META.standard;
+                      const qm = QUADRANT_META[pt.quadrant];
                       return (
                         <tr key={pt.docId}>
                           <td>
@@ -519,14 +540,16 @@ export default function PortfolioPage() {
                           <td data-label="State">
                             <span className="clmPill neutral">{pt.lifecycleState}</span>
                           </td>
-                          <td className="num" data-label="Value">{pt.contractValueUsd ? `$${pt.contractValueUsd.toLocaleString("en-US")}` : "—"}</td>
+                          <td className="num" data-label="Value">
+                            {usd(pt.contractValueUsd)}
+                            <div className="clmSub">{valueSourceLabel(pt.contractValueSource) || "Unknown"}</div>
+                          </td>
                           <td className="num" data-label="Risk">
-                            <span className={`clmPill ${pt.overallRiskScore >= 65 ? "high" : pt.overallRiskScore >= 45 ? "warning" : "ok"}`}>
-                              {pt.overallRiskScore}/100
-                            </span>
+                            <RiskPill score={pt.overallRiskScore} />
+                            {pt.uncapped && <div className="clmSub">Unlimited liability wording</div>}
                           </td>
                           <td data-label="Quadrant">
-                            <span className={`clmPill ${qm.pill}`}>{qm.label}</span>
+                            <span className={`clmPill ${qm?.pill || "neutral"}`}>{qm?.label || "Not plotted"}</span>
                           </td>
                           <td className="num">
                             <OpenContract contract={pt} />
@@ -610,6 +633,7 @@ export default function PortfolioPage() {
                           return (
                             <td key={col.id} data-label={col.label} title={cell?.citation?.quote ? `Citation: "${cell.citation.quote}"` : ""}>
                               <div style={{ fontWeight: 500, marginBottom: 4 }}>{val}</div>
+                              {cell?.contractValueSource && <div className="clmSub">{valueSourceLabel(cell.contractValueSource)}</div>}
                               <div style={{ display: "flex", alignItems: "center", gap: 6 }}>
                                 <span
                                   className={`clmPill ${
@@ -818,12 +842,16 @@ export default function PortfolioPage() {
                     <span className="clmPill neutral">
                       Steps: {copilotRes.stepsUsed}/{copilotRes.stepBudget}
                     </span>
-                    <span className="clmPill ok">Verified citations: {copilotRes.citations?.length || 0}</span>
+                    <span className="clmPill ok">
+                      Verified citations: {copilotRes.citations.length + (copilotRes.exceptions?.oppositeCitations?.length || 0)}
+                    </span>
                     <span className={`clmPill ${copilotRes.leakBlocked ? "high" : "ok"}`}>
                       Leak guard: {copilotRes.leakBlocked ? "Blocked" : "Clean"}
                     </span>
                   </div>
-                  <CitationLinks citations={copilotRes.citations} />
+                  <EvidenceGroups coverage={copilotRes.exceptions} matches={copilotRes.citations}>
+                    {(rows) => <CitationLinks citations={rows} />}
+                  </EvidenceGroups>
                   {copilotRes.trace?.length > 0 && (
                     <div className="traceList">
                       {copilotRes.trace.map((t) => (
@@ -862,7 +890,7 @@ export default function PortfolioPage() {
                       <div className="clmFeedRow" key={r.docId}>
                         <div style={{ minWidth: 0 }}>
                           <strong>{r.title}</strong>{" "}
-                          <span className="clmPill neutral">Risk {r.overallRiskScore}/100</span>
+                          Risk <RiskPill score={r.overallRiskScore} />
                           <div className="clmSub">{contractDetail(r)}</div>
                           <div className="clmSub" style={{ marginTop: 2 }}>
                             {r.citation?.quote || "—"}
@@ -884,14 +912,16 @@ export default function PortfolioPage() {
                     aria-label="Ask a portfolio question"
                     value={qaQ}
                     onChange={(e) => setQaQ(e.target.value)}
-                    placeholder="Which contracts auto-renew or specify Delaware law?"
+                    placeholder="Which contracts renew automatically?"
                   />
                   <button className="outline" disabled={busy || !qaQ.trim()}>Ask Portfolio</button>
                 </div>
                 {qaRes && (
                   <div className="clmScrollFeed" style={{ whiteSpace: "pre-wrap", fontSize: 12.5 }}>
                     {qaRes.answer}
-                    <CitationLinks citations={qaRes.citations} />
+                    <EvidenceGroups coverage={qaRes} matches={qaRes.citations}>
+                      {(rows) => <CitationLinks citations={rows} />}
+                    </EvidenceGroups>
                   </div>
                 )}
               </form>

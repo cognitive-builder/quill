@@ -47,7 +47,7 @@ function Credentials({ create }) {
           maxLength={256}
           autoComplete={create ? "new-password" : "current-password"}
         />
-        {create && <small>At least 12 characters. Share privately with the account holder.</small>}
+        <small>12–256 characters.{create && " Share privately with the account holder."}</small>
       </label>
     </>
   );
@@ -156,7 +156,7 @@ function Settings({ session, close, signOut }) {
                 <p>
                   {session.role === "viewer"
                     ? "You can inspect reviews but cannot change them."
-                    : "Review and edit documents, manage rounds and request approvals. Only owners can approve, save policy or rename matters."}
+                    : "Edit documents, manage rounds and decide approvals assigned to your account. Only owners can approve escalated edits, save policy or rename matters."}
                 </p>
                 <small>
                   {info.days
@@ -168,8 +168,8 @@ function Settings({ session, close, signOut }) {
             {info && owner && tab === "People" && (
               <>
                 <p>
-                  Viewers read. Reviewers can also edit and decide changes. Owners can approve, manage policy,
-                  grant access and delete reviews.
+                  Viewers read. Reviewers and owners can edit and act on assigned work. Owners also manage
+                  assignments, policy and access. Removing edit access clears that account’s assignments.
                 </p>
                 <div className="access-list">
                   {info.users.map(({ username, name, role }) => (
@@ -265,13 +265,13 @@ function Settings({ session, close, signOut }) {
                 </form>
                 <h3>Delete a review</h3>
                 <div className="access-list">
-                  {documents.map(({ id, title, createdAt }) => (
+                  {documents.map(({ id, title, versionAt, createdAt }) => (
                     <div className="line" key={id}>
                       <div>
                         {title}
                         <br />
                         <small>
-                          Edited {new Date(createdAt).toLocaleString()} · {id.slice(0, 8)}
+                          Edited {new Date(versionAt || createdAt).toLocaleString()} · {id.slice(0, 8)}
                         </small>
                       </div>
                       <button

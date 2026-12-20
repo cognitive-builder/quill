@@ -2,13 +2,17 @@ import { useMemo, useRef, useState, useLayoutEffect } from "react";
 import { ArrowUpRight, Check, FileOutput, Flag, Pencil, Plus, ScanText, Upload } from "lucide-react";
 import { focusedDiff, readDocx } from "../domain/docx.js";
 import { issueListText } from "../domain/redlines.js";
-import { Modal, useDesk, shortTime } from "./ui.jsx";
+import { isHiddenReturnIssue, isResolvedReturnIssue } from "../domain/rounds.js";
+import { Modal, useDesk, shortTime, word } from "./ui.jsx";
 import "./rounds.css";
 
 const modes = { redline: "Redline", clean: "Clean", original: "Original" };
 const outcomes = { accept: "Accepted", counter: "Countered", escalate: "Escalated" };
 const status = (issue) => issue.decisions.at(-1)?.decision;
 const preferred = (p) => p?.pending?.after ?? p?.text ?? "";
+// The summary always shows full filenames. Keep the pickers distinguishable
+// even on narrow screens when a vendor repeatedly returns the same file.
+const compactName = (name) => (name.length > 21 ? `${name.slice(0, 20)}…` : name);
 
 // Simulate both silent edits and one explicit revision on a copy of the
 // actual sent text. No new document or downloads required.
@@ -250,6 +254,12 @@ function Inspector({ round, result, issue, canEdit, busy, submit }) {
   const [reason, explain] = useState("");
   const decision = status(issue);
   const id = issue.decisions.at(-1)?.clauseId || sent?.id;
+  const anchored = id && doc.clauses.some((p) => p.id === id);
+  useLayoutEffect(() => {
+    // Align the outline and manuscript without moving keyboard focus out of
+    // the dialog, changing the review tab or navigating a connected Word doc.
+    if (!word && anchored) focus(id, { panel: false });
+  }, [doc.id, id, anchored]);
   const prior = useMemo(() => {
     const past = [];
     if (!id) return past;
@@ -285,7 +295,7 @@ function Inspector({ round, result, issue, canEdit, busy, submit }) {
     <div className="roundInspector">
       <div className="line">
         <b>{issue.tags.join(" · ")}</b>
-        {id && doc.clauses.some((p) => p.id === id) && (
+        {anchored && (
           <button
             className="blueText"
             onClick={() => {
@@ -299,8 +309,17 @@ function Inspector({ round, result, issue, canEdit, busy, submit }) {
           </button>
         )}
       </div>
-      {issue.details.length > 0 && <b className="roundDelta">{issue.details.join(" · ")}</b>}
-      {recommendationOf(doc, issue) && (
+      {issue.details.length > 0 && (
+        <div className="roundDelta">
+          {issue.details.map((detail) => (
+            <b key={detail}>{detail}</b>
+          ))}
+        </div>
+      )}
+      {isResolvedReturnIssue(issue) && (
+        <small>{outcomes[decision]} · This decision is recorded. See Current draft for the result.</small>
+      )}
+      {!isResolvedReturnIssue(issue) && recommendationOf(doc, issue) && (
         <div className="info">
           <b>
             {recommendationOf(doc, issue).recommendation
@@ -409,26 +428,56 @@ function Inspector({ round, result, issue, canEdit, busy, submit }) {
   );
 }
 
-function ReviewReturn({ result, round, ...actions }) {
-  const [selected, select] = useState(null);
+function ReviewReturn({ result, round, initialIssue, ...actions }) {
+  const { navigate, route, doc } = useDesk();
+  const [selected, setSelected] = useState(initialIssue);
+  const select = (id) => {
+    setSelected(id);
+    if (route.panel === "rounds" && result === doc.rounds.at(-1)?.returns.at(-1)) {
+      navigate("review", { id: doc.id, panel: "rounds", issue: id }, { replace: true, keepDialog: true });
+    }
+  };
   const issue = result.issues.find((i) => i.id === selected) || result.issues[0];
   const { issues } = result;
+  if (selected && issue?.id !== selected)
+    return (
+      <div className="roundAlert" role="status">
+        This change is not in the current return. A newer draft may have replaced it.
+        <button type="button" onClick={() => select(null)}>
+          View current changes
+        </button>
+      </div>
+    );
   if (!issue)
     return <div className="info">No paragraph text differences found. Formatting isn’t compared.</div>;
+  const open = issues.filter((item) => !isResolvedReturnIssue(item));
+  const hidden = open.filter(isHiddenReturnIssue).length;
   return (
     <>
-      <div className="line">
+      <div className="line roundCounts">
         <b>
-          {issues.length} issues · {issues.filter((i) => !status(i)).length} open ·{" "}
-          {issues.filter((i) => status(i) === "escalate").length} escalated
+          {hidden} unresolved hidden · {open.length - hidden} unresolved tracked
         </b>
         <small>
-          {issues.filter((i) => i.tracking === "Untracked").length} untracked ·{" "}
-          {issues.filter((i) => i.tracking === "Tracked").length} tracked ·{" "}
-          {issues.filter((i) => i.tracking === "Mixed").length} mixed
+          {issues.length} total · {issues.filter((i) => status(i) === "accept").length} accepted ·{" "}
+          {issues.filter((i) => status(i) === "counter").length} countered
+          {open.some((i) => status(i) === "escalate") && " · Escalations remain open"}
         </small>
       </div>
       <div className="roundReview">
+        <select
+          className="roundPicker"
+          aria-label="Returned issue"
+          value={issue.id}
+          onChange={(event) => select(event.target.value)}
+        >
+          {issues.map((i, index) => (
+            <option key={i.id} value={i.id}>
+              {index + 1} of {issues.length} · {i.source < 0 ? "New" : `¶ ${i.source + 1}`} · {i.tracking} ·{" "}
+              {outcomes[status(i)] || "Open"}
+            </option>
+          ))}
+        </select>
         <div className="roundList" aria-label="Returned issues">
           {issues.map((i) => (
             <button key={i.id} aria-pressed={issue.id === i.id} onClick={() => select(i.id)}>
@@ -480,7 +529,7 @@ function RoundHistory({ round, result }) {
 }
 
 export default function Rounds() {
-  const { doc, send, role, show } = useDesk();
+  const { doc, send, role, show, route } = useDesk();
   const input = useRef(null);
   const [busy, lock] = useState(false),
     [error, warn] = useState("");
@@ -538,110 +587,124 @@ export default function Rounds() {
           )
         ) : (
           <>
-            <div className="line">
-              <select
-                aria-label="Sent round"
-                value={round.id}
-                onChange={(e) => {
-                  choose(e.target.value);
-                  pick("");
-                  warn("");
-                }}
-              >
-                {[...rounds].reverse().map((r) => (
-                  <option value={r.id} key={r.id}>
-                    Sent: {r.name} · {modes[r.mode]} · v{r.revision} · {r.author} · {shortTime(r.createdAt)}
-                  </option>
-                ))}
-              </select>
-              {result && (
+            <details
+              className="roundTools"
+              key={result?.id || "sent"}
+              open={!result || !matchMedia("(max-width: 720px)").matches}
+            >
+              <summary>
+                {round.name}
+                {result && ` → ${result.name}`} · Files and tools
+              </summary>
+              <div className="line">
                 <select
-                  aria-label="Returned document"
-                  value={result.id}
+                  aria-label="Sent round"
+                  value={round.id}
                   onChange={(e) => {
-                    pick(e.target.value);
+                    choose(e.target.value);
+                    pick("");
                     warn("");
                   }}
                 >
-                  {[...round.returns].reverse().map((r) => (
-                    <option key={r.id} value={r.id}>
-                      Returned: {r.name} · {shortTime(r.createdAt)}
+                  {[...rounds].reverse().map((r, i) => (
+                    <option value={r.id} key={r.id}>
+                      Sent {rounds.length - i} · {compactName(r.name)}
                     </option>
                   ))}
                 </select>
-              )}
-              {role !== "viewer" && (
-                <>
-                  <button className="outline" onClick={() => add(true)}>
-                    <Plus />
-                    New round
-                  </button>
-                  <button className="blueText" onClick={() => show({ type: "export" })}>
-                    <FileOutput />
-                    Export
-                  </button>
-                </>
-              )}
-            </div>
-            {!latest && <small>Archived round</small>}
-            {latest && role !== "viewer" && (
-              <div className="row">
-                <button disabled={busy} className="primary" onClick={() => input.current.click()}>
-                  <Upload />
-                  Upload returned DOCX
-                </button>
-                <input ref={input} type="file" hidden accept=".docx" onChange={upload} />
-                <button
-                  disabled={busy}
-                  className="outline"
-                  onClick={() =>
-                    submit({
-                      type: "return",
-                      roundId: round.id,
-                      name: "Demo return",
-                      demo: true,
-                      doc: demoReturn(round.sent),
-                    })
-                  }
-                >
-                  Try demo return
-                </button>
                 {result && (
-                  <small>{result.demo && "Simulated return. "}New returns archive earlier reviews.</small>
+                  <select
+                    aria-label="Returned document"
+                    value={result.id}
+                    onChange={(e) => {
+                      pick(e.target.value);
+                      warn("");
+                    }}
+                  >
+                    {[...round.returns].reverse().map((r, i) => (
+                      <option key={r.id} value={r.id}>
+                        Reply {round.returns.length - i} · {compactName(r.name)}
+                      </option>
+                    ))}
+                  </select>
                 )}
-              </div>
-            )}
-            {result && (
-              <div className="row">
-                <button
-                  disabled={busy || role === "viewer"}
-                  className="outline"
-                  onClick={() => submit({ type: "redlines", source: "return" })}
-                >
-                  <ScanText />
-                  Summarize redlines
-                </button>
-                {doc.redlineReview?.source === "return" && (
+                {role !== "viewer" && (
                   <>
-                    <small>{doc.redlineReview.summary}</small>
-                    <button
-                      className="blueText"
-                      onClick={() => {
-                        const blob = new Blob([issueListText(doc.redlineReview)], { type: "text/plain" });
-                        const href = URL.createObjectURL(blob);
-                        const link = document.createElement("a");
-                        link.href = href;
-                        link.download = "quill-redline-summary.txt";
-                        link.click();
-                        URL.revokeObjectURL(href);
-                      }}
-                    >
-                      Export issue list
+                    <button className="outline" onClick={() => add(true)}>
+                      <Plus />
+                      New round
+                    </button>
+                    <button className="blueText" onClick={() => show({ type: "export" })}>
+                      <FileOutput />
+                      Export
                     </button>
                   </>
                 )}
               </div>
-            )}
+              <small>
+                {modes[round.mode]} · v{round.revision} · {round.author} · {shortTime(round.createdAt)}
+                {result && ` · Returned ${shortTime(result.createdAt)}`}
+              </small>
+              {!latest && <small>Archived round</small>}
+              {latest && role !== "viewer" && (
+                <div className="row">
+                  <button disabled={busy} className="primary" onClick={() => input.current.click()}>
+                    <Upload />
+                    Upload returned DOCX
+                  </button>
+                  <input ref={input} type="file" hidden accept=".docx" onChange={upload} />
+                  <button
+                    disabled={busy}
+                    className="outline"
+                    onClick={() =>
+                      submit({
+                        type: "return",
+                        roundId: round.id,
+                        name: "Demo return",
+                        demo: true,
+                        doc: demoReturn(round.sent),
+                      })
+                    }
+                  >
+                    Try demo return
+                  </button>
+                  {result && (
+                    <small>{result.demo && "Simulated return. "}New returns archive earlier reviews.</small>
+                  )}
+                </div>
+              )}
+              {result && (
+                <div className="row">
+                  <button
+                    disabled={busy || role === "viewer"}
+                    className="outline"
+                    onClick={() => submit({ type: "redlines", source: "return" })}
+                  >
+                    <ScanText />
+                    Summarize redlines
+                  </button>
+                  {doc.redlineReview?.source === "return" && (
+                    <>
+                      <small>{doc.redlineReview.summary}</small>
+                      <button
+                        className="blueText"
+                        onClick={() => {
+                          const blob = new Blob([issueListText(doc.redlineReview)], { type: "text/plain" });
+                          const href = URL.createObjectURL(blob);
+                          const link = document.createElement("a");
+                          link.href = href;
+                          link.download = "quill-redline-summary.txt";
+                          link.click();
+                          URL.revokeObjectURL(href);
+                        }}
+                      >
+                        Export issue list
+                      </button>
+                    </>
+                  )}
+                </div>
+              )}
+            </details>
             {result ? (
               <>
                 {result.warnings?.map((w) => (
@@ -652,7 +715,11 @@ export default function Rounds() {
                 {!canEdit && (
                   <small>Read only · Decisions are available to editors on the latest return.</small>
                 )}
-                <ReviewReturn key={result.id} {...{ result, round, canEdit, busy, submit }} />
+                <ReviewReturn
+                  key={result.id}
+                  initialIssue={!roundId && !returnId ? route.issue : null}
+                  {...{ result, round, canEdit, busy, submit }}
+                />
                 {canEdit && (
                   <button className="outline" onClick={() => show({ type: "settings" })}>
                     Review changed clauses

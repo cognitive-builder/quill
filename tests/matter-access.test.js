@@ -240,6 +240,8 @@ for (const catalog of [false, true]) {
         { owner: "sue", turns: [{ docId: "shared" }] },
         { owner: "sue", turns: [{ docId: "sample", contextDocIds: ["restricted"] }] },
         { owner: "sue", turns: [{ docId: "sample", evidence: [{ docId: "restricted" }] }] },
+        { owner: "sue", turns: [{ docId: "sample", coverage: { oppositeCitations: [{ docId: "restricted" }] } }] },
+        { owner: "sue", turns: [{ docId: "sample", coverage: { reviewNeeded: [{ docId: "restricted" }] } }] },
         { owner: "ted", turns: [{ docId: "shared" }] },
       ],
     };

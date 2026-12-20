@@ -7,9 +7,11 @@ const instant = (s) =>
 
 // The trigger time and source, not a mutable title, assignee or review
 // revision, identify an occurrence. Never persist the display fields.
-function reminders(tenantId, store, documents = store.documents()) {
+function reminders(tenantId, store, documents = visibleDocuments(store), recipient = null) {
   const titles = new Map();
   const jobs = new Map();
+  const addressed = (username) => !store.protectedMode ||
+    (Boolean(username) && (!recipient || recipient.username === username));
   function add(kind, docId, sourceId, label, dueAt, fireAt) {
     if (!sourceId || !fireAt) return;
     const id = key(tenantId, kind, docId, sourceId, fireAt);
@@ -18,7 +20,7 @@ function reminders(tenantId, store, documents = store.documents()) {
   for (const doc of documents) {
     titles.set(doc.id, doc.title);
     for (const step of doc.approvals || []) {
-      if (step.status !== "pending") continue;
+      if (step.status !== "pending" || !addressed(step.assigneeUsername)) continue;
       const label = step.approverLabel || "Approval";
       const due = instant(step.slaDueAt);
       add("approval", doc.id, step.id, label, due, due);
@@ -26,7 +28,7 @@ function reminders(tenantId, store, documents = store.documents()) {
     }
   }
   for (const item of store.readCollection("obligations", [])) {
-    if (!titles.has(item.docId) || !["open", "in_progress"].includes(item.status)) continue;
+    if (!titles.has(item.docId) || !addressed(item.ownerUsername) || !["open", "in_progress"].includes(item.status)) continue;
     const due = instant(item.dueDate);
     const label = item.category?.replaceAll("_", " ") || "Obligation";
     add("obligation", item.docId, item.id, label, due, instant(item.alertAt) || due);
@@ -46,9 +48,10 @@ export async function processNotifications(client, tenantId, store, now = new Da
        SELECT $1, w.job_id, w.contract_id, w.fire_at FROM wanted w
        WHERE NOT EXISTS (
          SELECT 1 FROM quill_notification_jobs j
-         WHERE j.tenant_id = $1 AND j.job_id = w.job_id AND j.cancelled_at IS NULL
+         WHERE j.tenant_id = $1 AND j.job_id = w.job_id AND j.contract_id = w.contract_id
+           AND j.cancelled_at IS NULL
        )
-       ON CONFLICT (tenant_id, job_id) DO UPDATE SET cancelled_at = NULL
+       ON CONFLICT (tenant_id, job_id) DO UPDATE SET cancelled_at = NULL, contract_id = EXCLUDED.contract_id
      )
      UPDATE quill_notification_jobs j SET cancelled_at = $5
      WHERE tenant_id = $1 AND cancelled_at IS NULL
@@ -63,10 +66,11 @@ export async function processNotifications(client, tenantId, store, now = new Da
   return { delivered: result.rowCount };
 }
 
-// PostgreSQL stores document bodies separately. Avoid opening the whole
-// portfolio on each bell refresh and check access before loading each body.
+// Neither the worker nor a bell refresh needs clause or version bodies.
 function* visibleDocuments(store, ids) {
-  if (ids && store.load) {
+  if (store.reminderSources) {
+    yield* store.reminderSources(ids);
+  } else if (ids && store.load) {
     for (const id of ids) if (store.has(id)) yield store.load(id);
   } else {
     for (const doc of store.documents()) if (store.has(doc.id)) yield doc;
@@ -83,13 +87,14 @@ export async function inbox(client, tenantId, store, actor, body = null) {
       `SELECT j.job_id, j.contract_id, r.read_at FROM quill_notification_jobs j
        LEFT JOIN quill_notification_reads r
          ON r.tenant_id = j.tenant_id AND r.job_id = j.job_id AND r.user_id = $2
-       WHERE j.tenant_id = $1 AND j.cancelled_at IS NULL AND j.delivered_at IS NOT NULL`,
+       WHERE j.tenant_id = $1 AND j.contract_id IS NOT NULL
+         AND j.cancelled_at IS NULL AND j.delivered_at IS NOT NULL`,
       [tenantId, userId],
     );
     ids = new Set(rows.map((row) => row.contract_id));
     for (const row of rows) delivered.set(row.job_id, Boolean(row.read_at));
   }
-  const jobs = reminders(tenantId, store, visibleDocuments(store, ids));
+  const jobs = reminders(tenantId, store, visibleDocuments(store, ids), actor);
   let receipts;
   if (!client) {
     // Disk demos have no worker. Derive due items on demand, storing only receipts.

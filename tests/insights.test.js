@@ -1,9 +1,9 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import { buildApproverBoard } from "../src/domain/approvals.js";
-import { buildPortfolioRiskMap } from "../src/domain/portfolio.js";
+import { buildHorizonBrief, buildPortfolioRiskMap } from "../src/domain/portfolio.js";
 import {
-  assignedTo, matches, playbookStats, records, riskBand, sortDocs, workItems,
+  assignedTo, homePriorities, matches, playbookStats, records, riskBand, sortDocs, workItems,
 } from "../src/client/insights-data.js";
 
 const points = [
@@ -27,6 +27,25 @@ test("portfolio and repository share bounds and preserve unassigned and missing-
   assert.deepEqual(ids({ bu: "unassigned", stage: "draft", focus: "walkaway" }), ["c"]);
   assert.deepEqual(sortDocs(docs, "value", "asc").map((d) => d.docId), ["c", "a", "b"]);
   assert.deepEqual(sortDocs(docs, "value", "desc").map((d) => d.docId), ["a", "c", "b"]);
+});
+
+test("an imported fee is labeled separately from entered value; unassessed is not low", () => {
+  const map = buildPortfolioRiskMap([
+    { id: "unknown", clauses: [{ id: "p", text: "Insurance requirement: $5,000,000." }] },
+    { id: "fee", clauses: [{ id: "p", text: "Fees are $50,000. Provider assumes unlimited liability." }] },
+    { id: "entered", dealVariables: { contractValueUsd: 110_000 }, rules: [{ outcome: "Passed" }] },
+  ]);
+  const docs = records(map.points, [], []);
+  const ids = (filters) => docs.filter((d) => matches(d, filters)).map((d) => d.docId);
+  assert.deepEqual(ids({ value: "known" }), ["fee", "entered"]);
+  assert.deepEqual(ids({ value: "inferred", risk: "high" }), ["fee"]);
+  assert.deepEqual(ids({ value: "metadata", risk: "low" }), ["entered"]);
+  assert.deepEqual(ids({ value: "unknown", risk: "unscored" }), ["unknown"]);
+  assert.deepEqual(ids({ risk: "low" }), ["entered"]);
+  for (const direction of ["asc", "desc"]) {
+    assert.equal(sortDocs(docs, "overallRiskScore", direction).at(-1).docId, "unknown");
+  }
+  assert.match(workItems(docs)[0].title, /unlimited liability/i);
 });
 
 test("a role filter and a status filter must match the same approval, and only actionable steps enter My Work", () => {
@@ -63,6 +82,62 @@ test("My Work uses each approval's own assignee and SLA even when roles are shar
   const [other] = assignedTo(tasks, "Maya");
   assert.equal(other.id, "a1");
   assert.equal(other.soon, true);
+});
+
+test("protected queues separate the same display name, including legacy unbound items", () => {
+  const contracts = [
+    { id: "a", title: "Storage", owner: "Alex", ownerUsername: "alex.one",
+      approvals: [{ id: "step", approverRole: "legal", status: "pending", assignee: "Alex", assigneeUsername: "alex.two" }] },
+    { id: "b", title: "Archive", owner: "Alex", ownerUsername: "alex.two" },
+    { id: "old", title: "Old", owner: "Alex" },
+  ];
+  const docs = records(buildPortfolioRiskMap(contracts).points, buildApproverBoard(contracts), [
+    { docId: "a", category: "payment", id: "invoice", status: "open", owner: "Alex", ownerUsername: "alex.one" },
+  ]);
+  const tasks = workItems(docs);
+  const mine = (username) => assignedTo(tasks, "Alex", username).map((item) => item.id).sort();
+  assert.deepEqual(mine("alex.one"), ["a", "invoice"]);
+  assert.deepEqual(mine("alex.two"), ["b", "step"]);
+  assert.deepEqual(mine(null), []);
+  assert.deepEqual(mine("alex"), []);
+  assert.ok(assignedTo(tasks, "Alex", "alex.two").every((item) => item.owner === "Alex · @alex.two"));
+  for (const user of ["alex.one", "alex.two", "alex", null]) {
+    assert.deepEqual(homePriorities(tasks, "Alex", user), assignedTo(tasks, "Alex", user));
+  }
+});
+
+test("Home and My Work prioritize unannounced changes even when the same matter has overdue approvals", () => {
+  const docs = records([
+    { docId: "mine", title: "My review", owner: "Alex", lifecycleState: "draft" },
+    { docId: "first", title: "MSA", owner: "Ruth", hiddenRedlineCount: 1, hiddenIssueId: "i1" },
+    { docId: "second", title: "NDA", owner: "Ruth", hiddenRedlineCount: 1, hiddenIssueId: "i2" },
+  ], [{ approverRole: "legal", assignee: "Alex", items: [
+    { reviewId: "first", stepId: "a", status: "pending", overdue: true },
+    { reviewId: "mine", stepId: "b", status: "pending", overdue: true },
+  ] }], []);
+  const items = workItems(docs, "2026-12-20");
+  const home = homePriorities(items, "Alex");
+  assert.deepEqual(home.map((entry) => entry.id), ["first", "second", "b"]);
+  assert.deepEqual(items.slice(0, 2), home.slice(0, 2));
+  assert.deepEqual(home[0].target, ["review", { id: "first", panel: "rounds", issue: "i1" }]);
+  assert.equal(home[2].target[1].stepId, "b");
+  assert.equal(items.find((entry) => entry.id === "a").target[1].stepId, "a");
+});
+
+test("important returns have the same order across owners, My Work and the brief", () => {
+  const returned = (id, count, owner) => ({
+    id, title: id, owner,
+    rounds: [{ returns: [{ issues: Array.from({ length: count }, (_, i) => ({
+      id: `${id}-${i}`, tracking: i ? "Untracked" : "Mixed",
+      decisions: i ? [{ decision: "escalate" }] : [],
+    })) }] }],
+  });
+  const docs = [returned("B", 1, "Alex"), returned("C", 2, "Ruth"), returned("A", 1, "Ruth")];
+  const tasks = workItems(records(buildPortfolioRiskMap(docs).points, [], []));
+  const expected = ["C", "A", "B"];
+  assert.deepEqual(tasks.map((t) => t.id), expected);
+  assert.deepEqual(buildHorizonBrief(docs).urgent.map((t) => t.docId), expected);
+  assert.deepEqual(homePriorities(tasks, "Alex").map((t) => t.id), expected);
 });
 
 test("renewal months use renewal dates while work uses notice deadlines, excluding closed or orphan items", () => {

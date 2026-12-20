@@ -51,7 +51,7 @@ function fixture({ protectedMode = true, enabled = false } = {}) {
       store, actor, body, provider: fakeProvider(), authorize: () => actor,
       rememberUsage: (...args) => usage.push(args), ...options,
     });
-  return { store, call, a, b, denied, file, project, usage };
+  return { store, call, a, b, docs, denied, file, project, usage };
 }
 
 test("local history follows up using current accepted text, orders by last activity and deletes one thread", async () => {
@@ -79,7 +79,7 @@ test("local history follows up using current accepted text, orders by last activ
   await assert.rejects(call({ ...ask, threadId: first.id }), { status: 404 });
 });
 
-test("local cap answers quote the accepted sentence, retaining exceptions in the full source", async () => {
+test("local cap answers retain exceptions in the answer as well as the underlying source", async () => {
   const { a, call } = fixture();
   const paragraph = a.clauses.find((c) => c.id === "p6");
   const sentence = "Total liability shall not exceed the preceding three (3) months of fees.";
@@ -89,7 +89,7 @@ test("local cap answers quote the accepted sentence, retaining exceptions in the
     after: paragraph.text.replace("three (3)", "twelve (12)"),
   }];
   const turn = latest(await call(ask));
-  assert.equal(turn.message, `Liability cap (accepted text): “${sentence}” Check the cited paragraph for exceptions.`);
+  assert.equal(turn.message, `Accepted text: “${paragraph.text}”`);
   assert.equal(turn.evidence[0].quote, paragraph.text);
   assert.doesNotMatch(JSON.stringify(await call()), /twelve \(12\)/);
   const exceptions = latest(await call({ ...ask, question: "What exceptions to liability apply?" }));
@@ -150,7 +150,7 @@ test("clause selections are validated and only the selected accepted text reache
     ...selection, docId: "a", title: a.title, heading: "6. Limitation of Liability",
     paragraph: a.clauses.findIndex((item) => item.id === "p6") + 1,
   }]);
-  assert.deepEqual(usage, [[alice, "AI Ask Quill", "a", "ask-quill-v1"]]);
+  assert.deepEqual(usage, [[alice, "AI Ask Quill", "a", "ask-quill-v2"]]);
   assert.deepEqual(a, before);
 });
 
@@ -216,14 +216,136 @@ test("portfolio spans resolve repeated clause IDs, exclude inaccessible document
   assert.equal((await call()).threads.length, 1);
 });
 
-test("an uncited portfolio input is still an access dependency of the generated reply", async () => {
-  const { call, denied } = fixture({ enabled: true });
+test("portfolio warnings follow the cited review, never the model, draft wording or a later revision", async () => {
+  const { call, store, a, b, denied } = fixture({ enabled: true });
+  a.changes = [
+    { clauseId: "p6", status: "rejected" },
+    { clauseId: "unrelated", status: "proposed" },
+  ];
+  b.changes = [{ clauseId: "p6", status: "tracked", before: b.clauses[0].text, after: "Internal draft $8,000." }];
+  let input;
+  const turn = latest(await call(portfolio, { provider: { complete(request) {
+    input = request.input;
+    return fakeProvider().complete(request);
+  } } }));
+  assert.equal(turn.evidence.find((c) => c.docId === a.id).pendingStatus, undefined);
+  assert.equal(turn.evidence.find((c) => c.docId === b.id).pendingStatus, "tracked");
+  assert.doesNotMatch(JSON.stringify(turn), /Internal draft/);
+  assert.doesNotMatch(input, /pendingStatus|Internal draft/);
+  assert.doesNotMatch(JSON.stringify(store.readCollection("assistant")), /pendingStatus|Internal draft/);
+  b.revision++;
+  b.changes[0].status = "proposed";
+  const old = latest(await call()).evidence.find((c) => c.docId === b.id);
+  assert.equal(old.currentRevision, b.revision);
+  assert.equal(old.pendingStatus, undefined);
+  assert.equal(latest(await call(portfolio)).evidence.find((c) => c.docId === b.id).pendingStatus, "proposed");
+  denied.add(b.id);
+  assert.deepEqual(await call(), { threads: [] });
+});
+
+test("ranking cannot drop another contract and even non-match counts depend on access", async () => {
+  const { call, denied, docs } = fixture({ enabled: true });
+  docs.set("other", { id: "other", revision: 1, clauses: [{ id: "p6", text: "Effective next month." }] });
   const turn = latest(await call(portfolio));
   assert.equal(turn.source, "ai");
-  assert.equal(turn.evidence.length, 1);
+  assert.equal(turn.evidence.length, 2);
+  assert.equal(turn.coverage.scannedDocs, 3);
+  assert.equal(turn.coverage.matchedDocs, 2);
   assert.equal(turn.contextDocIds, undefined);
-  denied.add(turn.evidence[0].docId === "a" ? "b" : "a");
+  denied.add("other");
   assert.deepEqual(await call(), { threads: [] });
+});
+
+test("an exact citation never validates a reversed conclusion or a swapped party", async () => {
+  const { a, call } = fixture({ enabled: true });
+  const text = "Provider shall not renew automatically. Only Client may extend the term.";
+  a.clauses = [{ id: "term", kind: "p", text }];
+  for (const answer of ["Provider shall renew automatically.", "Only Provider may extend the term.", "renew automatically."]) {
+    const turn = latest(await call({ ...ask, question: "Explain the renewal clause." }, {
+      provider: { complete: ({ input }) => ({ answer, citations: JSON.parse(input).spans }) },
+    }));
+    assert.equal(turn.source, "fallback");
+    assert.equal(turn.message, `Accepted text: “${text}”`);
+  }
+});
+
+test("affirmative, negative, conditional and conflicting renewals remain distinct even with AI on", async () => {
+  const { a, b, call, docs, denied, usage } = fixture({ enabled: true });
+  const yes = { id: "p", kind: "p", text: "The agreement renews automatically unless either party opts out." };
+  const no = { ...yes, id: "q", text: "This agreement shall not automatically renew." };
+  a.clauses = [yes, { ...no, pendingInsert: true }];
+  b.clauses = [no, { ...yes, kind: "heading" }];
+  b.changes = [{ clauseId: no.id, status: "tracked", before: no.text, after: yes.text }];
+  docs.set("c", { id: "c", revision: 2, clauses: [yes, no] });
+  docs.set("d", { id: "d", revision: 3, clauses: [{ ...yes, text: "The agreement may renew automatically with approval." }] });
+  docs.set("e", { id: "e", revision: 4, clauses: [yes] });
+  denied.add("e");
+  for (const [question, expected] of [
+    ["Which contracts renew automatically?", "a"], ["Which agreements auto-renew?", "a"],
+    ["Which contracts don't automatically renew?", "b"], ["List contracts without automatic renewal.", "b"],
+  ]) {
+    const turn = latest(await call({ ...portfolio, question }));
+    assert.deepEqual(turn.evidence.map((e) => e.docId), [expected]);
+    assert.equal(turn.coverage.scannedDocs, 4);
+    assert.equal(turn.coverage.oppositeDocs, 1);
+    const otherDoc = expected === "a" ? b : a;
+    const [other] = turn.coverage.oppositeCitations;
+    assert.equal(turn.coverage.oppositeCitations.length, 1);
+    assert.equal(other.docId, otherDoc.id);
+    assert.equal(other.revision, otherDoc.revision);
+    assert.equal(other.clauseId, otherDoc.clauses[0].id);
+    assert.equal(other.quote, otherDoc.clauses[0].text.slice(other.start, other.end));
+    assert.equal(other.pendingStatus, otherDoc === b ? "tracked" : undefined);
+    assert.equal(turn.coverage.conflictingDocs, 1);
+    assert.equal(turn.coverage.unresolvedDocs, 2);
+    assert.deepEqual(turn.coverage.reviewNeeded.map(({ docId, reason }) => [docId, reason]), [
+      ["c", "Conflicting provisions"], ["d", "Conditional or unclear wording"],
+    ]);
+    assert.ok(turn.coverage.reviewNeeded.every((item) => !item.quote));
+    assert.equal(turn.source, "local");
+  }
+  const conflict = latest(await call({ ...ask, docId: "c", question: "Does this agreement renew automatically?" }));
+  assert.match(conflict.message, /conflict/i);
+  assert.deepEqual(conflict.evidence.map((s) => s.quote), [yes.text, no.text]);
+  assert.deepEqual(usage, []);
+  denied.add("d");
+  assert.deepEqual((await call()).threads.map((t) => t.id).length, 1);
+});
+
+test("a renewal question with zero matches has bounded, separate evidence for the opposite direction", async () => {
+  const { call, docs, denied } = fixture();
+  docs.clear();
+  for (let i = 0; i < 101; i++) {
+    const id = `no-${String(i).padStart(3, "0")}`;
+    docs.set(id, { id, revision: 1, title: "Same title",
+      clauses: [{ id: "term", kind: "p", text: "The Agreement shall not automatically renew." }] });
+  }
+  const turn = latest(await call({ ...portfolio, docId: "no-000", question: "Which contracts auto-renew?" }));
+  assert.deepEqual(turn.evidence, []);
+  assert.equal(turn.coverage.matchedDocs, 0);
+  assert.equal(turn.coverage.oppositeDocs, 101);
+  assert.equal(turn.coverage.oppositeCitations.length, 100);
+  assert.equal(turn.coverage.oppositeCitations.at(-1).docId, "no-099");
+  assert.match(turn.message, /Showing 100 of 101 contrary provisions/);
+  denied.add("no-100");
+  assert.deepEqual(await call(), { threads: [] }, "An undisplayed record still affects the answer");
+});
+
+test("coverage is counted before limiting citations, and provider inputs remain bounded", async () => {
+  const { docs, call } = fixture({ enabled: true });
+  for (let i = 0; i < 101; i++) docs.set(`doc-${i}`, {
+    id: `doc-${i}`, title: `Extra ${i}`, revision: 1,
+    clauses: [{ id: "p6", kind: "p", text: "Total liability shall not exceed $500." }],
+  });
+  let sent;
+  const turn = latest(await call(portfolio, { provider: { complete(req) {
+    sent = JSON.parse(req.input);
+    return fakeProvider().complete(req);
+  } } }));
+  assert.equal(sent.spans.length, 5);
+  assert.equal(turn.coverage.matchedDocs, 103);
+  assert.equal(turn.evidence.length, 100);
+  assert.match(turn.message, /Showing 100 of 103/);
 });
 
 test("empty results and advice bypass AI; provider errors, unsupported claims and bad citations keep local evidence", async () => {

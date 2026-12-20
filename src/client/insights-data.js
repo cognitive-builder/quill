@@ -1,3 +1,6 @@
+import { compareHiddenChanges, priorityRank } from "../domain/priorities.js";
+import { taskRoute } from "./navigation.js";
+
 // Shared by the dashboard and repository: a drill-down always uses the same
 // contract predicate as its count, including records without a BU or value.
 export const stages = [
@@ -24,10 +27,22 @@ export const focusLabels = {
 export const label = (s) => s.replaceAll("_", " ").replace(/^./, (c) => c.toUpperCase());
 const fold = (s) => (s || "").trim().toLowerCase();
 
+export function accountLabel(name, username) {
+  return username ? `${name} · @${username}` : name || "Unassigned";
+}
+
+export function matterReference({ title, matter, docId }) {
+  return matter && matter !== title ? matter : `Matter ${docId.slice(0, 8)}`;
+}
+
 export function riskBand(score) {
   // Use the portfolio risk map's high-risk boundary.
   if (!Number.isFinite(score)) return "unscored";
   return score >= 65 ? "high" : score >= 45 ? "medium" : "low";
+}
+
+export function valueSourceLabel(source) {
+  return source === "metadata" ? "Recorded" : source === "inferred" ? "Inferred" : "";
 }
 
 export function records(points, columns, obligations) {
@@ -36,10 +51,10 @@ export function records(points, columns, obligations) {
     unit: p.buId || "unassigned",
     buName: p.buName || p.buId || "Unassigned",
     stage: p.lifecycleState || "draft",
-    owner: p.owner?.trim() || "",
+    owner: accountLabel(p.owner?.trim(), p.ownerUsername),
     vendor: p.vendorId || "unassigned",
     risk: riskBand(p.overallRiskScore),
-    value: p.contractValueUsd > 0 ? p.contractValueUsd : null,
+    value: Number.isFinite(p.contractValueUsd) && p.contractValueUsd > 0 ? p.contractValueUsd : null,
     approvals: [],
     obligations: [],
     renewals: [],
@@ -52,7 +67,7 @@ export function records(points, columns, obligations) {
         ...step,
         role: col.approverRole,
         label: col.approverLabel || label(col.approverRole),
-        assignee: step.assignee || col.assignee,
+        assignee: accountLabel(step.assignee || col.assignee, step.assigneeUsername),
       });
     }
   }
@@ -82,7 +97,7 @@ export function matches(d, filters) {
   if (risk && d.risk !== risk) return false;
   if (vendor && d.vendor !== vendor) return false;
   if (owner && fold(d.owner || "Unassigned") !== fold(owner)) return false;
-  if (value && (d.value ? "known" : "unknown") !== value) return false;
+  if (value && (d.value == null ? value !== "unknown" : value !== "known" && value !== d.contractValueSource)) return false;
   if (q) {
     const text = [d.title, d.matter, d.docId, d.vendorName, d.buName, d.owner].join(" ").toLowerCase();
     if (!fold(q).split(/\s+/).every((word) => text.includes(word))) return false;
@@ -119,8 +134,8 @@ export function sortDocs(docs, key, direction) {
   });
 }
 
-// The ROI headline mixes negotiation outcomes with scored clauses. Use the
-// heatmap for both scopes so changing BU never changes the denominator's unit.
+// The heatmap partitions the same currently scored clauses as Reports.
+// Changing the business unit must not change the denominator's unit.
 export function playbookStats(heatmap, bu) {
   const families = new Map();
   let total = 0, deviations = 0;
@@ -153,40 +168,75 @@ const assignmentActions = {
 
 export function workItems(docs, today = new Date().toISOString().slice(0, 10)) {
   const items = [];
-  function add(doc, type, id, owner, title, date, urgent = false, pastSla = false) {
+  function add(doc, type, id, owner, title, date, options = {}) {
     const due = date?.slice(0, 10);
     const days = due ? (Date.parse(due) - Date.parse(today)) / 86400000 : Infinity;
-    const overdue = pastSla || days < 0;
+    const overdue = options.pastSla || days < 0;
     const soon = !overdue && days <= 7;
-    const rank = overdue ? 0 : urgent || days === 0 ? 1 : soon ? 2 : doc.risk === "high" ? 3 : 4;
-    items.push({ doc, type, id, owner, title, due, days, overdue, soon, rank });
+    const rank = priorityRank({ ...options, overdue, today: days === 0, soon, highRisk: doc.risk === "high" });
+    const target = options.target || taskRoute(type, doc.docId, id);
+    items.push({ doc, type, id, owner, ownerUsername: options.ownerUsername, title,
+      due, undatedLabel: options.undatedLabel, days, overdue, soon, rank, target });
   }
   for (const d of docs) {
-    const revision = d.approvals.some((s) => s.status === "revision_requested");
+    const revision = d.approvals.find((s) => s.status === "revision_requested");
     if (Object.hasOwn(assignmentActions, d.stage)) {
       let action = assignmentActions[d.stage];
       if (d.openChangeCount) action = `Review ${d.openChangeCount} open change${d.openChangeCount === 1 ? "" : "s"}`;
+      if (d.uncapped) action = "Review unlimited liability wording";
       if (d.walkAwayCount) action = "Resolve walk-away language";
-      if (d.hiddenRedlineCount) action = "Check hidden redlines";
       if (revision) action = "Address requested revisions";
-      add(d, "assignment", d.docId, d.owner, action, d.slaDueAt, revision || d.hiddenRedlineCount || d.walkAwayCount);
+      if (d.hiddenRedlineCount) action = "Check hidden redlines";
+      add(d, "assignment", d.docId, d.owner, action, d.slaDueAt, {
+        ownerUsername: d.ownerUsername,
+        critical: d.hiddenRedlineCount > 0,
+        urgent: revision || d.walkAwayCount || d.uncapped,
+        target: d.hiddenRedlineCount ? taskRoute("hidden_redline", d.docId, d.hiddenIssueId)
+          : revision ? taskRoute("approval", d.docId, revision.stepId)
+          : d.reviewClauseId ? taskRoute("clause", d.docId, d.reviewClauseId)
+          : action === assignmentActions.approval ? taskRoute("approval", d.docId)
+          : undefined,
+      });
     }
     for (const s of d.approvals) {
       if (s.status !== "pending") continue;
       const age = s.waitingDays >= 1 ? ` · Waiting ${s.waitingDays}d` : "";
-      add(d, "approval", s.stepId, s.assignee, `${s.label} approval${age}`, s.slaDueAt, false, s.overdue);
+      add(d, "approval", s.stepId, s.assignee, `${s.label} approval${age}`, s.slaDueAt,
+        { ownerUsername: s.assigneeUsername, pastSla: s.overdue, urgent: s.waitingDays >= 1 });
     }
     for (const o of d.obligations) {
       const title = o.category === "renewal" ? (o.autoRenew ? "Auto-renewal notice" : "Renewal decision") : label(o.category);
-      add(d, "obligation", o.id, o.owner, title, o.dueDate);
+      add(d, "obligation", o.id, accountLabel(o.owner, o.ownerUsername), title, o.dueDate,
+        { ownerUsername: o.ownerUsername, undatedLabel: o.needsReview ? "Needs review"
+          : o.paymentTrigger ? `Awaiting ${o.paymentTrigger}` : "No fixed date" });
     }
   }
   return items.sort((a, b) =>
-    a.rank - b.rank || a.days - b.days || b.doc.overallRiskScore - a.doc.overallRiskScore ||
+    a.rank - b.rank || (a.rank < 0 && compareHiddenChanges(a.doc, b.doc)) ||
+    a.days - b.days || Number(a.type === "assignment") - Number(b.type === "assignment") ||
+    (b.doc.overallRiskScore ?? -1) - (a.doc.overallRiskScore ?? -1) ||
     collator.compare(a.doc.title, b.doc.title)
   );
 }
 
-export function assignedTo(items, name) {
+export function assignedTo(items, name, username) {
+  // Only an unprotected demo (undefined) may match a free-text name.
+  if (username !== undefined) return items.filter((item) => username && item.ownerUsername === username);
   return items.filter((item) => fold(name) && fold(item.owner) === fold(name));
+}
+
+export function homePriorities(items, name, username) {
+  // In a signed-in workspace every personal task needs its own destination,
+  // even when a teammate has a more urgent action on the same contract.
+  if (username !== undefined) return assignedTo(items, name, username);
+  const mine = new Set(assignedTo(items, name));
+  const eligible = items.filter((item) => item.rank <= 1 || item.type === "approval" || mine.has(item));
+  // The same sorting as My Work, with ownership a tiebreaker only inside
+  // an urgency band. Keep the highest-priority action for each matter.
+  eligible.sort((a, b) => a.rank - b.rank || (a.rank < 0 ? 0 : Number(mine.has(b)) - Number(mine.has(a))));
+  const first = new Map();
+  for (const item of eligible) {
+    if (!first.has(item.doc.docId)) first.set(item.doc.docId, item);
+  }
+  return [...first.values()];
 }

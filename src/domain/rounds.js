@@ -204,6 +204,17 @@ const money =
 const time =
   /\b(?:net[- ]?\d+|(?:\d+|one|two|three|four|five|six|seven|ten|fifteen|twenty|thirty|forty-five|sixty|ninety)\)?[ -]+(?:(?:business|calendar) )?(?:hours?|days?|weeks?|months?|years?)|\d{1,4}[-/]\d{1,2}[-/]\d{1,4}|(?:jan|feb|mar|apr|may|jun|jul|aug|sep|oct|nov|dec)\w* \d{1,2},? \d{4})\b/gi;
 const terms = (s) => [...s.matchAll(/[“"]([^”"\n]{1,80})[”"]/g)].map((m) => m[1]);
+const listFigures = (values) => values.join(" and ") || "none";
+function changedFigures(before, after) {
+  const remaining = [...after];
+  const removed = [];
+  for (const value of before) {
+    const index = remaining.indexOf(value);
+    if (index >= 0) remaining.splice(index, 1);
+    else removed.push(value);
+  }
+  return { removed, added: remaining };
+}
 
 function compare(sent, rows) {
   const deleted = align(sent, rows);
@@ -222,20 +233,23 @@ function compare(sent, rows) {
       ["Amount", money],
       ["Deadline", time],
     ]) {
-      const a = (before.match(pattern) || []).join(" · ");
-      const b = (after.match(pattern) || []).join(" · ");
+      const previous = before.match(pattern) || [];
+      const nextValues = after.match(pattern) || [];
+      const a = previous.join(" · ");
+      const b = nextValues.join(" · ");
       if (a !== b && before && after) {
         tags.push(tag);
-        details.push(`${a || "None"} → ${b || "None"}`);
+        const { removed, added } = changedFigures(previous, nextValues);
+        details.push(`${tag} changed from ${listFigures(removed)} to ${listFigures(added)}`);
         const number = (text) => Number(text.match(/[\d,]+(?:\.\d+)?/)?.[0]?.replaceAll(",", ""));
         const old = number(a),
           next = number(b);
         if (
           old > 0 &&
           next > 0 &&
-          !a.includes("·") &&
-          !b.includes("·") &&
-          a.replace(/[\d,.]/g, "") === b.replace(/[\d,.]/g, "") &&
+          removed.length === 1 &&
+          added.length === 1 &&
+          removed[0].replace(/[\d,.]/g, "") === added[0].replace(/[\d,.]/g, "") &&
           old !== next
         ) {
           if (tag === "Amount" && /[$€£]|USD|EUR|GBP/i.test(a))
@@ -268,7 +282,7 @@ function compare(sent, rows) {
       }
       tags.push(related.length ? "Inconsistent defined term" : "Defined term");
       if (removed.length || added.length)
-        details.push(`${removed.join(", ") || "None"} → ${added.join(", ") || "None"}`);
+        details.push(`Defined terms changed from ${removed.join(", ") || "none"} to ${added.join(", ") || "none"}`);
     }
     if (row?.moved) tags.push("Moved clause");
     if (!tags.length) tags.push("Wording");
@@ -556,6 +570,15 @@ export function scopedClauseIds(doc, settings = {}) {
   return null;
 }
 
+export function isHiddenReturnIssue(issue) {
+  return issue.tracking === "Untracked" || issue.tracking === "Mixed";
+}
+
+export function isResolvedReturnIssue(issue) {
+  const decision = issue.decisions?.at(-1)?.decision;
+  return decision === "accept" || decision === "counter";
+}
+
 export function hiddenRedlines(doc) {
   const round = (doc.rounds || []).at(-1);
   const latest = round?.returns?.at(-1);
@@ -563,11 +586,10 @@ export function hiddenRedlines(doc) {
     return { roundId: null, roundName: null, returnName: null, count: 0, items: [] };
   }
   const items = latest.issues
-    .filter((issue) => issue.tracking === "Untracked" || issue.tracking === "Mixed")
+    .filter(isHiddenReturnIssue)
     .map((issue) => {
       const sentRow = issue.source >= 0 ? round.sent?.[issue.source] : null;
       const returnRow = issue.target >= 0 ? latest.rows?.[issue.target] : null;
-      const resolved = issue.decisions?.at(-1)?.decision;
       return {
         id: issue.id,
         clauseId: sentRow?.id || issue.decisions?.at(-1)?.clauseId || null,
@@ -577,7 +599,7 @@ export function hiddenRedlines(doc) {
         details: issue.details || [],
         before: sentRow?.text || "",
         after: returnRow?.text || "",
-        resolved: Boolean(resolved && resolved !== "escalate"),
+        resolved: isResolvedReturnIssue(issue),
       };
     });
   return {

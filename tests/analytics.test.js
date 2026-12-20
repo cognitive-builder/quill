@@ -2,6 +2,7 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import { computeLegalOpsRoi } from "../src/domain/analytics.js";
 import { seedBusinessUnits } from "../src/domain/vendors.js";
+import { playbookStats } from "../src/client/insights-data.js";
 
 test("Layer 6 Legal Ops ROI: computes turnaround, SLA, playbook adherence, deflection & BU x Clause heatmap", () => {
   const bus = seedBusinessUnits();
@@ -104,6 +105,25 @@ test("No observations yields null rates and durations, not perfect compliance or
   assert.equal(roi.deflectionRatePct, null);
 });
 
+test("unreviewed liability alerts are not playbook outcomes and an escalated review counts once", () => {
+  const draft = { id: "msa", clauses: [{ id: "cap", text: "Fees are $50,000. Provider accepts unlimited liability." }] };
+  const preview = computeLegalOpsRoi([draft]);
+  assert.equal(preview.playbookAdherence.totalClausesEvaluated, 0);
+  assert.equal(preview.playbookAdherence.withinPlaybookPct, null);
+  assert.equal(preview.heatmap[0].clauses.liability.avgRisk, null);
+
+  const rule = { clauseId: "cap", ruleId: "liability", outcome: "Flagged" };
+  const reviewed = computeLegalOpsRoi([{
+    ...draft,
+    rules: [rule],
+    findings: [rule],
+    changes: [{ ...rule, id: "edit", status: "proposed", escalated: true }],
+  }]);
+  assert.equal(reviewed.playbookAdherence.totalClausesEvaluated, 1);
+  assert.equal(reviewed.playbookAdherence.withinPlaybookPct, 0);
+  assert.equal(reviewed.heatmap[0].clauses.liability.walkAways, 1);
+});
+
 test("Edits, incomplete reviews, revoked signatures and invalid timestamps do not contribute cycles", () => {
   const start = { to: "internal_review", at: "2026-01-05T12:00:00Z" };
   const end = { to: "signature", at: "2026-01-08T12:00:00Z" };
@@ -147,7 +167,11 @@ test("SLA compares actual completion to the BU business-day deadline, not rounde
 
 test("Real zero-duration cycles and zero-percent outcomes remain numeric", () => {
   const at = "2026-01-05T12:00:00Z";
-  const sameDay = { lifecycle: { history: [{ to: "approval", at }, { to: "signature", at }] } };
+  const sameDay = {
+    lifecycle: { history: [{ to: "approval", at }, { to: "signature", at }] },
+    clauses: [{ id: "p", text: "Supplier may unilaterally amend this contract." }],
+    changes: [{ id: "change", clauseId: "p", status: "proposed", ruleId: "amendments", escalated: true }],
+  };
   const roi = computeLegalOpsRoi([sameDay], {
     memoryStore: { outcomes: [{ concessionTier: "walk_away" }] },
     workflowSessions: [{ status: "escalated" }],
@@ -165,6 +189,25 @@ test("Real zero-duration cycles and zero-percent outcomes remain numeric", () =>
   const { turnaround } = computeLegalOpsRoi([late]);
   assert.equal(turnaround.slaCompliancePct, 0);
   assert.equal(turnaround.daysSavedVsBaseline, 0);
+});
+
+test("Dashboard and Reports agree for every current family; past negotiations are separate observations", () => {
+  const docs = ["cure", "payment", "amendments", "custom-terms"].map((ruleId, i) => ({
+    businessUnitId: i < 2 ? "a" : "b",
+    clauses: [{ id: "p", text: `Provision ${i}` }],
+    changes: [{ id: "c", clauseId: "p", status: "proposed", ruleId, escalated: i === 0 }],
+  }));
+  const memoryStore = { outcomes: [{ concessionTier: "walk_away" }] };
+  const { heatmap, playbookAdherence, historicalConcessions } = computeLegalOpsRoi(docs, { memoryStore });
+  const dashboard = playbookStats(heatmap);
+  assert.equal(dashboard.total, 4);
+  assert.equal(dashboard.within, 3);
+  assert.equal(dashboard.total, playbookAdherence.totalClausesEvaluated);
+  assert.equal(dashboard.within, playbookAdherence.withinPlaybookClauses);
+  assert.equal(playbookAdherence.withinPlaybookPct, 75);
+  assert.equal(playbookStats(heatmap, "b").within, 2);
+  assert.equal(historicalConcessions.walk_away, 1);
+  assert.equal(computeLegalOpsRoi([], { memoryStore }).playbookAdherence.withinPlaybookPct, null);
 });
 
 test("Self-service uses observed intake outcomes, including generated packets on ready sessions", () => {

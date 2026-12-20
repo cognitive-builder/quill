@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useId, useRef, useState } from "react";
 import {
   ArrowUp,
   ArrowUpRight,
@@ -22,7 +22,10 @@ import {
   Trash2,
   X,
 } from "lucide-react";
-import { Diff, Icon, openChange, response, useDesk } from "./ui.jsx";
+import { Icon, PendingEdit, openChange, response, useDesk } from "./ui.jsx";
+import { assistantMatter } from "./navigation.js";
+import { matterReference } from "./insights-data.js";
+import EvidenceGroups from "./review-exceptions.jsx";
 import "./assistant.css";
 
 const scopes = {
@@ -36,7 +39,7 @@ const scopes = {
   clause: [
     "Clause",
     TextSelect,
-    "Explain this clause in plain language.",
+    "Show the accepted wording of this clause.",
     "Who is responsible for what?",
     "What deadlines apply here?",
   ],
@@ -56,7 +59,7 @@ const scopes = {
   ],
 };
 const promptIcons = [ListChecks, Scale, CalendarClock];
-const sources = { ai: "Provider", local: "Local", fallback: "Local fallback", fake: "Test provider" };
+const sources = { ai: "Provider-ranked evidence", local: "Local", fallback: "Local fallback", fake: "Test provider" };
 const usableClause = (c) => c?.kind === "p" && !c.pendingInsert && c.text.trim();
 
 function useResource(url) {
@@ -197,8 +200,9 @@ function AnswerMode({ ai, busy, configure, open, toggle }) {
   );
 }
 
-function Evidence({ item, number }) {
-  const { doc, openDoc } = useDesk();
+function Evidence({ item, number, distinguish, turn, active, doc }) {
+  const { openDoc } = useDesk();
+  const notice = useId();
   const title = item.title || item.docId;
   if (item.attachmentId)
     return (
@@ -214,14 +218,13 @@ function Evidence({ item, number }) {
         <blockquote>{item.quote}</blockquote>
       </details>
     );
-  // Derive pending edits from the current review, never from the model or
-  // saved answer. A partial selection must not expand into a full clause.
-  const currentDoc = item.docId === doc.id;
-  const stale = currentDoc && item.revision !== doc.revision;
-  const pending =
-    currentDoc &&
-    !stale &&
-    doc.changes.find((change) => change.clauseId === item.clauseId && openChange(change));
+  // The open review can be newer than the server's history snapshot. Only
+  // show draft wording for a complete, current paragraph, never a selection.
+  const current = item.docId === doc.id && doc.revision >= item.revision;
+  const revision = current ? Math.max(doc.revision, item.currentRevision || 0) : item.currentRevision ?? item.revision;
+  const stale = item.revision !== revision;
+  const pending = current && doc.changes.find((change) => change.clauseId === item.clauseId && openChange(change));
+  const status = stale ? null : current ? pending?.status : item.pendingStatus;
   const showDiff =
     pending &&
     pending.before === item.quote &&
@@ -229,10 +232,12 @@ function Evidence({ item, number }) {
     pending.after?.length <= 4000 &&
     doc.clauses.some((c) => c.id === item.clauseId && c.text === item.quote);
   return (
-    <>
+    <div className="aqEvidence">
       <button
         className="aqSource"
-        onClick={() => openDoc(item.docId, item, { keepConversation: true })}
+        aria-current={active || undefined}
+        aria-describedby={status ? notice : undefined}
+        onClick={() => openDoc(item.docId, item, { keepConversation: true, turn })}
         title="Show exact quote in Review Desk"
       >
         <span>
@@ -241,29 +246,32 @@ function Evidence({ item, number }) {
           <ArrowUpRight />
         </span>
         <small>
-          Accepted text{item.revision && ` · v${item.revision}`}
-          {stale && ` · Now v${doc.revision}. Ask again to refresh.`}
+          {distinguish && <span title={item.docId}>{matterReference(item)} · </span>}
+          Accepted text{item.excerpt && " · Excerpt"}{item.revision && ` · v${item.revision}`}
+          {stale && ` · Now v${revision}. Ask again to refresh.`}
         </small>
         <span className="aqQuote">{item.quote}</span>
       </button>
-      {pending && (
-        <div className="aqPending">
-          <strong>{pending.status === "tracked" ? "Tracked edit" : "Proposed edit"} · Not accepted</strong>
-          {showDiff ? (
-            <Diff before={pending.before} after={pending.after} brief />
-          ) : (
-            "The answer excludes a pending edit to this paragraph."
-          )}
-        </div>
-      )}
-    </>
+      {status && <PendingEdit id={notice} className="aqPending" status={status} change={showDiff && pending} />}
+    </div>
   );
 }
 
-function Turn({ turn, latest, go }) {
-  const { doc } = useDesk();
+function Turn({ turn, latest, go, doc }) {
+  const { role, show, assistantAnchor } = useDesk();
   const { scope, docId, question, message, evidence = [], source } = turn;
+  const anchor = assistantAnchor?.turn === turn.createdAt ? assistantAnchor : null;
   const title = evidence.find((e) => e.docId === docId)?.title || (docId === doc.id ? doc.title : docId);
+  const [first] = evidence;
+  const titleIds = new Map();
+  for (const item of [...evidence, ...(turn.coverage?.oppositeCitations || [])]) {
+    if (!titleIds.has(item.title)) titleIds.set(item.title, new Set());
+    titleIds.get(item.title).add(item.docId);
+  }
+  const canDraft = latest && (role === "owner" || role === "reviewer") &&
+    (scope === "document" || scope === "clause") && evidence.length === 1 &&
+    first.docId === doc.id && first.revision === doc.revision && !first.excerpt &&
+    doc.clauses.some((c) => usableClause(c) && c.id === first.clauseId && c.text === first.quote);
   return (
     <div className="aqTurn">
       <small>
@@ -275,11 +283,26 @@ function Turn({ turn, latest, go }) {
         <Sparkles size={16} /> <b>Quill</b> <small>{sources[source] || source}</small>
       </div>
       <p>{message}</p>
-      {evidence.map((item, i) => (
-        <Evidence key={i} item={item} number={i + 1} />
-      ))}
+      <EvidenceGroups coverage={turn.coverage} matches={evidence} keepConversation anchor={anchor}>
+        {(rows) => rows.map((item, i) => (
+          <Evidence
+            key={`${item.docId}:${item.clauseId}:${item.start}`}
+            item={item}
+            turn={turn.createdAt}
+            active={!!anchor && anchor.docId === item.docId && anchor.clauseId === item.clauseId && anchor.start === item.start}
+            number={i + 1}
+            distinguish={titleIds.get(item.title).size > 1}
+            doc={doc}
+          />
+        ))}
+      </EvidenceGroups>
       {latest && (
         <div className="aqActions">
+          {canDraft && (
+            <button onClick={() => show({ type: "comment", clauseId: first.clauseId, assistantSource: first })}>
+              <MessageSquare /> Draft internal comment
+            </button>
+          )}
           {scope !== "portfolio" && (
             <button onClick={() => go("approvals", { id: docId, tab: "approvals" })}>
               <CheckCheck /> View approvals
@@ -294,10 +317,13 @@ function Turn({ turn, latest, go }) {
   );
 }
 
-function ContextPicker({ target, pick, changeScope, project, busy, range }) {
-  const { doc, show } = useDesk();
+function ContextPicker({
+  target, pick, changeScope, project, busy, range, doc, catalog, chosenId, chooseMatter, needContract,
+}) {
+  const { show } = useDesk();
   const { scope, clauseId, selection, attachmentId } = target;
   const files = project.data?.attachments || [];
+  const contracts = catalog.data || [];
   return (
     <>
       <div className="aqScopes" role="group" aria-label="Question scope">
@@ -313,15 +339,36 @@ function ContextPicker({ target, pick, changeScope, project, busy, range }) {
           </button>
         ))}
       </div>
+      {needContract && (
+        <select
+          aria-label="Contract"
+          value={contracts.some((item) => item.id === chosenId) ? chosenId : ""}
+          disabled={busy || !catalog.data}
+          onChange={(e) => chooseMatter(e.target.value)}
+        >
+          <option value="" disabled>
+            {catalog.error ? "Contracts unavailable" : catalog.data ? "Choose a contract" : "Loading contracts…"}
+          </option>
+          {contracts.map((item) => (
+            <option key={item.id} value={item.id}>
+              {item.title} · v{item.revision}
+            </option>
+          ))}
+        </select>
+      )}
       <div className="aqContext">
         {scope === "portfolio" ? (
           <>
             <Files size={15} /> Workspace portfolio
           </>
-        ) : (
+        ) : doc ? (
           <>
             <FileText size={15} />
             <span title={doc.title}>{doc.title}</span> · v{doc.revision}
+          </>
+        ) : (
+          <>
+            <FileText size={15} /> Choose a contract to ask about this source
           </>
         )}
         {scope === "document" && range && (
@@ -329,13 +376,13 @@ function ContextPicker({ target, pick, changeScope, project, busy, range }) {
             <TextSelect /> Use selection
           </button>
         )}
-        {scope === "attachment" && (
+        {scope === "attachment" && doc && (
           <button type="button" onClick={() => show({ type: "project" })}>
             <FolderOpen /> Open Project
           </button>
         )}
       </div>
-      {scope === "clause" &&
+      {scope === "clause" && doc &&
         (selection ? (
           <div className="aqContext">
             <TextSelect size={15} />
@@ -370,7 +417,7 @@ function ContextPicker({ target, pick, changeScope, project, busy, range }) {
             )}
           </select>
         ))}
-      {scope === "attachment" && (
+      {scope === "attachment" && doc && (
         <div className="row">
           <select
             aria-label="Project attachment"
@@ -401,9 +448,9 @@ function ContextPicker({ target, pick, changeScope, project, busy, range }) {
 }
 
 export default function Assistant({ panel = false }) {
-  const { doc } = useDesk();
+  const { route } = useDesk();
   // Never carry an unsent draft or a selected range to another contract.
-  return <Conversation key={doc.id} panel={panel} />;
+  return <Conversation key={assistantMatter(route) || "workspace"} panel={panel} />;
 }
 
 function Conversation({ panel }) {
@@ -415,13 +462,20 @@ function Conversation({ panel }) {
     modal,
     navigate,
     setAssistantOpen,
+    closeAssistant,
+    assistantTransfer,
+    setAssistantTransfer,
+    chooseMatter,
     assistantThread,
     setAssistantThread,
   } = useDesk();
+  const matterId = assistantMatter(route);
   const history = useResource("/api/assistant");
   const ai = useResource(modal ? null : "/api/ai");
-  const [question, setQuestion] = useState("");
-  const [picked, pick] = useState(null);
+  const catalog = useResource(matterId ? null : "/api/list");
+  const [question, setQuestion] = useState(assistantTransfer?.question || "");
+  const [picked, pick] = useState(assistantTransfer?.target || null);
+  const [chosenId, setChosenId] = useState(assistantTransfer?.chosenId || "");
   const [menu, setMenu] = useState("");
   const [error, setError] = useState("");
   const [busy, setBusy] = useState("");
@@ -431,44 +485,51 @@ function Conversation({ panel }) {
   const thread = threads.find((t) => t.id === assistantThread);
   const turns = thread?.turns || [];
   const last = turns.at(-1);
-  const sameDoc = last?.docId === doc.id;
-  const range = validSelection(doc, selection) ? selection : null;
+  const asked = matterId ? doc : chosenId && doc.id === chosenId ? doc : null;
+  const sameDoc = !!asked && last?.docId === asked.id;
+  const range = matterId && validSelection(doc, selection) ? selection : null;
+  const needContract = !matterId;
 
   function context(scope, previous) {
     const first = previous?.evidence?.[0];
     if (scope === "attachment")
       return { scope, attachmentId: previous?.attachmentId || first?.attachmentId || "" };
     if (scope !== "clause") return { scope };
-    const clauseId = previous?.clauseId || first?.clauseId || range?.clauseId || selectedClause?.id;
+    const clauseId = previous?.clauseId || first?.clauseId || range?.clauseId || (matterId && selectedClause?.id);
     return { scope, clauseId, ...(range?.clauseId === clauseId && { selection: range }) };
   }
 
-  const initial =
-    last?.scope === "portfolio" || sameDoc
+  const initial = assistantTransfer?.target?.scope
+    ? assistantTransfer.target.scope
+    : last?.scope === "portfolio" || (matterId && sameDoc)
       ? last.scope
       : range
         ? "clause"
-        : route.view === "portfolio"
-          ? "portfolio"
-          : "document";
+        : matterId
+          ? "document"
+          : "portfolio";
   const target = picked || context(initial, sameDoc ? last : null);
   const project = useResource(
-    target.scope === "attachment" && modal?.type !== "project"
-      ? `/api/project?id=${encodeURIComponent(doc.id)}`
+    asked && target.scope === "attachment" && modal?.type !== "project"
+      ? `/api/project?id=${encodeURIComponent(asked.id)}`
       : null,
   );
-  const clause = target.scope === "clause" && doc.clauses.find((c) => c.id === target.clauseId);
+  const clause = asked && target.scope === "clause" && asked.clauses.find((c) => c.id === target.clauseId);
+  const catalogIds = catalog.data?.map((item) => item.id) || [];
+  const askId = matterId || chosenId || catalogIds.find((id) => id !== "sample") || catalogIds[0];
   const ready =
     history.data &&
     ai.data &&
     !busy &&
     question.trim() &&
+    askId &&
+    (target.scope === "portfolio" || asked) &&
     (target.scope !== "attachment" ||
       project.data?.attachments?.some((file) => file.id === target.attachmentId)) &&
     (target.scope !== "clause" ||
       (usableClause(clause) &&
         (!target.selection ||
-          (validSelection(doc, target.selection) && target.selection.quote.length <= 4000))));
+          (validSelection(asked, target.selection) && target.selection.quote.length <= 4000))));
 
   useEffect(() => {
     if (!menu) return;
@@ -490,12 +551,37 @@ function Conversation({ panel }) {
   }, [menu]);
   useEffect(() => {
     const el = stream.current;
-    el.scrollTop = (el.querySelector(".aqTurn:last-child")?.offsetTop || 0) - 16;
+    const active = el.querySelector('.aqSource[aria-current="true"]')?.closest(".aqEvidence");
+    el.scrollTop = active
+      ? active.offsetTop - Math.max(16, (el.clientHeight - active.offsetHeight) / 2)
+      : (el.querySelector(".aqTurn:last-child")?.offsetTop || 0) - 16;
   }, [thread]);
+  useEffect(() => {
+    if (assistantTransfer?.threadId) setAssistantThread(assistantTransfer.threadId);
+    if (assistantTransfer?.chosenId) chooseMatter?.(assistantTransfer.chosenId);
+    if (assistantTransfer) setAssistantTransfer(null);
+  }, []);
+  useEffect(() => {
+    input.current?.focus();
+  }, [panel]);
 
   function go(view, params) {
     setAssistantOpen(false);
     navigate(view, params);
+  }
+  function expand() {
+    setAssistantTransfer({
+      question,
+      target,
+      threadId: assistantThread,
+      chosenId,
+    });
+    go("assistant", matterId ? { id: matterId } : {});
+  }
+  function selectContract(id) {
+    setChosenId(id);
+    chooseMatter?.(id);
+    pick(null);
   }
   function choose(id) {
     setAssistantThread(id);
@@ -540,7 +626,7 @@ function Conversation({ panel }) {
       const next = await post("/api/assistant", {
         type: "ask",
         threadId: thread?.id,
-        docId: doc.id,
+        docId: target.scope === "portfolio" ? askId : asked.id,
         ...target,
         question: question.trim(),
       });
@@ -564,7 +650,11 @@ function Conversation({ panel }) {
     });
 
   return (
-    <section className={`aq ${panel ? "aqPanel" : "aqPage"}`} aria-label="Ask Quill">
+    <section
+      className={`aq ${panel ? "aqPanel" : "aqPage"}`}
+      id={panel ? "ask-quill-panel" : undefined}
+      aria-label="Ask Quill"
+    >
       <div className="aqBar">
         {panel && (
           <h2>
@@ -606,9 +696,9 @@ function Conversation({ panel }) {
               label="Expand Ask Quill"
               icon={Maximize2}
               disabled={!!busy}
-              onClick={() => go("assistant", { id: doc.id })}
+              onClick={expand}
             />
-            <Icon label="Close Ask Quill" icon={X} onClick={() => setAssistantOpen(false)} />
+            <Icon label="Close Ask Quill" icon={X} onClick={closeAssistant} />
           </>
         )}
       </div>
@@ -626,7 +716,13 @@ function Conversation({ panel }) {
         ) : turns.length ? (
           <div className="aqInner" role="log" aria-label="Conversation">
             {turns.map((turn, i) => (
-              <Turn key={`${thread.id}-${i}`} turn={turn} latest={i === turns.length - 1} go={go} />
+              <Turn
+                key={`${thread.id}-${turn.createdAt ?? i}`}
+                turn={turn}
+                latest={i === turns.length - 1}
+                go={go}
+                doc={asked || doc}
+              />
             ))}
           </div>
         ) : (
@@ -660,7 +756,7 @@ function Conversation({ panel }) {
       <div className="aqInner aqBottom">
         {error && menu !== "history" && <p role="alert">{error}</p>}
         {busy === "ask" && <small role="status">Searching for supporting text…</small>}
-        {last && !sameDoc && last.scope !== "portfolio" && target.scope !== "portfolio" && (
+        {asked && last && !sameDoc && last.scope !== "portfolio" && target.scope !== "portfolio" && (
           <small>The last question used a different contract. Check the source below.</small>
         )}
         <form onSubmit={submit}>
@@ -668,9 +764,17 @@ function Conversation({ panel }) {
             target={target}
             range={range}
             pick={pick}
-            changeScope={(scope) => pick(context(scope))}
+            changeScope={(scope) => {
+              pick(context(scope));
+              input.current?.focus();
+            }}
             project={project}
             busy={!!busy}
+            doc={asked}
+            catalog={catalog}
+            chosenId={chosenId}
+            chooseMatter={selectContract}
+            needContract={needContract && target.scope !== "portfolio"}
           />
           <div className="aqInput">
             <textarea

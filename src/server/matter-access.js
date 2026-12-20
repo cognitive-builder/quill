@@ -1,5 +1,6 @@
 import { AsyncLocalStorage } from "node:async_hooks";
 import { check } from "./access.js";
+import { assistantSourceIds } from "./assistant.js";
 
 const ACL = "matter-permissions";
 const installed = new WeakMap();
@@ -25,13 +26,28 @@ function permit(ok) {
   check(ok, "Access denied.", 403);
 }
 
-// Email links carry no workspace account, so they cannot establish a grant.
+// A link is never an access grant, even for a signed-in recipient.
 export function checkEmailApprovalAccess(store, docId) {
   if (!store.protectedMode) return;
   const state = installed.get(store);
   permit(state);
   const restricted = state.context.run(null, () => Object.hasOwn(store.readCollection(ACL, {}), docId));
-  check(!restricted, "Restricted matters require a signed-in approval.", 403);
+  check(!restricted, "Restricted matters require a decision in the workspace.", 403);
+}
+
+// Only workspace owners may see this directory or choose assignees. Routing
+// itself uses the same eligibility check, including after a grant is removed.
+export function assignableAccounts(store, docId) {
+  if (!store.protectedMode) return null;
+  const state = installed.get(store);
+  permit(state && store.has(docId));
+  const acl = state.context.run(null, () => store.readCollection(ACL, {}));
+  const shared = !Object.hasOwn(acl, docId);
+  const grants = acl[docId];
+  return store.meta.users
+    .filter(({ username, role }) => role === "owner" ||
+      (role === "reviewer" && (shared || (Array.isArray(grants) && grants.includes(username)))))
+    .map(({ username, name }) => ({ username, name }));
 }
 
 export function approvalRuntimeInfo(store, runtime) {
@@ -100,6 +116,19 @@ export function withMatterAccess(store, actor, callback) {
   return state.context.run({ actor, hidden, version: state.version }, callback);
 }
 
+// A second process can change the ACL or join a project to a restricted
+// matter without touching this process's in-memory version counters.
+export function recheckMatterAccess(store, actor) {
+  if (!store.protectedMode || actor.role === "owner") return;
+  const state = installed.get(store);
+  const scope = state?.context.getStore();
+  permit(scope && scope.actor.username === actor.username);
+  const current = withMatterAccess(store, actor, () => state.context.getStore().hidden);
+  check(scope.version === state.version && scope.hidden.size === current.size &&
+    [...current].every((id) => scope.hidden.has(id)), "Access changed. Refresh and try again.", 409);
+  delete scope.projects;
+}
+
 // Call before dispatch. Global timer operations require their own owner
 // check, unlike scoped reads/updates on the shared obligations endpoint.
 export function checkMatterRoute(store, actor, route) {
@@ -132,10 +161,8 @@ function privateIds(scope, name, rows, privateLinks) {
         (row.owner !== scope.actor.username ||
           row.turns.some(
             (turn) =>
-              hidden(turn.docId) ||
               (turn.scope === "attachment" && privateLinks.has(turn.docId)) ||
-              turn.contextDocIds?.some(hidden) ||
-              turn.evidence?.some((e) => hidden(e.docId)),
+              [...assistantSourceIds(turn)].some(hidden),
           )))
     )
       ids.add(row.id);
@@ -166,7 +193,8 @@ function checkCollection(scope, name, write) {
   if (!scope.hidden.size) return;
   if (name === "memory") permit(!write);
   if (name === "webhooks" || name === "webhook-deliveries") {
-    permit(["/api/lifecycle", "/api/approvals"].includes(scope.route) && (!write || name === "webhook-deliveries"));
+    permit(["/api/lifecycle", "/api/approvals", "/api/action", "/api/first-pass"].includes(scope.route) &&
+      (!write || name === "webhook-deliveries"));
   }
   // Never filter or rewrite the shared chain. The only trusted consumers
   // append audit events or return a verification boolean, not ledger data.

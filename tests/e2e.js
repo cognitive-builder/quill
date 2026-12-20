@@ -4,6 +4,7 @@ import { chromium } from "playwright";
 import assert from "node:assert/strict";
 import { readFile } from "node:fs/promises";
 import { readDocx } from "../src/domain/docx.js";
+import { protectedWorkflow } from "./protected-browser.js";
 
 const origin = process.env.QUILL_URL || "http://localhost:4173";
 const browser = await chromium.launch(process.env.CHROME ? { executablePath: process.env.CHROME } : {});
@@ -32,6 +33,247 @@ const noOverflow = async (page) =>
     await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth),
     "Horizontal overflow",
   );
+
+async function post(path, body) {
+  const res = await fetch(`${origin}/api/${path}`, {
+    method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body),
+  });
+  const data = await res.json();
+  assert.ok(res.ok, `${path}: ${data.error || res.status}`);
+  return data;
+}
+
+async function checkMixedReturn(page) {
+  const clauses = [
+    { id: "p1", kind: "p", text: "Consent is required within 15 days." },
+    { id: "p2", kind: "p", text: "Fees are $50 due in 15 days." },
+  ];
+  const action = (doc, fields) => post(`action?id=${doc?.id || "sample"}`, {
+    author: "Review lead", action: { expectedRevision: doc?.revision, ...fields },
+  });
+  const imported = await action(null, { type: "import", doc: { title: "Mixed edits", clauses } });
+  const sent = await action(imported, { type: "round", name: "Counsel terms", mode: "redline" });
+  const before = "Fees are $75 due in 15 days.";
+  const returned = await action(sent, {
+    type: "return", roundId: sent.rounds.at(-1).id, name: "Business terms · reply with partial Word tracking.docx",
+    doc: {
+      clauses: [{ ...clauses[0], text: "Consent is required within 30 days." }, { ...clauses[1], text: before }],
+      changes: [{ clauseId: "p2", author: "Vendor", status: "tracked", before, after: "Fees are $75 due in 10 days." }],
+    },
+  });
+  const issues = returned.rounds.at(-1).returns.at(-1).issues;
+  const mixed = issues.find((item) => item.tracking === "Mixed");
+  assert.ok(mixed);
+  const portfolio = await (await fetch(`${origin}/api/portfolio`)).json();
+  const target = portfolio.horizon.urgent.flatMap((entry) => entry.affected)
+    .find((item) => item.docId === returned.id && item.task === "hidden_redline");
+  assert.equal(target.sourceId, mixed.id);
+  await page.goto(`${origin}/?id=${target.docId}&panel=rounds&issue=${target.sourceId}`);
+  await visible(dialog(page).getByRole("button", { pressed: true }).filter({ hasText: "Mixed" }));
+  const active = (issue) => visible(page.locator(`#clause-${sent.rounds.at(-1).sent[issue.source].id}.focus`));
+  await active(mixed);
+  await page.setViewportSize({ width: 390, height: 844 });
+  await page.reload();
+  const modal = dialog(page);
+  await visible(modal.getByText(/2 unresolved hidden · 0 unresolved tracked/));
+  const picker = modal.getByLabel("Returned issue", { exact: true });
+  assert.equal(await picker.inputValue(), mixed.id);
+  const other = issues.find((item) => item.tracking === "Untracked");
+  await picker.selectOption(other.id);
+  await active(other);
+  assert.ok(await modal.evaluate((el) => el.contains(document.activeElement)), "Keep keyboard focus in the return");
+  assert.equal(new URL(page.url()).searchParams.get("issue"), other.id);
+  await picker.selectOption(mixed.id);
+  await page.reload();
+  await active(mixed);
+  await visible(modal.getByText(/Word base: Fees are \$75/));
+  assert.ok(await modal.evaluate((el) => el.scrollWidth <= el.clientWidth), "Mixed review overflow");
+  for (const name of ["Accept", "Counter", "Escalate"]) {
+    assert.ok(await button(modal, name).evaluate((el) => {
+      const box = el.getBoundingClientRect();
+      return box.height >= 44 && el.contains(document.elementFromPoint(box.x + box.width / 2, box.y + box.height / 2));
+    }), `${name} must be reachable on a phone before scrolling`);
+  }
+  await click(modal, "Counter");
+  await modal.getByLabel("Decision rationale").fill("Retain both sent terms.");
+  await click(modal, "Track counter");
+  await visible(modal.getByText(/1 unresolved hidden · 0 unresolved tracked/));
+  await visible(modal.getByText(/1 countered/));
+  await page.reload();
+  await visible(modal.getByText(/1 countered/));
+  await visible(modal.getByText(/This decision is recorded/));
+  assert.equal(await button(modal, "Accept").count(), 0);
+  await noOverflow(page);
+  await page.keyboard.press("Escape");
+  await page.waitForURL((url) => url.searchParams.get("id") === returned.id && !url.searchParams.get("panel") && !url.searchParams.get("issue"));
+  assert.equal(await dialog(page).count(), 0);
+  await page.waitForFunction(() => document.activeElement && document.activeElement !== document.body);
+  assert.notEqual(await page.evaluate(() => document.activeElement?.tagName), "BODY");
+  await page.reload();
+  assert.equal(await dialog(page).count(), 0, "Dismissing a linked return must not reopen it");
+  console.log("Mixed Word and silent edits, phone controls, saved counter and remaining count ✓");
+  return returned.id;
+}
+
+async function checkRenewalEvidence() {
+  const page = await open(origin, 1440, 900);
+  await page.getByRole("link", { name: "Ask Quill", exact: true }).click();
+  await visible(page.locator(".aqPage"));
+  assert.equal(await page.locator(".aqPanel").count(), 0);
+  await click(page.locator(".aqScopes"), "Portfolio");
+  await page.getByLabel("Question for Quill").fill("Which contracts renew automatically?");
+  await click(page, "Send question");
+  const rows = page.locator(".aqTurn .aqEvidence");
+  await visible(rows.first());
+  assert.equal(await rows.count(), 13);
+  assert.equal(await rows.locator(".aqPending").count(), 6);
+  const voice = rows.filter({ hasText: "Voice Recognition API" });
+  await visible(voice.getByText("Tracked edit · Not accepted"));
+  const quote = await voice.locator(".aqQuote").innerText();
+  assert.match(quote, /60 days/);
+  assert.doesNotMatch(quote, /thirty \(30\)/);
+  for (const source of [rows.nth(2), rows.last()]) {
+    await source.scrollIntoViewIfNeeded();
+    assert.ok(await source.evaluate((row) => {
+      const stream = row.closest(".aqStream").getBoundingClientRect();
+      const box = row.getBoundingClientRect();
+      const composer = document.querySelector(".aqBottom form").getBoundingClientRect();
+      return box.top >= stream.top && box.bottom <= stream.bottom && composer.top - stream.bottom >= 10;
+    }), "The whole source must scroll clear of the question form");
+  }
+  await voice.getByRole("button").press("Enter");
+  await page.waitForURL((url) => url.searchParams.get("id") === "demo-voice" && url.searchParams.get("clause") === "term");
+  await visible(page.locator("#clause-term mark"));
+  assert.equal(await page.locator("#clause-term mark").innerText(), quote);
+  const comparison = page.locator("#clause-term + .pendingEdit");
+  await visible(comparison.getByText("Tracked edit · Not accepted"));
+  assert.match(await comparison.locator("del").innerText(), /60/);
+  assert.match(await comparison.locator("ins").innerText(), /thirty \(30\)/);
+  assert.doesNotMatch(await page.locator("#clause-term").innerText(), /thirty \(30\)/);
+  await visible(voice.locator('button[aria-current="true"]'));
+  await page.goBack();
+  await visible(voice.getByText("Tracked edit · Not accepted"));
+  const negative = button(page, /^No auto-renewal\s*9$/);
+  await negative.press("Enter");
+  assert.equal(await negative.getAttribute("aria-pressed"), "true");
+  assert.equal(await rows.count(), 9);
+  assert.ok((await rows.locator(".aqQuote").allTextContents()).every((text) => /shall not automatically renew/.test(text)));
+  const workbook = rows.filter({ hasText: "Practice Workbook Order Form" });
+  const contrary = await workbook.locator(".aqQuote").innerText();
+  await workbook.getByRole("button").click();
+  await page.waitForURL((url) => url.searchParams.get("id") === "demo-workbooks" && url.searchParams.get("clause") === "term");
+  await visible(page.locator("#clause-term mark"));
+  assert.equal(await page.locator("#clause-term mark").innerText(), contrary);
+  await visible(workbook.locator('button[aria-current="true"]'));
+  assert.equal(await negative.getAttribute("aria-pressed"), "true", "Dock the group containing the open source");
+  await page.goBack();
+  await visible(workbook.locator('button[aria-current="true"]'));
+  await page.setViewportSize({ width: 390, height: 844 });
+  await click(page, /^Auto-renewal\s*13$/);
+  assert.equal(await rows.count(), 13);
+  await noOverflow(page);
+  await voice.getByRole("button").click();
+  await visible(page.locator("#clause-term + .pendingEdit ins"));
+  assert.equal(await page.locator(".aqPanel").count(), 0);
+  await noOverflow(page);
+  await page.setViewportSize({ width: 1440, height: 900 });
+  await page.goto(`${origin}/?view=portfolio&tab=copilot`);
+  for (const [label, submit] of [["Copilot question", "Run Copilot"], ["Ask a portfolio question", "Ask Portfolio"]]) {
+    const form = page.locator("form").filter({ has: page.getByLabel(label) });
+    await form.getByLabel(label).fill("Which contracts do not renew automatically?");
+    await click(form, submit);
+    await visible(button(form, /^No auto-renewal\s*9$/));
+    assert.equal(await form.locator(".clmFeedRow").count(), 9);
+    await click(form, /^Auto-renewal\s*13$/);
+    assert.equal(await form.locator(".clmFeedRow").count(), 13);
+    assert.equal(await form.locator(".pendingEdit").count(), 6);
+  }
+  await page.close();
+  console.log("Both renewal groups, selected sources on Back, pending notices, comparison and composer clearance ✓");
+}
+
+async function checkReviewExceptions(page, mixedId) {
+  await page.goto(origin);
+  const ref = `Matter ${mixedId.slice(0, 8)}`;
+  for (const title of ["Recent contracts", "Returned drafts"]) {
+    const section = page.locator("section.wsCard").filter({ has: page.getByRole("heading", { name: title }) });
+    await visible(section.getByText(ref, { exact: false }));
+  }
+  await page.goto(`${origin}/?view=assistant`);
+  await visible(page.locator(".aqContext").getByText("Workspace portfolio"));
+  assert.equal(await page.locator(".aqScopes").getByRole("button", { name: "Portfolio", exact: true }).getAttribute("aria-pressed"), "true");
+  assert.equal(await page.locator(".aqContext").getByText("Master Services Agreement").count(), 0);
+  await page.getByLabel("Question for Quill").fill("Which contracts renew automatically?");
+  await click(page, "Send question");
+  const review = page.locator(".aqTurn").last().locator(".reviewExceptions");
+  assert.ok(await review.locator(".aqSource").evaluateAll((buttons) =>
+    buttons.every((btn) => btn.getClientRects().length === 0)),
+  "Closed unresolved-contract links must stay hidden");
+  await review.locator("summary").click();
+  const rows = review.getByRole("button");
+  assert.ok((await rows.count()) >= 2);
+  assert.ok(await rows.evaluateAll((buttons) => buttons.every((btn) =>
+    [...btn.querySelectorAll("span, small")].every((el) =>
+      !el.clientWidth || (el.scrollWidth <= el.clientWidth && el.scrollHeight <= el.clientHeight)))));
+  await noOverflow(page);
+  await rows.filter({ hasText: ref }).click();
+  await page.waitForURL((url) => url.searchParams.get("id") === mixedId);
+  console.log("Same-title labels, unclipped renewal exceptions and direct links to unresolved contracts ✓");
+}
+
+async function checkIntake(page) {
+  const workflowId = "wf-mutual-nda";
+  const businessUnitId = "bu-assessment-platforms";
+  const answers = { counterpartyName: "Field & Garden", governingLaw: "Delaware", confidentialityYears: 4 };
+  const sessions = async () => (await fetch(`${origin}/api/workflows/sessions`)).json();
+  const before = await sessions();
+  const { session } = await post("workflows/sessions", {
+    workflowId, businessUnitId, variables: answers, draft: true,
+  });
+  const legacy = `${origin}/?workflow=${workflowId}&session=${session.id}`;
+  await page.goto(legacy);
+  await heading(page, "Saved intake");
+  const form = page.locator(".wpIntake");
+  assert.equal(await form.getByLabel("Business unit").inputValue(), businessUnitId);
+  assert.equal(await form.getByLabel("Counterparty legal name").inputValue(), answers.counterpartyName);
+  assert.equal(await form.getByLabel("Governing law").inputValue(), "Delaware");
+  for (const name of ["Business purpose", "Effective date", "Full name"]) {
+    assert.equal(await form.getByLabel(name).inputValue(), "", `${name} cannot be invented`);
+  }
+  await form.getByLabel("Business purpose").fill("Joint planning");
+  await click(form, "Save draft");
+  await visible(form.getByText(/Revision 2/));
+  const savedUrl = new URL(page.url());
+  assert.equal(savedUrl.searchParams.get("session"), session.id);
+  assert.equal(savedUrl.searchParams.get("view"), "intake");
+  await page.reload();
+  await heading(page, "Saved intake");
+  assert.equal(await form.getByLabel("Business purpose").inputValue(), "Joint planning");
+  await form.getByLabel("Effective date").fill("2027-03-12");
+  await form.getByLabel("Full name").fill("Robin Hart");
+  await form.getByLabel("Title", { exact: true }).fill("General Counsel");
+  await form.getByLabel("Email").fill("rh@example.test");
+  await click(form, "Submit and create review");
+  await heading(page, "Completed intake");
+  await page.goto(legacy);
+  await visible(button(form, "Open linked review"));
+  assert.equal(await button(form, "Submit and create review").count(), 0);
+  assert.equal(await form.locator("input:enabled,select:enabled,textarea:enabled").count(), 0);
+  const after = await sessions();
+  assert.equal(after.length, before.length + 1);
+  const completed = after.find((item) => item.id === session.id);
+  assert.ok(completed.linkedReviewId);
+  const doc = await (await fetch(`${origin}/api/doc?id=${completed.linkedReviewId}`)).json();
+  assert.match(doc.title, /Field & Garden/);
+  assert.notEqual(doc.dealVariables.contractValueUsd, 0, "A missing NDA fee is not zero");
+  await click(form, "Open linked review");
+  await page.waitForURL((url) => url.searchParams.get("id") === completed.linkedReviewId);
+  await visible(page.locator(".desk .stage").getByText(/Joint planning/).first());
+  await page.goto(`${legacy}-missing`);
+  await visible(page.getByText(/Saved intake not found/));
+  assert.equal(await form.count(), 0);
+  console.log("Legacy and canonical links resume the same intake and lead to a single generated review ✓");
+}
 
 // Playwright considers offscreen headings visible. Count the titles actually
 // readable inside the scrollable list before any keyboard or pointer action.
@@ -67,6 +309,44 @@ try {
   const nav = (label) =>
     a.getByRole("navigation", { name: "Main" }).getByRole("link", { name: label, exact: true }).click();
   await visible(a.getByRole("heading", { name: /Good (morning|afternoon|evening), Alex/ }));
+  const deskLink = a.getByRole("navigation", { name: "Main" }).getByRole("link", { name: "Review Desk", exact: true });
+  assert.equal(await deskLink.getAttribute("href"), "/?view=contracts");
+  await deskLink.click();
+  await heading(a, "Contracts");
+  assert.equal(new URL(a.url()).searchParams.get("id"), null);
+  await nav("Home");
+  const { horizon, riskMap } = await (await fetch(`${origin}/api/portfolio`)).json();
+  const returned = horizon.urgent.filter((entry) => entry.kind === "hidden_redline");
+  if (returned.length) {
+    const priorities = a.locator(".wsGrid .wsCard").first().locator("button.wsRow");
+    await visible(priorities.first());
+    const affected = returned.flatMap((entry) => entry.affected);
+    const leading = await priorities.first().innerText();
+    const [source] = affected;
+    assert.ok(leading.includes(source.title), `Expected ${source.title} first, found ${leading}`);
+    const expand = button(a, /^Show all \d+ priorities$/);
+    if (await expand.count()) await expand.click();
+    const ids = await priorities.evaluateAll((buttons) => buttons.map((el) => el.dataset.matterId));
+    assert.deepEqual(ids.slice(0, affected.length).sort(), affected.map((row) => row.docId).sort());
+    await priorities.first().click();
+    await visible(dialog(a).getByRole("button", { pressed: true }).filter({ hasText: /Untracked|Mixed/ }));
+    assert.equal(new URL(a.url()).searchParams.get("issue"), source.sourceId);
+    assert.equal(new URL(a.url()).searchParams.get("id"), source.docId);
+    const doc = await (await fetch(`${origin}/api/doc?id=${source.docId}`)).json();
+    const round = doc.rounds.at(-1);
+    const issue = round.returns.at(-1).issues.find((row) => row.id === source.sourceId);
+    const anchor = round.sent[issue.source]?.id;
+    if (anchor) {
+      await visible(a.locator(`#clause-${anchor}.focus`));
+      const section = doc.clauses.slice(0, doc.clauses.findIndex((c) => c.id === anchor) + 1)
+        .findLast((c) => c.kind === "heading");
+      if (section) assert.equal(
+        await a.locator(".sections button.selected div").innerText(), section.text.replace(/^\d+(\.\d+)*\.\s*/, ""),
+      );
+    }
+    await a.goBack();
+    await visible(a.locator(".wsBrief"));
+  }
   const reminders = async () => (await fetch(`${origin}/api/notifications`)).json();
   const { notifications } = await reminders();
   await a.getByRole("button", { name: /^Notifications/ }).click();
@@ -80,12 +360,50 @@ try {
     await a.waitForURL(
       (url) => url.searchParams.get("view") === view && url.searchParams.get("id") === item.docId,
     );
+    const attribute = item.kind === "approval" ? "data-step-id" : "data-obligation-id";
+    await visible(a.locator(`[${attribute}="${item.sourceId}"]`));
+    assert.equal(await a.locator(`[${attribute}]`).count(), 1);
+    await a.reload();
+    await visible(a.locator(`[${attribute}="${item.sourceId}"]`));
     assert.ok((await reminders()).notifications.find((row) => row.id === item.id)?.read);
     await nav("Home");
     console.log("Notification opens its matter and persists the read receipt ✓");
   } else {
     await visible(a.getByText("No active reminders."));
     await click(a, "Close notifications");
+  }
+  if (riskMap.totalContracts === 22 && riskMap.points.some((p) => p.docId === "demo-voice"))
+    await checkRenewalEvidence();
+  const vanguard = riskMap.points.find((doc) => doc.docId === "demo-item-bank");
+  if (vanguard) {
+    await nav("My Work");
+    await click(a, /^All work/);
+    await click(a, `Obligation: ${vanguard.title}`);
+    const exact = a.locator('[data-obligation-id="obl-demo-item-bank-renewal"]');
+    await visible(exact);
+    assert.equal(await a.locator("[data-obligation-id]").count(), 1);
+    await visible(exact.locator("details[open]"));
+    await a.reload();
+    await visible(exact);
+    await a.setViewportSize({ width: 390, height: 844 });
+    assert.ok(await exact.evaluate((el) => {
+      const text = el.firstElementChild.getBoundingClientRect();
+      return text.width > el.clientWidth * 0.85 && el.querySelector("summary").getBoundingClientRect().height >= 44 &&
+        [...el.querySelectorAll(":scope > button")].every((btn) =>
+        btn.getBoundingClientRect().height >= 44 && btn.getBoundingClientRect().top >= text.bottom);
+    }), "Obligation actions must fit below the source on phones");
+    await noOverflow(a);
+    await a.setViewportSize({ width: 1440, height: 900 });
+    await click(a, "Show all obligations");
+    await visible(a.locator("[data-obligation-id]").nth(1));
+    await a.goBack();
+    await visible(exact);
+    const staleLink = new URL(a.url());
+    staleLink.searchParams.set("obligationId", "outdated-step");
+    await a.goto(staleLink.href);
+    await visible(a.getByText(/This obligation was replaced/));
+    assert.equal(await a.locator("[data-obligation-id]").count(), 0);
+    console.log("Critical changes first; My Work opens the exact renewal, handles reload, Back and stale links ✓");
   }
   for (const page of [
     "Dashboard",
@@ -124,7 +442,6 @@ try {
     assert.equal(a.url(), portfolioUrl);
     await heading(a, "Portfolio");
   };
-  const { horizon, riskMap } = await (await fetch(`${origin}/api/portfolio`)).json();
   if (horizon.urgent.length > 3) {
     await visible(a.locator(".pfBrief > button"));
     assert.equal(await a.locator(".pfBrief > :not(button)").count(), 3);
@@ -138,14 +455,60 @@ try {
   await visible(a.locator(".desk .stage"));
   await a.goBack();
   await nav("Home");
-  await click(a, "Ask Quill");
-  const question = "What is the liability cap?";
+  await visible(a.locator(".wsBrief"));
+  const homeUrl = a.url();
+  await click(a, "Ask Quill panel");
+  await visible(a.locator(".aqPanel"));
+  await visible(a.locator(".wsBrief"));
+  assert.deepEqual(
+    await a.locator(".wsBrief button span").allInnerTexts(),
+    ["Urgent items", "Pending approvals", "With counterparties", "Open renewals"],
+  );
+  assert.ok(await a.locator(".wsBrief").evaluate((brief) => {
+    const label = brief.querySelector(".wsBriefLabel").getBoundingClientRect();
+    const buttons = [...brief.querySelectorAll("button")].map((btn) => btn.getBoundingClientRect());
+    return buttons.length === 4 &&
+      buttons.every((box) => box.top >= label.bottom - 1) &&
+      Math.round(buttons[0].top) === Math.round(buttons[1].top) &&
+      Math.round(buttons[2].top) === Math.round(buttons[3].top) &&
+      buttons[0].left < buttons[1].left &&
+      buttons[2].left < buttons[3].left;
+  }), "Daily brief must keep Urgent, Pending, Counterparties, Renewals in order beside Ask Quill");
+  assert.equal(a.url(), homeUrl);
+  assert.equal(await button(a, "Ask Quill panel").getAttribute("aria-expanded"), "true");
+  assert.equal(await a.locator("#ask-quill-panel").count(), 1);
+  await a.waitForFunction(() => document.activeElement?.getAttribute("aria-label") === "Question for Quill");
+  assert.ok(await a.evaluate(() => {
+    const panel = document.querySelector(".aqPanel").getBoundingClientRect();
+    return ["Ask Quill panel", "Search contracts"].every((name) => {
+      const box = document.querySelector(`[aria-label="${name}"]`).getBoundingClientRect();
+      return box.bottom <= panel.top + 1 || box.right <= panel.left + 1;
+    });
+  }), "Home Ask Quill must leave the launcher and search usable");
+  assert.equal(await a.locator(".aqScopes").getByRole("button", { name: "Portfolio", exact: true }).getAttribute("aria-pressed"), "true");
+  await visible(a.locator(".aqContext").getByText("Workspace portfolio"));
+  assert.equal(await a.locator(".aqPanel").getByText("Master Services Agreement").count(), 0);
+  await click(a.locator(".aqScopes"), "Document");
+  await visible(a.getByLabel("Contract", { exact: true }));
+  assert.match(await a.locator(".aqContext").innerText(), /Choose a contract/);
+  await click(a.locator(".aqScopes"), "Portfolio");
+  await a.waitForFunction(() => document.activeElement?.getAttribute("aria-label") === "Question for Quill");
+  const draft = "Which contracts limit liability?";
+  await a.keyboard.type(draft);
+  assert.equal(await a.getByLabel("Question for Quill").inputValue(), draft);
+  await click(a, "Expand Ask Quill");
+  await heading(a, "Ask Quill");
+  assert.equal(new URL(a.url()).searchParams.get("view"), "assistant");
+  assert.equal(new URL(a.url()).searchParams.get("id"), null);
+  assert.equal(await a.getByLabel("Question for Quill").inputValue(), draft);
+  await a.waitForFunction(() => document.activeElement?.getAttribute("aria-label") === "Question for Quill");
+  const question = "Which contracts limit liability?";
   await a.getByLabel("Question for Quill").fill(question);
   await click(a, "Send question");
   const citation = a.getByTitle("Show exact quote in Review Desk").first();
   await visible(citation);
-  await click(a, "Expand Ask Quill");
-  await heading(a, "Ask Quill");
+  assert.equal(await a.locator(".aqPanel").count(), 0);
+  await visible(a.locator(".aqPage").getByRole("log").getByText(question, { exact: true }));
   await a.getByLabel("Question for Quill").fill("Any exceptions?");
   await click(a, "Send question");
   await visible(a.locator(".aqTurn").nth(1));
@@ -158,9 +521,43 @@ try {
   await visible(a.locator(".paper mark"));
   assert.equal(await a.locator(".paper mark").innerText(), quote);
   await visible(a.locator(".desk .reviewWrap .aqTurn").nth(1));
+  const draftButton = button(a, "Draft internal comment");
+  if (await draftButton.count()) {
+    const review = new URL(a.url()).searchParams.get("id");
+    const rev = async () => (await (await fetch(`${origin}/api/doc?id=${review}`)).json()).revision;
+    const before = await rev();
+    await draftButton.click();
+    await visible(button(dialog(a), "Post internal comment"));
+    assert.equal(await dialog(a).getByLabel("Audience").count(), 0);
+    await dialog(a).locator("textarea").fill("Check the cap and exceptions with counsel.");
+    await click(dialog(a), "Close");
+    assert.equal(await rev(), before, "A draft without confirmation cannot post a comment");
+  }
   for (const action of ["Share", "Compare", "Export"]) await button(a, action).click({ trial: true });
   await click(a, "Close Ask Quill");
   await visible(a.locator(".desk .reviewWrap .review"));
+  const opened = new URL(a.url()).searchParams.get("id");
+  await nav("Home");
+  await deskLink.click();
+  await a.waitForURL((url) => url.searchParams.get("id") === opened);
+  await visible(a.locator(".desk .stage"));
+  assert.notEqual(opened, "sample");
+  await a.setViewportSize({ width: 390, height: 844 });
+  assert.ok(await a.evaluate(() =>
+    [...document.querySelectorAll(".desk header button")].filter((btn) => btn.offsetParent).every((btn) => {
+      const box = btn.getBoundingClientRect();
+      return box.width >= 44 && box.height >= 44;
+    })), "Review Desk header controls must be at least 44px on a phone");
+  assert.ok(await a.evaluate(() =>
+    [...document.querySelectorAll(".tools button")].filter((btn) => btn.offsetParent).every((btn) => {
+      const box = btn.getBoundingClientRect();
+      return box.width >= 44 && box.height >= 44;
+    })), "Review Desk toolbar controls must be at least 44px on a phone");
+  await a.getByTitle("Switch document").click();
+  await visible(a.locator(".desk header .dropdown").getByRole("button", { name: "Share review" }));
+  await visible(a.locator(".desk header .dropdown").getByRole("button", { name: "Compare versions" }));
+  await a.keyboard.press("Escape");
+  await a.setViewportSize({ width: 1440, height: 900 });
   await click(a, "Workspace navigation");
   await nav("Dashboard");
   await a.locator(".insMetric").filter({ hasText: "High risk" }).click();
@@ -192,7 +589,7 @@ try {
     await noOverflow(phone);
     await marker.tap();
     await phone.waitForURL((url) => url.searchParams.get("id") === "demo-insights");
-    await button(phone, "Ask Quill").tap();
+    await button(phone, "Ask Quill panel").tap();
     await phone.getByLabel("Question for Quill").fill(question);
     await button(phone, "Send question").tap();
     const source = phone.locator(".aqSource").first();
@@ -438,7 +835,11 @@ try {
   await noOverflow(b);
   await click(dialog(b), "Close");
   console.log("Mobile review panel ✓");
+  await checkIntake(a);
+  const mixedId = await checkMixedReturn(a);
+  await checkReviewExceptions(a, mixedId);
   assert.deepEqual(errors, []);
+  await protectedWorkflow(browser);
 } finally {
   await browser.close();
 }

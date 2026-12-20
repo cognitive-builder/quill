@@ -21,6 +21,7 @@ import {
   Menu,
   Network,
   PanelLeft,
+  PanelRightOpen,
   PenLine,
   Plus,
   Search,
@@ -31,7 +32,8 @@ import {
   X,
 } from "lucide-react";
 import { Avatar, Icon, response, useDesk } from "./ui.jsx";
-import { locationFor, pageParams } from "./navigation.js";
+import { assistantMatter, locationFor, pageParams, reviewMatter, taskRoute } from "./navigation.js";
+import { accountLabel, homePriorities, matterReference, records, workItems } from "./insights-data.js";
 import { Contracts, Dashboard, MyWork } from "./insights.jsx";
 import Assistant from "./assistant.jsx";
 import NotificationBell from "./notifications.jsx";
@@ -82,22 +84,28 @@ const date = (value, options = { month: "short", day: "numeric" }) =>
 const words = (value) => value?.replaceAll("_", " ");
 
 export function Sidebar({ compact = false }) {
-  const { name, doc, role, protectedMode, route, navOpen, setNavOpen, navigate, manageAccess, show, ask } =
-    useDesk();
+  const {
+    name, username, doc, role, protectedMode, route, navOpen, setNavOpen, navigate, manageAccess, show, ask, assistantOpen,
+    lastReviewId,
+  } = useDesk();
   function item([key, label, I]) {
     const active = route.view === key;
-    const params = pageParams(key, doc.id);
+    const deskId = reviewMatter(route, lastReviewId);
+    const params = key === "assistant" ? { id: assistantMatter(route) }
+      : key === "review" ? { id: deskId }
+      : pageParams(key, route.id);
     return (
       <a
         key={key}
-        title={label}
+        title={key === "assistant" ? "Ask Quill · Full page" : label}
         aria-label={label}
         aria-current={active ? "page" : undefined}
-        href={locationFor(key, params)}
+        href={key === "review" && !deskId ? locationFor("contracts") : locationFor(key, params)}
         onClick={(e) => {
           if (e.metaKey || e.ctrlKey || e.shiftKey || e.altKey) return;
           e.preventDefault();
-          navigate(key, params);
+          if (key === "review" && !deskId) navigate("contracts");
+          else navigate(key, params);
         }}
       >
         <I size={18} />
@@ -139,7 +147,13 @@ export function Sidebar({ compact = false }) {
               icon={GitCompareArrows}
               onClick={() => show({ type: "rounds" })}
             />
-            <Icon label="Ask Quill" icon={Sparkles} onClick={ask} />
+            <Icon
+              label="Ask Quill panel"
+              icon={Sparkles}
+              aria-expanded={assistantOpen}
+              aria-controls={assistantOpen ? "ask-quill-panel" : undefined}
+              onClick={ask}
+            />
           </>
         ) : (
           groups.map(([title, items]) => (
@@ -154,7 +168,7 @@ export function Sidebar({ compact = false }) {
           {(!compact || navOpen) && (
             <span>
               <b>{name}</b>
-              <small>{protectedMode ? `Workspace ${role}` : "Local demo"}</small>
+              <small>{protectedMode ? `@${username} · ${role}` : "Local demo"}</small>
             </span>
           )}
         </button>
@@ -164,7 +178,7 @@ export function Sidebar({ compact = false }) {
 }
 
 export function Workspace() {
-  const { route, navigate, setNavOpen, ask } = useDesk();
+  const { route, navigate, setNavOpen, ask, assistantOpen } = useDesk();
   const [, label, , Page] = pages.find(([key]) => key === route.view) || ["", "Page not found"];
   const ownTitle = ["home", "dashboard", "contracts", "work"].includes(route.view);
   useEffect(() => {
@@ -198,24 +212,34 @@ export function Workspace() {
             <kbd>⌘ K</kbd>
           </button>
           {route.view !== "assistant" && (
-            <button className="wsAsk" onClick={ask}>
-              <Sparkles />
+            <button
+              className="wsAsk"
+              aria-label="Ask Quill panel"
+              title={assistantOpen ? "Close Ask Quill" : "Open Ask Quill in a side panel"}
+              aria-expanded={assistantOpen}
+              aria-controls={assistantOpen ? "ask-quill-panel" : undefined}
+              onClick={ask}
+            >
+              <PanelRightOpen />
               Ask Quill
             </button>
           )}
           <NotificationBell />
         </div>
-        <div className="wsScroll">
-          <main className="wsContent">
-            {!ownTitle && <h1>{label}</h1>}
-            {Page ? (
-              <Page key={route.view} />
-            ) : (
-              <button className="outline" onClick={() => navigate("home")}>
-                Return home
-              </button>
-            )}
-          </main>
+        <div className="wsBody">
+          <div className="wsScroll">
+            <main className="wsContent">
+              {!ownTitle && <h1>{label}</h1>}
+              {Page ? (
+                <Page key={route.view} />
+              ) : (
+                <button className="outline" onClick={() => navigate("home")}>
+                  Return home
+                </button>
+              )}
+            </main>
+          </div>
+          {route.view !== "assistant" && assistantOpen && <Assistant panel />}
         </div>
       </div>
     </div>
@@ -252,13 +276,13 @@ function useResources(...urls) {
   ];
 }
 
-function Section({ title, view, children }) {
+function Section({ title, view, params, children }) {
   const { navigate } = useDesk();
   return (
     <section className="wsCard">
       <div className="wsCardHead">
         <h2>{title}</h2>
-        <button onClick={() => navigate(view)} aria-label={`View all: ${title}`}>
+        <button onClick={() => navigate(view, params)} aria-label={`View all: ${title}`}>
           View all <ArrowRight />
         </button>
       </div>
@@ -268,58 +292,32 @@ function Section({ title, view, children }) {
 }
 
 function Home() {
-  const { name, role, navigate, openDoc, upload } = useDesk();
+  const { name, username, role, protectedMode, navigate, openDoc, upload } = useDesk();
+  const [expanded, setExpanded] = useState(false);
   const [data, waiting] = useResources("/api/portfolio", "/api/v1/obligations", "/api/list");
   if (!data) return waiting;
   const [{ riskMap, horizon }, { obligations }, recent] = data;
-  const points = new Map(riskMap.points.map((p) => [p.docId, p]));
+  const docs = records(riskMap.points, horizon.bottlenecks, obligations);
+  const points = new Map(docs.map((d) => [d.docId, d]));
   const renewals = obligations
-    .filter((o) => o.category === "renewal" && ["open", "in_progress"].includes(o.status) && o.dueDate)
-    .sort((a, b) => a.dueDate.localeCompare(b.dueDate));
-  const pending = horizon.bottlenecks
-    .flatMap((c) =>
-      c.items.filter((i) => i.status === "pending").map((i) => ({ ...i, approver: c.approverLabel })),
-    )
-    .sort((a, b) => b.waitingDays - a.waitingDays);
+    .filter((o) => o.category === "renewal" && ["open", "in_progress"].includes(o.status))
+    .sort((a, b) => (a.dueDate || "z").localeCompare(b.dueDate || "z"));
+  const items = workItems(docs);
+  const pending = items.filter((i) => i.type === "approval");
   const returned = recent.filter((d) => d.hasReturn);
-  const byMatter = new Map();
-  for (const entry of horizon.urgent) {
-    const point = points.get(entry.docId);
-    const hidden = point?.hiddenRedlineCount > 0;
-    byMatter.set(entry.docId, {
-      id: entry.docId,
-      title: entry.title,
-      tag: hidden ? "Returned" : "High risk",
-      tone: "red",
-      icon: CircleAlert,
-      detail: hidden ? "Inspect unannounced changes" : "Review exceptions to the playbook",
-    });
-  }
-  for (const item of pending) {
-    byMatter.set(item.reviewId, {
-      id: item.reviewId,
-      title: item.title,
-      tag: item.overdue ? "Overdue" : "Approval",
-      tone: "amber",
-      icon: CheckCheck,
-      approval: true,
-      detail: `${item.approver} · ${item.waitingDays} ${item.waitingDays === 1 ? "day" : "days"} in queue`,
-    });
-  }
-  for (const p of horizon.waitingInternal) {
-    if (!byMatter.has(p.docId) && points.get(p.docId)?.owner === name)
-      byMatter.set(p.docId, {
-        id: p.docId,
-        title: p.title,
-        tag: "Review",
-        tone: "blue",
-        icon: FileText,
-        detail: "Your internal review queue",
-      });
-  }
-  const priorities = [...byMatter.values()].sort(
-    (a, b) => Number(points.get(b.id)?.owner === name) - Number(points.get(a.id)?.owner === name),
-  );
+  const priorities = homePriorities(items, name, username).map((item) => {
+    const approval = item.type === "approval";
+    const obligation = item.type === "obligation";
+    const hidden = item.type === "assignment" && item.doc.hiddenRedlineCount > 0;
+    const { title, docId } = item.doc;
+    const ref = matterReference(item.doc);
+    return {
+      key: `${docId}:${item.type}:${item.id}`, id: docId, title, detail: `${ref} · ${item.title}`, target: item.target,
+      tag: hidden ? "Returned" : item.overdue ? "Overdue" : approval ? "Approval" : obligation ? "Deadline" : "Review",
+      icon: hidden ? CircleAlert : approval ? CheckCheck : obligation ? CalendarClock : FileText,
+      tone: hidden || item.overdue ? "red" : approval || obligation ? "amber" : "blue",
+    };
+  });
   const today = new Date();
   const hour = Number(
     today.toLocaleString("en-US", {
@@ -340,6 +338,7 @@ function Home() {
               day: "numeric",
               year: "numeric",
             })}
+            {protectedMode && ` · @${username}`}
           </span>
           <h1>
             Good {mood}, {name.trim().split(/\s+/)[0]}
@@ -361,13 +360,13 @@ function Home() {
       <div className="wsBrief">
         <div className="wsBriefLabel">
           <Feather size={19} />
-          Daily brief
+          {protectedMode ? "Workspace brief" : "Daily brief"}
         </div>
         {[
           [horizon.urgent.length, "Urgent items", "portfolio", { tab: "risk" }],
-          [pending.length, "Pending approvals", "approvals"],
+          [pending.length, "Pending approvals", "approvals", { filter: "pending" }],
           [horizon.waitingCounterparty.length, "With counterparties", "work", { scope: "all", stage: "counterparty_review" }],
-          [renewals.length, "Open renewals", "obligations"],
+          [renewals.length, "Open renewals", "obligations", { filter: "renewals" }],
         ].map(([value, title, view, params]) => (
           <button key={title} onClick={() => navigate(view, params)}>
             <strong>{value}</strong>
@@ -379,12 +378,13 @@ function Home() {
         ))}
       </div>
       <div className="wsGrid">
-        <Section title="Today’s priorities" view="work">
-          {priorities.slice(0, 4).map(({ id, title, tag, tone, icon: I, detail, approval }) => (
+        <Section title={protectedMode ? "My priorities" : "Today’s priorities"} view="work" params={{ scope: protectedMode ? "me" : "all" }}>
+          {(expanded ? priorities : priorities.slice(0, 4)).map(({ key, id, title, tag, tone, icon: I, detail, target }) => (
             <button
-              key={id}
+              key={key}
               className="wsRow"
-              onClick={() => (approval ? navigate("approvals", { id, tab: "approvals" }) : openDoc(id))}
+              data-matter-id={id}
+              onClick={() => navigate(...target)}
             >
               <span className={`wsGlyph ${tone}`}>
                 <I />
@@ -397,21 +397,28 @@ function Home() {
               <ChevronRight />
             </button>
           ))}
-          {!priorities.length && <p className="wsEmpty">No pending approvals or urgent reviews.</p>}
+          {priorities.length > 4 && (
+            <button className="blueText" aria-expanded={expanded} onClick={() => setExpanded(!expanded)}>
+              {expanded ? "Show fewer" : `Show all ${priorities.length} priorities`}
+            </button>
+          )}
+          {!priorities.length && <p className="wsEmpty">
+            {protectedMode ? "No open items assigned to you." : "No pending approvals or urgent reviews."}
+          </p>}
         </Section>
         <Section title="Renewal deadlines" view="obligations">
           {renewals.slice(0, 4).map((o) => {
             const day = `${o.dueDate}T12:00:00Z`;
             return (
-              <button key={o.id} className="wsRow" onClick={() => openDoc(o.docId, o.citation)}>
+              <button key={o.id} className="wsRow" onClick={() => navigate(...taskRoute("obligation", o.docId, o.id))}>
                 <span className="wsDay">
-                  {date(day, { month: "short" })}
-                  <b>{date(day, { day: "numeric" })}</b>
+                  {o.dueDate ? date(day, { month: "short" }) : "Date"}
+                  <b>{o.dueDate ? date(day, { day: "numeric" }) : "—"}</b>
                 </span>
                 <span className="wsText">
                   <b>{o.title}</b>
                   <small>
-                    {o.autoRenew ? "Opt-out deadline" : "Renewal decision"} · {o.owner}
+                    {o.needsReview ? "Review deadline" : o.autoRenew ? "Opt-out deadline" : "Renewal decision"} · {accountLabel(o.owner, o.ownerUsername)}
                   </small>
                 </span>
                 <ChevronRight />
@@ -427,7 +434,7 @@ function Home() {
               <span className="wsText">
                 <b>{d.title}</b>
                 <small>
-                  {d.owner || "Unassigned"} · v{d.revision} · {date(d.createdAt)}
+                  {matterReference({ ...d, docId: d.id })} · {accountLabel(d.owner, d.ownerUsername)} · v{d.revision} · {date(d.updatedAt || d.createdAt)}
                 </small>
               </span>
               <span className="wsTag">{words(points.get(d.id)?.lifecycleState)}</span>
@@ -438,13 +445,14 @@ function Home() {
         </Section>
         <Section title="Returned drafts" view="contracts">
           {returned.slice(0, 5).map((d) => (
-            <button key={d.id} className="wsRow" onClick={() => navigate("review", { id:d.id, panel:"rounds" })}>
+            <button key={d.id} className="wsRow"
+              onClick={() => navigate("review", { id: d.id, panel: "rounds", issue: points.get(d.id)?.hiddenIssueId })}>
               <span className="wsGlyph blue">
                 <GitCompareArrows />
               </span>
               <span className="wsText">
                 <b>{d.title}</b>
-                <small>{d.round}</small>
+                <small>{matterReference({ ...d, docId: d.id })} · {d.round}</small>
               </span>
               <ChevronRight />
             </button>
@@ -457,7 +465,8 @@ function Home() {
 }
 
 function Playbooks() {
-  const { route, doc, show, navigate, setPlaybookDraft } = useDesk();
+  const { route, doc, show, navigate, setPlaybookDraft, lastReviewId } = useDesk();
+  const deskId = reviewMatter(route, lastReviewId);
   const [data, waiting] = useResources("/api/playbooks");
   if (!data) return waiting;
   const [books] = data;
@@ -489,14 +498,15 @@ function Playbooks() {
           <button
             onClick={() => {
               setPlaybookDraft(null);
-              navigate("review", { id: doc.id });
+              if (!deskId) return navigate("contracts");
+              navigate("review", { id: deskId });
               show({ type: "settings", book });
             }}
           >
             Use in Review Desk <ArrowRight />
           </button>
         </div>
-        <p className="wsEmpty">Current contract: {doc.title}</p>
+        <p className="wsEmpty">{deskId && doc.id === deskId ? `Current contract: ${doc.title}` : "Choose a contract in Review Desk to apply this playbook."}</p>
         {book.playbook.rules.map((rule) => (
           <details className="wsRule" key={rule.id}>
             <summary>

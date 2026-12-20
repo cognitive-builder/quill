@@ -3,14 +3,18 @@ import assert from "node:assert/strict";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
+import { createServer } from "node:http";
+import { once } from "node:events";
 import {
   buildMonthlyCommitments,
   DEFAULT_STANDING_RULES,
   evaluateStandingAlerts,
   extractObligations,
+  reconcileObligations,
   scheduleRenewalWatch,
   updateObligationStatus,
 } from "../src/domain/obligations.js";
+import { createHandler } from "../src/server/server.js";
 import { createWorkflowRuntime } from "../src/server/workflow-runtime.js";
 
 const activeMsa = {
@@ -74,14 +78,39 @@ test("Layer 6 Obligations: extracts renewal opt-out, payment, security SLA, comp
   assert.equal(jan2027.autoRenewalCount, 1);
 });
 
+test("unknown renewal amounts never become zero or silently complete a partial total", () => {
+  const notice = { category: "renewal", status: "open", renewalDate: "2027-04-01", dueDate: "2027-03-01" };
+  for (const value of [null, 0, undefined]) {
+    const row = { ...notice, docId: "missing", contractValueUsd: value };
+    const [unknown] = buildMonthlyCommitments([row]);
+    assert.equal(unknown.totalCommitmentUsd, null);
+    assert.equal(unknown.unknownValueCount, 1);
+    const [mixed] = buildMonthlyCommitments([row, { ...notice, docId: "known", contractValueUsd: 102.35 }]);
+    assert.equal(mixed.totalCommitmentUsd, null);
+    assert.equal(mixed.knownValueUsd, 102.35);
+    assert.equal(mixed.renewalCount, 2);
+    const [alert] = evaluateStandingAlerts([row], [{ category: "renewal", enabled: true, leadDays: 10 }], {
+      now: new Date("2027-02-28"),
+    });
+    assert.match(alert.message, /value unknown/);
+    assert.equal(alert.contractValueUsd, null);
+  }
+});
+
 test("Layer 6 Obligations: schedules durable renewal_obligation_watch timers in WorkflowRuntime", async () => {
   const folder = fs.mkdtempSync(path.join(os.tmpdir(), "quill-obl-wf-"));
   const runtime = createWorkflowRuntime({ kind: "local", folder });
   try {
-    const obs = extractObligations(activeMsa, { now: new Date("2026-01-20T00:00:00Z") });
+    const doc = structuredClone(activeMsa);
+    doc.dealVariables = { invoiceReceivedDate: "2026-01-20" };
+    doc.clauses[2].text = "Provider shall deliver a SOC 2 report eleven months after the Effective Date.";
+    const obs = extractObligations(doc, { now: new Date("2026-01-20T00:00:00Z") });
     const watch = await scheduleRenewalWatch(runtime, activeMsa, obs);
     assert.equal(watch.workflowId, "renewal-watch-msa-active-1");
-    assert.ok(watch.scheduledTimers.length >= 3);
+    assert.deepEqual(
+      watch.scheduledTimers.map((t) => t.fireAt),
+      ["2026-10-17T00:00:00.000Z", "2026-02-27T00:00:00.000Z", "2026-11-15T00:00:00.000Z"],
+    );
 
     // Advance clock past opt-out alert date and confirm durable timer fires
     const fired = await runtime.fireDueTimers("2026-11-01T00:00:00Z");
@@ -90,4 +119,155 @@ test("Layer 6 Obligations: schedules durable renewal_obligation_watch timers in 
     runtime.close?.();
     fs.rmSync(folder, { recursive: true, force: true });
   }
+});
+
+const renewal = (text, dealVariables = {}) => ({
+  id: "term",
+  owner: "Maya",
+  dealVariables,
+  clauses: [{ id: "t", text, kind: "p" }],
+});
+
+test("renewal evidence is distinct from term duration, expiry, cure and termination", () => {
+  const lead = "Effective date: 2028-01-31. Initial term: one month. ";
+  const extension =
+    "The agreement renews automatically for 12-month terms unless either party gives twenty-one (21) days’ notice of non-renewal.";
+  const [item] = extractObligations(
+    renewal(lead + extension + " Termination for cause requires 45 days’ notice."),
+  );
+  assert.equal(item.noticeDays, 21);
+  assert.equal(item.renewalDate, "2028-02-29");
+  assert.equal(item.dueDate, "2028-02-08");
+  assert.equal(item.owner, "Maya");
+  assert.equal(item.citation.start, lead.length);
+  assert.equal(item.citation.quote, extension.slice(0, -1));
+  for (const text of [
+    "This agreement does not automatically renew.",
+    "There is no automatic renewal.",
+    "This Agreement will not renew automatically.",
+    "Either party may terminate on 30 days’ notice.",
+    "A breach may be cured within 60 days after notice.",
+  ])
+    assert.deepEqual(extractObligations(renewal(lead + text)), [], text);
+});
+
+test("conflicting or missing renewal facts are flagged, never converted into default deadlines", () => {
+  const lead = "Effective 2026-03-01. Initial term: 12 months. ";
+  const clause = "Automatically renews unless either party gives ninety (90) days’ notice of non-renewal.";
+  for (const text of [
+    "An invoice is dated 2024-05-04. " + clause,
+    lead + "Automatically renews. Termination requires 10 days' notice.",
+    lead.replace("03-01", "02-30") + clause,
+    lead + clause.replace("90", "60"),
+    lead + clause.replace("days", "business days"),
+    lead + clause.replace("ninety (90)", "30 or 60"),
+    lead + clause + " Notice of non-renewal must be given 45 days before expiry.",
+    lead + clause + " The agreement shall not automatically renew.",
+    lead + clause.replace("Automatically", "Subject to mutual consent, automatically"),
+    lead + "It automatically renews provided that both parties agree. Renewal requires 30 days’ notice.",
+    lead + "It automatically renews only with prior written consent unless terminated on 30 days’ notice.",
+    lead + clause + " This clause is deleted in its entirety.",
+    lead + clause + " Renewal requires separate written approval.",
+    lead + "The agreement does not auto-renew, but renewal is automatic after year 3.",
+    lead + "The agreement does not renew automatically unless directed.",
+  ]) {
+    const [item] = extractObligations(renewal(text));
+    assert.equal(item.needsReview, true, text);
+    assert.equal(item.dueDate, null);
+    assert.equal(item.alertAt, null);
+    assert.deepEqual(evaluateStandingAlerts([item]), []);
+  }
+});
+
+test("an uncertain payment trigger, conflicting period or business calendar cannot start a calendar-day timer", () => {
+  for (const text of [
+    "Invoices are due within fifteen (30) days of receipt.",
+    "Invoices are due within 15 business days of receipt.",
+    "Payment due in 30 days after acceptance.",
+    "Invoices must be paid within 20 days of receipt. Payment terms are Net 60.",
+  ]) {
+    const [item] = extractObligations(
+      renewal(text, { invoiceReceivedDate: "2026-01-01", invoiceDate: "2026-01-01" }),
+    );
+    assert.equal(item.needsReview, true, text);
+    assert.equal(item.dueDate, null);
+    assert.equal(item.alertAt, null);
+  }
+});
+
+test("moving or closing a deadline replaces stale timers and preserves manual decisions across restarts", async (t) => {
+  const folder = fs.mkdtempSync(path.join(os.tmpdir(), "quill-renew-"));
+  t.after(() => fs.rmSync(folder, { recursive: true, force: true }));
+  const runtime = createWorkflowRuntime({ folder });
+  const doc = structuredClone(activeMsa);
+  const items = extractObligations(doc);
+  const id = items[0].id;
+  await scheduleRenewalWatch(runtime, doc, items);
+  const inProgress = updateObligationStatus(items, id, {
+    owner: "Assigned reviewer",
+    status: "in_progress",
+    note: "Awaiting confirmation",
+    actor: "Manager",
+  });
+  doc.clauses[0].text = doc.clauses[0].text.replace("60 days", "90 days");
+  const { obligations } = reconcileObligations(doc, inProgress);
+  const next = obligations[0];
+  assert.equal(next.owner, "Assigned reviewer");
+  assert.equal(next.updatedBy, "Manager");
+  assert.equal(next.updatedAt, inProgress[0].updatedAt);
+  assert.equal(next.note, "Awaiting confirmation");
+  assert.equal(next.status, "in_progress");
+  assert.equal(next.dueDate, "2026-10-17");
+  const { workflowId } = await scheduleRenewalWatch(runtime, doc, obligations);
+  const replay = createWorkflowRuntime({ folder });
+  assert.deepEqual(
+    replay.getWorkflow(workflowId).timers.map((x) => x.fireAt),
+    ["2026-09-17T00:00:00.000Z"],
+  );
+  const done = updateObligationStatus(obligations, id, { status: "waived" });
+  const { extracted } = reconcileObligations(doc, done);
+  assert.deepEqual(extracted[0], done[0]);
+  await scheduleRenewalWatch(replay, doc, extracted);
+  assert.deepEqual(await createWorkflowRuntime({ folder }).fireDueTimers("2027-01-01T00:00:00Z"), []);
+  assert.deepEqual(buildMonthlyCommitments(extracted), []);
+});
+
+test("HTTP: invoice receipt starts the 15-day clock and survives re-extraction, completion cancels it", async (t) => {
+  const folder = fs.mkdtempSync(path.join(os.tmpdir(), "quill-invoice-"));
+  const handler = createHandler({ folder });
+  const server = createServer(handler).listen(0, "127.0.0.1");
+  await once(server, "listening");
+  t.after(() => {
+    server.close();
+    handler.dispose();
+    fs.rmSync(folder, { recursive: true, force: true });
+  });
+  const post = async (body, status = 200) => {
+    const res = await fetch(`http://127.0.0.1:${server.address().port}/api/v1/obligations`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify(body),
+    });
+    const result = await res.json();
+    assert.equal(res.status, status, result.error);
+    return result;
+  };
+  const extract = { type: "extract", docId: "sample" };
+  const payment = (await post(extract)).extracted.find((o) => o.category === "payment");
+  assert.equal(payment.paymentDays, 15);
+  assert.equal(payment.dueDate, null);
+  assert.equal(payment.alertAt, null);
+  const update = { type: "update", obligationId: payment.id };
+  await post({ ...update, paymentStartDate: "2026-02-29" }, 400);
+  await post({ ...update, paymentStartDate: "2028-02-29", owner: "Finance", status: "in_progress" });
+  const next = await post(extract);
+  const recorded = next.extracted.find((o) => o.id === payment.id);
+  assert.equal(recorded.owner, "Finance");
+  assert.equal(recorded.dueDate, "2028-03-15");
+  assert.equal(recorded.alertAt, "2028-03-08T00:00:00.000Z");
+  assert.ok(next.watch.scheduledTimers.some((s) => s.obligationId === payment.id));
+  await post({ ...update, status: "completed" });
+  const done = await post(extract);
+  assert.equal(done.extracted.find((o) => o.id === payment.id).status, "completed");
+  assert.ok(!done.watch.scheduledTimers.some((s) => s.obligationId === payment.id));
 });

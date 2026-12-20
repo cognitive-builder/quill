@@ -1,4 +1,4 @@
-import { useState, useRef, useEffect } from "react";
+import { Fragment, useState, useRef, useEffect } from "react";
 import { createRoot } from "react-dom/client";
 import {
   Feather,
@@ -31,7 +31,7 @@ import {
   MousePointer2,
   NotebookText,
 } from "lucide-react";
-import { Context, useDesk, Avatar, Menu, Icon, Diff, headingFor, word, openChange, response } from "./ui.jsx";
+import { Context, useDesk, Avatar, Menu, Icon, Diff, PendingEdit, headingFor, word, openChange, response } from "./ui.jsx";
 import { useNavigation } from "./navigation.js";
 import { Workspace, Sidebar } from "./workspace.jsx";
 import Assistant from "./assistant.jsx";
@@ -63,15 +63,17 @@ function arrayBufferToBase64(buffer) {
   return btoa(binary);
 }
 
-function App({ role = "owner", protectedMode = false, name: login, manageAccess }) {
+function App({ role = "owner", protectedMode = false, name: login, username, manageAccess }) {
   const current = useRef(null),
     citationRef = useRef(null),
+    assistantLauncher = useRef(null),
     bridge = useRef(null),
     timer = useRef(null),
     uploader = useRef(null);
   const [doc, setDoc] = useState(null),
     [name, setName] = useState(login || initialName);
   const [id, setId] = useState(params.get("id") || "sample");
+  const [lastReviewId, setLastReviewId] = useState(params.get("id") || "");
   const [online, setOnline] = useState(false),
     [people, setPeople] = useState([]);
   const [modal, show] = useState(null),
@@ -92,13 +94,35 @@ function App({ role = "owner", protectedMode = false, name: login, manageAccess 
   const [highlightId, setHighlightId] = useState("");
   const author = useRef(name);
   const [search, find] = useState(null);
-  const close = () => show(null);
-  const { route, navigate } = useNavigation(close, current);
+  const { route, navigate } = useNavigation(() => show(null), current);
   const [navOpen, setNavOpen] = useState(false);
   const [assistantOpen, setAssistantOpen] = useState(false);
   const [assistantThread, setAssistantThread] = useState("");
+  const [assistantAnchor, setAssistantAnchor] = useState(null);
+  const [assistantTransfer, setAssistantTransfer] = useState(null);
   const reviewing = !word && route.view === "review";
-  const requestedId = word ? id : route.id || id;
+  const boundId = word ? id : route.id;
+  const requestedId = boundId || id;
+  function close() {
+    // Dismissing a linked return should not reopen it on reload or insert
+    // another history entry between the review and its originating queue.
+    if (reviewing && route.panel === "rounds") {
+      navigate("review", { id: requestedId, clause: selected }, { replace: true });
+      const restore = () =>
+        (document.querySelector(".sections button.selected") ||
+          document.querySelector(".paper .focus") ||
+          document.querySelector("header .menu > button"))?.focus({ preventScroll: true });
+      restore();
+      requestAnimationFrame(restore);
+      setTimeout(restore, 0);
+    } else show(null);
+  }
+  function closeAssistant() {
+    setAssistantOpen(false);
+    const opener = assistantLauncher.current;
+    if (opener?.isConnected && document.activeElement?.closest(".aqPanel")) opener.focus({ preventScroll: true });
+    assistantLauncher.current = null;
+  }
   function setDrawer(open) {
     if (open) setAssistantOpen(false);
     setDrawerOpen(open);
@@ -154,7 +178,7 @@ function App({ role = "owner", protectedMode = false, name: login, manageAccess 
         find(null);
         setDrawer(false);
         setNavOpen(false);
-        setAssistantOpen(false);
+        closeAssistant();
       }
     };
     window.addEventListener("keydown", listener);
@@ -218,6 +242,12 @@ function App({ role = "owner", protectedMode = false, name: login, manageAccess 
   useEffect(() => {
     if (!reviewing) setAssistantOpen(false);
   }, [route.view]);
+  useEffect(() => {
+    if (reviewing && route.id) setLastReviewId(route.id);
+  }, [reviewing, route.id]);
+  useEffect(() => {
+    if (!word && route.view === "review" && !route.id) navigate("contracts", {}, { replace: true });
+  }, [route.view, route.id]);
   useEffect(() => {
     if (word || !route.id || current.current?.id === requestedId) return;
     const controller = new AbortController();
@@ -352,12 +382,15 @@ function App({ role = "owner", protectedMode = false, name: login, manageAccess 
     }
     show({ type: "edit", clauseId, change: c });
   }
-  async function openDoc(docId, citation, { keepConversation = false } = {}) {
+  async function openDoc(docId, citation, { keepConversation = false, turn } = {}) {
     if (bridge.current) return toast("Disconnect Word before switching documents.");
     if (!word) {
       // On desktop the conversation stays next to the highlighted source.
       // On a phone, dismiss the sheet to make the source readable.
       setAssistantOpen(keepConversation && innerWidth > 835);
+      if (keepConversation) {
+        setAssistantAnchor(citation ? { turn, docId, clauseId: citation.clauseId, start: citation.start } : null);
+      }
       citationRef.current = citation?.quote ? { ...citation, docId } : null;
       navigate("review", { id: docId, clause: citation?.clauseId });
       return;
@@ -369,7 +402,7 @@ function App({ role = "owner", protectedMode = false, name: login, manageAccess 
       toast(e.message);
     }
   }
-  if (!doc || doc.id !== requestedId)
+  if (!doc || (boundId && doc.id !== requestedId))
     return (
       <main className="loading">
         <Feather /> {error || "Opening Quill…"}
@@ -385,11 +418,24 @@ function App({ role = "owner", protectedMode = false, name: login, manageAccess 
     setNavOpen,
     assistantOpen,
     setAssistantOpen,
+    closeAssistant,
+    assistantTransfer,
+    setAssistantTransfer,
+    lastReviewId,
+    chooseMatter: (next) => {
+      if (next && next !== current.current?.id) setId(next);
+    },
     assistantThread,
-    setAssistantThread,
-    ask: () => {
+    assistantAnchor,
+    setAssistantThread: (threadId) => {
+      setAssistantAnchor(null);
+      setAssistantThread(threadId);
+    },
+    ask: (event) => {
+      if (assistantOpen) return closeAssistant();
+      assistantLauncher.current = event.currentTarget;
       setDrawer(false);
-      setAssistantOpen(!assistantOpen);
+      setAssistantOpen(true);
     },
     act,
     name,
@@ -413,6 +459,7 @@ function App({ role = "owner", protectedMode = false, name: login, manageAccess 
     openDoc,
     role,
     protectedMode,
+    username: protectedMode ? username || null : undefined,
     manageAccess,
     send,
     wordSelection,
@@ -498,7 +545,7 @@ function App({ role = "owner", protectedMode = false, name: login, manageAccess 
                 aria-label="Close side panel"
                 onClick={() => {
                   setDrawer(false);
-                  setAssistantOpen(false);
+                  closeAssistant();
                 }}
               />
             )}
@@ -511,7 +558,6 @@ function App({ role = "owner", protectedMode = false, name: login, manageAccess 
       ) : (
         <Workspace />
       )}
-      {!word && !reviewing && route.view !== "assistant" && assistantOpen && <Assistant panel />}
       {modal && <Dialogs key={modal.type} />}
       {notice && !modal && (
         <div className="toast" role="status">
@@ -603,6 +649,7 @@ function Header() {
     upload,
     navigate,
     setNavOpen,
+    assistantOpen,
     ask,
   } = useDesk();
   return (
@@ -619,6 +666,12 @@ function Header() {
       >
         <button onClick={() => navigate("contracts")}>
           <FolderOpen /> All documents
+        </button>
+        <button className="phoneAction" onClick={() => show({ type: "share" })}>
+          <UserPlus /> Share review
+        </button>
+        <button className="phoneAction" onClick={() => show({ type: "compare" })}>
+          <ArrowLeftRight /> Compare versions
         </button>
         <button disabled={role === "viewer"} onClick={upload}>
           <FileUp /> Open DOCX
@@ -680,7 +733,14 @@ function Header() {
         label="Workspace navigation"
         onClick={() => setNavOpen(true)}
       />
-      <Icon icon={Sparkles} className="wsMenuBtn" label="Ask Quill" onClick={ask} />
+      <Icon
+        icon={Sparkles}
+        className="wsMenuBtn"
+        label="Ask Quill panel"
+        aria-expanded={assistantOpen}
+        aria-controls={assistantOpen ? "ask-quill-panel" : undefined}
+        onClick={ask}
+      />
       <button className="version" onClick={() => show({ type: "history" })}>
         v{doc.revision}
         <ChevronDown size={12} />
@@ -772,10 +832,12 @@ function Outline() {
                 : h.id;
             const c = doc.changes.find((c) => openChange(c) && c.clauseId === dest);
             const parts = h.text.match(/^(\d+(?:\.\d+)*)\.\s+(.*)$/);
+            const current = search ? h.id === selected : active === h.id;
             return (
               <button
                 key={h.id}
-                className={(search ? h.id === selected : active === h.id) ? "selected" : ""}
+                className={current ? "selected" : ""}
+                aria-current={current ? "location" : undefined}
                 onClick={() => jump(dest)}
               >
                 <span>{parts?.[1] || pos + 1}</span>
@@ -919,11 +981,12 @@ function Manuscript() {
               change &&
               (markup === "All markup" || (markup === "Tracked only" && change.status === "tracked"));
             const plain = change?.status === "tracked" && markup === "Clean draft" ? change.after : c.text;
+            const cited = source?.clauseId === c.id && c.text.slice(source.start, source.end) === source.quote;
             const Tag = c.kind === "title" ? "h1" : c.kind === "heading" ? "h2" : "p";
-            return (
+            const paragraph = (
               <Tag
-                key={c.id}
                 id={"clause-" + c.id}
+                aria-describedby={cited && change ? `pending-${c.id}` : undefined}
                 tabIndex={0}
                 className={
                   (active ? "focus " : "") + (highlight ? "match " : "") + (render ? change.status : "")
@@ -934,7 +997,7 @@ function Manuscript() {
                 }}
                 onDoubleClick={() => role !== "viewer" && propose(c.id)}
               >
-                {source?.clauseId === c.id && c.text.slice(source.start, source.end) === source.quote ? (
+                {cited ? (
                   <>
                     {c.text.slice(0, source.start)}
                     <mark>{source.quote}</mark>
@@ -976,6 +1039,20 @@ function Manuscript() {
                   )
                 )}
               </Tag>
+            );
+            // Keep the pending comparison outside the accepted paragraph so
+            // selections and the citation's offsets still address its text.
+            return (
+              <Fragment key={c.id}>
+                {paragraph}
+                {cited && change && (
+                  <PendingEdit
+                    id={`pending-${c.id}`}
+                    status={change.status}
+                    change={change.before === c.text && change.after !== c.text ? change : null}
+                  />
+                )}
+              </Fragment>
             );
           })}
           <div className="endMark">◆</div>

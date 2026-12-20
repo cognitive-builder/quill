@@ -4,11 +4,36 @@ import { useEffect, useState } from "react";
 // requiring a catch-all rewrite in front of the API or Office add-in.
 export function readRoute(search = location.search) {
   const params = Object.fromEntries(new URLSearchParams(search));
-  return { ...params, view: params.view || (params.id ? "review" : "home") };
+  const legacy = params.id ? "review" : params.workflow || params.session ? "intake" : "home";
+  return { ...params, view: params.view || legacy };
+}
+
+// Use the same canonical target for a card, queue row and bell reminder.
+// A source id only has meaning inside its matter and task type.
+export function taskRoute(kind, id, sourceId) {
+  if (kind === "approval") return ["approvals", { id, tab: "approvals", stepId: sourceId }];
+  if (kind === "obligation") return ["obligations", { id, obligationId: sourceId }];
+  if (kind === "hidden_redline") return ["review", { id, panel: "rounds", issue: sourceId }];
+  if (kind === "clause" && sourceId) return ["review", { id, clause: sourceId }];
+  return ["review", { id }];
+}
+
+// A workspace page may have a loaded review in the background. Only a desk,
+// an explicit assistant link or an individual task selects a contract to ask about.
+export function assistantMatter(route) {
+  return route.view === "review" || route.view === "assistant" ||
+    (route.view === "approvals" && route.stepId) || (route.view === "obligations" && route.obligationId)
+    ? route.id : undefined;
+}
+
+// Review Desk resumes an explicit matter or the last desk opened in this session.
+// A background sample loaded for Home is not a selected contract.
+export function reviewMatter(route, lastReviewId) {
+  return route.id || lastReviewId || undefined;
 }
 
 export function pageParams(view, docId, params = {}) {
-  const scoped = ["review", "approvals", "portfolio", "playbooks", "obligations", "assistant"].includes(view);
+  const scoped = ["review", "approvals", "portfolio", "playbooks", "obligations"].includes(view);
   return { ...(scoped && { id: docId }), ...params };
 }
 
@@ -18,7 +43,6 @@ export function locationFor(view, params = {}) {
   for (const [key, value] of Object.entries(params)) {
     if (key !== "view" && value != null && value !== "") search.set(key, value);
   }
-  if (view === "review" && !search.has("id")) search.set("id", "sample");
   return search.size ? `/?${search}` : "/";
 }
 
@@ -32,12 +56,15 @@ export function useNavigation(close, current) {
     window.addEventListener("popstate", apply);
     return () => window.removeEventListener("popstate", apply);
   }, []);
-  function navigate(view, params = {}, { replace = false } = {}) {
-    const next = locationFor(view, pageParams(view, current.current?.id, params));
+  function navigate(view, params = {}, { replace = false, keepDialog = false } = {}) {
+    // Keep a matter only when this page or the caller already named one.
+    // The review loaded behind Home is not a workspace selection.
+    const next = locationFor(view, pageParams(view, params.id || readRoute().id, params));
     if (next !== location.pathname + location.search) {
       history[replace ? "replaceState" : "pushState"](null, "", next);
     }
-    apply();
+    if (keepDialog) setRoute(readRoute());
+    else apply();
   }
   return { route, navigate };
 }

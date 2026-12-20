@@ -2,7 +2,9 @@
 // Approver-Column Bottleneck Board & Single-Use HMAC Email-Link Tokens (Layer 4).
 
 import { createHmac, createHash, timingSafeEqual, randomBytes } from "node:crypto";
+import { addBusinessDaysIso, isOpenApproval } from "./lifecycle.js";
 import { starterMsa } from "./playbook.js";
+import { canonicalJson, sha256Hex } from "./provenance.js";
 import { extractDealMetrics } from "./risk.js";
 import { resolveEffectivePolicy } from "./vendors.js";
 
@@ -19,12 +21,27 @@ function fail(message, status = 400) {
   throw Object.assign(new Error(message), { status });
 }
 
-function stableStepId(reviewId, approverRole, scopeKey) {
-  const hash = createHash("sha256")
-    .update(`${reviewId}:${approverRole}:${scopeKey}`)
-    .digest("hex")
-    .slice(0, 10);
-  return `apr-${hash}`;
+// Previews must agree with a subsequent save, even when a removed trigger returns.
+function newStepId(scopeDigest, usedIds) {
+  let generation = 0;
+  let id;
+  do {
+    id = `apr-${sha256Hex(`${scopeDigest}:${generation++}`).slice(0, 24)}`;
+  } while (usedIds.has(id));
+  usedIds.add(id);
+  return id;
+}
+
+// Bind the wording under review, not comments, review counters or edit timestamps.
+function approvalTerms(doc, activeChanges) {
+  const clauses = new Map((doc.clauses || []).map((c) => [c.id, [c.kind, c.text, Boolean(c.pendingInsert)]]));
+  for (const c of activeChanges) {
+    const terms = clauses.get(c.clauseId) || [];
+    terms.push([c.ruleId, c.status, c.position, Boolean(c.escalated), c.before, c.after, c.conflict?.after]);
+    clauses.set(c.clauseId, terms);
+  }
+  const matter = sha256Hex(canonicalJson([...clauses]));
+  return (req) => req.hasMatterScope ? matter : req.clauseIds.map((id) => clauses.get(id));
 }
 
 const BLOCKED_PATH_KEYS = new Set(["__proto__", "constructor", "prototype"]);
@@ -42,6 +59,7 @@ function evaluateCondition(expr, ctx) {
     if (!Object.prototype.hasOwnProperty.call(obj, k)) return undefined;
     return obj[k];
   }, ctx);
+  if (left == null) return false; // An unknown term isn't zero, or a known mismatch.
   let right = rawRight.trim();
   if (right === "true") right = true;
   else if (right === "false") right = false;
@@ -63,8 +81,10 @@ export function evaluateApprovals(
     playbook = null,
     businessUnit = null,
     vendor = null,
+    accounts = null,
     dealVariables = {},
-    existingSteps = [],
+    existingSteps = doc?.approvals || [],
+    reissueStepId = null,
     now = new Date().toISOString(),
   } = {},
 ) {
@@ -72,11 +92,12 @@ export function evaluateApprovals(
   const policy = resolveEffectivePolicy(undefined, businessUnit);
   const metrics = extractDealMetrics(doc, dealVariables);
   const vars = {
-    contractValueUsd: metrics.contractValueUsd || 0,
-    termMonths: metrics.termMonths || 12,
-    liabilityCapMonths: metrics.liabilityCapMonths || 12,
     ...(doc?.dealVariables || {}),
     ...(dealVariables || {}),
+    // Clearing an override must not erase terms inferred from accepted text.
+    contractValueUsd: metrics.contractValueUsd,
+    termMonths: metrics.termMonths,
+    liabilityCapMonths: metrics.liabilityCapMonths,
   };
   const evalCtx = { dealVariables: vars, vendor: vendor || { infoSec: {} }, policy };
   const rulesById = new Map((pb.rules || []).map((r) => [r.id, r]));
@@ -84,15 +105,18 @@ export function evaluateApprovals(
   const activeChanges = (doc?.changes || []).filter((c) => c.status === "proposed" || c.status === "tracked");
   const required = new Map();
 
-  function addRequirement({ approverRole, scopeType, clauseId, ruleId, logicCondition, dependsOnRole = null }) {
+  function addRequirement({ approverRole, scopeType, clauseId, ruleId, logicCondition, predicate, dependsOnRole = null }) {
     const dir = APPROVER_DIRECTORY[approverRole] || {
       role: approverRole,
       label: approverRole,
       assignee: approverRole,
     };
     const key = approverRole;
+    const trigger = canonicalJson([scopeType, clauseId, ruleId, predicate]);
     const existing = required.get(key);
     if (existing) {
+      existing.hasMatterScope ||= scopeType === "matter";
+      existing.triggers.push(trigger);
       if (clauseId && !existing.clauseIds.includes(clauseId)) existing.clauseIds.push(clauseId);
       if (ruleId && !existing.ruleIds.includes(ruleId)) existing.ruleIds.push(ruleId);
       if (!existing.conditions.includes(logicCondition)) existing.conditions.push(logicCondition);
@@ -110,6 +134,8 @@ export function evaluateApprovals(
             ? businessUnit.legalLead
             : dir.assignee,
       scopeType,
+      hasMatterScope: scopeType === "matter",
+      triggers: [trigger],
       clauseIds: clauseId ? [clauseId] : [],
       ruleIds: ruleId ? [ruleId] : [],
       conditions: [logicCondition],
@@ -138,6 +164,7 @@ export function evaluateApprovals(
           scopeType: "clause",
           clauseId: chg.clauseId,
           ruleId: chg.ruleId || "fallback",
+          predicate: rule?.ladder?.fallback_1,
           logicCondition: `Auto-route triggered: Fallback position selected on ${rule?.name || chg.title} (¶ ${paraNum})`,
         });
       }
@@ -151,6 +178,7 @@ export function evaluateApprovals(
           scopeType: "clause",
           clauseId: chg.clauseId,
           ruleId: rule.id,
+          predicate: cond.when,
           logicCondition: `Auto-route triggered: ${cond.reason} on ${rule.name} (¶ ${paraNum})`,
         });
       }
@@ -158,13 +186,14 @@ export function evaluateApprovals(
   }
 
   // 2) Deal-value & Vendor/TPRM governance triggers
-  if (vars.contractValueUsd >= policy.earlyEscalationValueUsd) {
+  if (vars.contractValueUsd != null && vars.contractValueUsd >= policy.earlyEscalationValueUsd) {
     addRequirement({
       approverRole: "finance_sox",
       scopeType: "matter",
       clauseId: null,
       ruleId: "deal_value_threshold",
-      logicCondition: `Auto-route triggered: Contract value $${vars.contractValueUsd.toLocaleString()} >= BU threshold $${policy.earlyEscalationValueUsd.toLocaleString()} (${policy.inheritedFrom})`,
+      predicate: policy.earlyEscalationValueUsd,
+      logicCondition: `Auto-route triggered: Contract value $${vars.contractValueUsd.toLocaleString()} >= policy threshold $${policy.earlyEscalationValueUsd.toLocaleString()} (${policy.inheritedFrom})`,
     });
   }
 
@@ -197,81 +226,101 @@ export function evaluateApprovals(
         scopeType: "matter",
         clauseId: null,
         ruleId: "vendor_risk_score",
-        logicCondition: `Auto-route triggered: Vendor risk score ${vendor.riskScore} >= BU escalation cutoff ${policy.earlyEscalationRiskScore}`,
+        predicate: policy.earlyEscalationRiskScore,
+        logicCondition: `Auto-route triggered: Vendor risk score ${vendor.riskScore} >= escalation cutoff ${policy.earlyEscalationRiskScore} (${policy.inheritedFrom})`,
       });
     }
   }
 
-  // Reconcile against existingSteps so approved steps stay approved and removed triggers become superseded
-  const prevByRole = new Map();
-  for (const step of existingSteps || []) {
-    if (step.status !== "superseded") prevByRole.set(step.approverRole, step);
-  }
+  const prior = existingSteps || [];
+  const usedIds = new Set(prior.map((s) => s.id));
+  const previous = new Map(prior.filter((s) => s.status !== "superseded").map((s) => [s.approverRole, s]));
+  const termsFor = approvalTerms(doc, activeChanges);
+  const context = sha256Hex(canonicalJson({
+    dealVariables: vars,
+    parties: [doc.settings?.party, doc.settings?.clientName, doc.settings?.providerName],
+    governingLaw: metrics.governingLaw,
+    uncapped: metrics.uncapped,
+    businessUnitId: businessUnit?.id ?? doc.businessUnitId ?? null,
+    vendorId: doc.vendorId ?? vendor?.id ?? null,
+    vendor: [vendor?.id, vendor?.legalName, vendor?.jurisdiction, vendor?.criticality, vendor?.riskScore, vendor?.infoSec],
+    playbook: [pb.id, pb.version],
+  }));
 
-  const roleToStepId = new Map();
-  for (const [roleKey, req] of required.entries()) {
-    const scopeKey = [...req.ruleIds].sort().join(",") || "matter";
-    const prev = prevByRole.get(roleKey);
-    roleToStepId.set(roleKey, prev?.id || stableStepId(doc.id, roleKey, scopeKey));
-  }
-
-  const slaHours = (policy.turnaroundTargetBusinessDays || 3) * 24;
-  const slaDueAt = new Date(Date.parse(now) + slaHours * 3600_000).toISOString();
-  const nextSteps = [];
-
-  for (const [roleKey, req] of required.entries()) {
-    const id = roleToStepId.get(roleKey);
-    const prev = prevByRole.get(roleKey);
-    const dependsOnStepIds = req.dependsOnRoles
-      .map((r) => roleToStepId.get(r))
-      .filter((depId) => depId && depId !== id);
-
-    // Preserve prior approval if the step was already decided on the same or newer clause set
-    const preserveApproved = prev && prev.status === "approved";
-    const preserveRevReq = prev && prev.status === "revision_requested";
-    nextSteps.push({
-      id,
+  // Resolve upstream requests first: a replacement Legal request also invalidates
+  // GC's decision, even when the GC clause and role themselves have not changed.
+  const active = new Map();
+  function reconcile(role) {
+    if (active.has(role)) return active.get(role);
+    const req = required.get(role);
+    const deps = req.dependsOnRoles.filter((r) => r !== role && required.has(r)).map(reconcile);
+    const blocked = deps.some((s) => s.status !== "approved");
+    // Only the unprotected demo uses role labels as assignees. A display
+    // name (even a unique one today) cannot establish an account binding.
+    const account = accounts?.find((u) => u.username === doc.approverUsernames?.[role]);
+    const route = {
       reviewId: doc.id,
-      revision: doc.revision || 1,
-      approverRole: req.approverRole,
-      approverLabel: req.approverLabel,
-      assignee: prev?.assignee || req.assignee,
+      approverRole: role,
+      assignee: accounts ? account?.name ?? null : req.assignee,
+      ...(accounts && { assigneeUsername: account?.username ?? null }),
       scopeType: req.scopeType,
-      clauseIds: req.clauseIds,
-      ruleIds: req.ruleIds,
-      logicCondition: req.conditions.join(" · "),
-      dependsOnStepIds,
-      status: preserveApproved ? "approved" : preserveRevReq ? "revision_requested" : "pending",
-      requestedAt: prev?.requestedAt || now,
-      slaDueAt: prev?.slaDueAt || slaDueAt,
-      decidedAt: preserveApproved || preserveRevReq ? prev.decidedAt : null,
-      decidedBy: preserveApproved || preserveRevReq ? prev.decidedBy : null,
-      decisionChannel: preserveApproved || preserveRevReq ? prev.decisionChannel : null,
-      decisionNote: preserveApproved || preserveRevReq ? prev.decisionNote || "" : "",
-      nudgeCount: prev?.nudgeCount || 0,
-      lastNudgedAt: prev?.lastNudgedAt || null,
-      emailTokenDigest: prev?.emailTokenDigest || null,
-      emailTokenUsed: Boolean(prev?.emailTokenUsed),
+      clauseIds: req.clauseIds.sort(),
+      ruleIds: req.ruleIds.sort(),
+      dependsOnStepIds: deps.map((s) => s.id).sort(),
+    };
+    const scopeDigest = sha256Hex(canonicalJson([context, route, req.triggers.sort(), termsFor(req)]));
+    const prev = previous.get(role);
+    const sameRoute = prev && Object.keys(route).every((k) => Array.isArray(route[k])
+      ? canonicalJson([...(prev[k] || [])].sort()) === canonicalJson(route[k])
+      : prev[k] === route[k]);
+    const keep = sameRoute && prev.scopeDigest === scopeDigest && prev.id !== reissueStepId
+      && (!blocked || prev.status === "waiting_dependency");
+    const logicCondition = req.conditions.join(" · ");
+    // Pre-fingerprint decisions and links can't prove what was signed. Only
+    // carry over the SLA clock of a matching, still-undecided legacy request.
+    const legacyPending = sameRoute && !prev.scopeDigest && prev.revision === (doc.revision || 1)
+      && prev.logicCondition === logicCondition && ["pending", "waiting_dependency"].includes(prev.status);
+    const requestedAt = (keep || legacyPending) && Number.isFinite(Date.parse(prev.requestedAt)) ? prev.requestedAt : now;
+    const request = keep ? prev : {
+      id: newStepId(scopeDigest, usedIds),
+      revision: doc.revision || 1,
+      status: "pending",
+      decidedAt: null,
+      decidedBy: null,
+      decisionChannel: null,
+      decisionNote: "",
+      nudgeCount: 0,
+      lastNudgedAt: null,
+      emailTokenDigest: null,
+      emailTokenUsed: false,
+    };
+    const step = {
+      ...request,
+      ...route,
+      approverLabel: req.approverLabel,
+      scopeDigest,
+      logicCondition,
+      status: blocked ? "waiting_dependency" : request.status === "waiting_dependency" ? "pending" : request.status,
+      requestedAt,
+      slaDueAt: addBusinessDaysIso(requestedAt, policy.turnaroundTargetBusinessDays),
+    };
+    active.set(role, step);
+    return step;
+  }
+
+  const nextSteps = [...required.keys()].map(reconcile);
+  for (const prev of prior) {
+    const replacement = active.get(prev.approverRole);
+    if (prev.id === replacement?.id) continue;
+    nextSteps.push(prev.status === "superseded" ? prev : {
+      ...prev,
+      status: "superseded",
+      previousStatus: prev.status,
+      supersededAt: now,
+      supersededBy: replacement?.id || null,
+      emailTokenDigest: null,
+      emailTokenUsed: Boolean(prev.emailTokenDigest || prev.emailTokenUsed),
     });
-  }
-
-  // Enforce dependency states: any non-decided step whose upstream dependency isn't approved waits
-  const statusById = new Map(nextSteps.map((s) => [s.id, s.status]));
-  for (const step of nextSteps) {
-    if (step.status === "pending" && step.dependsOnStepIds.length > 0) {
-      const blocked = step.dependsOnStepIds.some((depId) => statusById.get(depId) !== "approved");
-      if (blocked) step.status = "waiting_dependency";
-    }
-  }
-
-  // Keep any superseded historical steps for audit trail
-  for (const prev of existingSteps || []) {
-    if (!required.has(prev.approverRole)) {
-      nextSteps.push({
-        ...prev,
-        status: "superseded",
-      });
-    }
   }
 
   return nextSteps;
@@ -290,12 +339,18 @@ export function applyApprovalDecision(
   const idx = (steps || []).findIndex((s) => s.id === stepId);
   if (idx < 0) fail("Approval step not found.", 404);
   const current = steps[idx];
-  if (current.status === "waiting_dependency") {
-    fail("This approval step is waiting on an upstream dependency.", 409);
-  }
   if (current.status === "superseded") {
     fail("This approval step has been superseded.", 409);
   }
+  if (Object.hasOwn(current, "assigneeUsername") &&
+      (!current.assigneeUsername || current.assigneeUsername !== actor)) {
+    fail("Only the assigned account can decide this approval.", 403);
+  }
+  if (current.status === "waiting_dependency" ||
+      current.dependsOnStepIds?.some((id) => !steps.some((s) => s.id === id && s.status === "approved"))) {
+    fail("This approval step is waiting on an upstream dependency.", 409);
+  }
+  if (current.status !== "pending") fail("This approval has already been decided.", 409);
   const updated = steps.map((s, i) =>
     i === idx
       ? {
@@ -305,7 +360,8 @@ export function applyApprovalDecision(
           decidedBy: actor,
           decisionChannel: channel,
           decisionNote: String(note || "").trim().slice(0, 1000),
-          ...(channel === "email_link" && { emailTokenUsed: true }),
+          emailTokenDigest: null,
+          emailTokenUsed: Boolean(s.emailTokenDigest || s.emailTokenUsed || channel === "email_link"),
         }
       : { ...s },
   );
@@ -373,17 +429,22 @@ export function buildApproverBoard(docs = [], nowMs = Date.now()) {
   const columns = new Map();
   for (const doc of docs) {
     const steps = Array.isArray(doc?.approvals) ? doc.approvals : [];
+    if (!steps.some(isOpenApproval)) continue;
+    const { contractValueUsd, contractValueSource } = extractDealMetrics(doc);
     for (const step of steps) {
-      if (!["pending", "waiting_dependency", "revision_requested"].includes(step.status)) continue;
+      if (!isOpenApproval(step)) continue;
       const colKey = step.approverRole;
       const col = columns.get(colKey) || {
         approverRole: step.approverRole,
         approverLabel: step.approverLabel || step.approverRole,
         assignee: step.assignee || null,
+        assigneeUsername: step.assigneeUsername ?? null,
         items: [],
       };
       // One role can have different assignees in different business units.
-      if (col.assignee !== step.assignee) col.assignee = null;
+      if (col.assignee !== step.assignee || col.assigneeUsername !== (step.assigneeUsername ?? null)) {
+        col.assignee = col.assigneeUsername = null;
+      }
       const requested = Date.parse(step.requestedAt);
       const waitMs = Number.isFinite(requested) ? Math.max(0, nowMs - requested) : 0;
       const waitingDays = Math.round((waitMs / 86_400_000) * 10) / 10;
@@ -393,10 +454,12 @@ export function buildApproverBoard(docs = [], nowMs = Date.now()) {
         reviewId: doc.id,
         title: doc.title,
         assignee: step.assignee || null,
+        assigneeUsername: step.assigneeUsername ?? null,
         slaDueAt: step.slaDueAt || null,
         businessUnitId: doc.businessUnitId || null,
         vendorId: doc.vendorId || null,
-        contractValueUsd: doc.dealVariables?.contractValueUsd || 0,
+        contractValueUsd,
+        contractValueSource,
         status: step.status,
         logicCondition: step.logicCondition,
         waitingDays,

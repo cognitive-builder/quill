@@ -106,6 +106,49 @@ test("retains conflicting cap language, including exceptions and negations", () 
   );
 });
 
+test("a model cannot trim a negation or exception, or drop a competing provision", async () => {
+  const paragraphs = [
+    "Provider shall not renew automatically, except by written amendment.",
+    "The subscription renews automatically each year.",
+  ];
+  const source = { revision: 1, clauses: paragraphs.map((text, i) => ({ id: String(i), text })) };
+  const question = "What are the renewal terms?";
+  for (const complete of [
+    ({ spans }) => ({ answer: "Provider shall renew automatically.", citations: [spans[0]] }),
+    ({ spans }) => {
+      const quote = "renew automatically";
+      const start = spans[0].quote.indexOf(quote);
+      return { answer: quote, citations: [{ clauseId: "0", quote, start, end: start + quote.length }] };
+    },
+  ]) {
+    const answer = await assistBrief(source, question, { enabled: true, complete });
+    assert.equal(answer.source, "fallback");
+    assert.deepEqual(answer.evidence.map((item) => item.quote), paragraphs);
+  }
+  const ranked = await assistBrief(source, question, {
+    enabled: true, complete: ({ spans }) => ({ answer: spans[1].quote, citations: [spans[1]] }),
+  });
+  assert.equal(ranked.source, "ai");
+  assert.deepEqual(ranked.evidence.map((item) => item.quote), paragraphs.toReversed());
+  assert.match(ranked.message, /conflict/);
+});
+
+test("a written price answer cannot come from pending edits, stored overrides or insurance limits", () => {
+  const question = "What is the contract value?";
+  const source = {
+    dealVariables: { contractValueUsd: 5_000_000 },
+    clauses: [
+      { id: "old", text: "Provider maintains USD 1 million in insurance." },
+      { id: "new", pendingInsert: true, text: "The contract value is $350,000." },
+    ],
+  };
+  assert.deepEqual(answerQuestion(source, question).evidence, []);
+  source.clauses[1].pendingInsert = false;
+  const result = answerQuestion(source, question);
+  assert.match(result.message, /\$350,000/);
+  assert.deepEqual(result.evidence.map((s) => s.clauseId), ["new"]);
+});
+
 test("cited assist keeps local quotes when AI is off and cites accepted slices when the fake provider is on", async () => {
   const local = answerQuestion(doc, "What is the liability cap?");
   assert.deepEqual(await assistBrief(doc, "What is the liability cap?"), {

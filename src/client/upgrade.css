@@ -41,6 +41,29 @@
   color: inherit;
   border-bottom: 2px solid #d9a02f;
 }
+.pendingEdit {
+  padding: 9px 12px;
+  border-radius: 9px;
+  background: #fff8e9;
+  color: #754611;
+  font: 12.5px/1.55 Inter, system-ui, sans-serif;
+}
+.pendingEdit small {
+  display: block;
+  margin-top: 3px;
+  font-weight: 450;
+}
+.pendingEdit > div {
+  margin-top: 3px;
+  white-space: pre-wrap;
+}
+.paper .pendingEdit {
+  margin: 13px 0;
+  font-size: 0.82em;
+}
+.paper .pendingEdit > div {
+  font: 1.13em/1.6 var(--serif);
+}
 .checkSelected {
   color: #254ab5;
   background: #edf2ff;
@@ -1326,6 +1349,87 @@ dialog.wide .modalTitle h2 {
 .clmFeedRow:hover {
   border-color: #cbd8f3;
   background: #f5f8ff;
+}
+.clmFeedRow[data-obligation-id] {
+  flex-wrap: wrap;
+  overflow-wrap: anywhere;
+}
+.accountAssignment {
+  display: flex;
+  align-items: end;
+  flex-wrap: wrap;
+  gap: 10px;
+  min-width: 0;
+  max-width: 34rem;
+  margin-block: 6px;
+}
+.accountAssignment label {
+  display: grid;
+  flex: 1 1 190px;
+  min-width: 0;
+  gap: 5px;
+  font-size: 12.5px;
+  color: #44516a;
+  font-weight: 560;
+}
+.accountAssignment select,
+.accountAssignment button,
+.clmFeedRow[data-obligation-id] > button {
+  min-width: 0;
+  min-height: 40px;
+}
+.accountAssignment button {
+  min-width: 104px;
+}
+.completionCheck {
+  display: flex;
+  flex-basis: 100%;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px;
+  padding-top: 10px;
+  border-top: 1px solid #e1e6ef;
+}
+.completionCheck span {
+  flex: 1 1 210px;
+}
+.accountAssignment select {
+  text-overflow: ellipsis;
+  width: 100%;
+}
+.accountAssignment p {
+  flex-basis: 100%;
+  margin: 0;
+}
+@media (max-width: 720px) {
+  .accountAssignment select,
+  .accountAssignment button {
+    min-height: 44px;
+  }
+  .clmFeedRow[data-obligation-id] > div {
+    flex-basis: 100% !important;
+  }
+  .clmFeedRow[data-obligation-id] button,
+  .clmScrollFeed .clmFeedRow > button {
+    min-height: 44px;
+  }
+  .clmFeedRow[data-obligation-id] summary {
+    padding: 12px 0;
+    min-height: 44px;
+    cursor: pointer;
+  }
+  .clmScrollFeed .clmFeedRow {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) auto;
+    overflow-wrap: anywhere;
+  }
+  .clmScrollFeed .clmFeedRow > .clmPill {
+    grid-column: 1 / -1;
+    justify-self: start;
+  }
+  .clmFeedRow[data-obligation-id] > button {
+    flex: 1;
+  }
 }
 
 /* Contract Lifecycle 5-Stage Visual Stepper (Layer 4) */

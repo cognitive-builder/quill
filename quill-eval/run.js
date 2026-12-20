@@ -1,4 +1,4 @@
-// Frozen fixture runner. Fake provider only. Reports citation, occupancy, and abstention counts.
+// Frozen fixture runner. Offline only; never invokes the configured provider.
 import { createHash } from "node:crypto";
 import { readFile } from "node:fs/promises";
 import { dirname, join } from "node:path";
@@ -13,6 +13,7 @@ import { briefSystem } from "../src/domain/prompts.js";
 import { summarizeRedlines } from "../src/domain/redlines.js";
 import { analyze, defaults, sample } from "../src/domain/review.js";
 import { create, update } from "../src/server/state.js";
+import { meaningChecks } from "./meaning.js";
 import {
   combineScores,
   formatReport,
@@ -408,6 +409,7 @@ export async function runEval(fixtures = null) {
     occupancy,
     abstention: scoreAbstention(abstention),
   });
+  score.meaning = await meaningChecks();
   return { fixtures: frozen, score, report: formatReport(score), held: scoreHeld(score) };
 }
 
@@ -416,6 +418,7 @@ if (invoked) {
   const result = await runEval();
   console.log(result.report);
   if (!result.held) {
+    for (const id of result.score.meaning.failed) console.error("meaning", id);
     for (const row of result.score.citations.rows.filter((item) => !item.ok))
       console.error("citation", row.id, row.reason);
     for (const row of result.score.occupancy.rows) console.error("occupancy", row.run, row.clauseId, row.count);

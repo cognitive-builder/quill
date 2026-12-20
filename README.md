@@ -28,6 +28,8 @@ Quill helps legal and commercial teams inspect a draft, apply playbook-driven pr
 | Projects | Matter projects keep standing instructions and deal-file attachments. Word and the web desk share the same project. First-pass findings can cite an attachment |
 | Precedent | Compare a clause to wording this workspace already accepted. Results are labeled workspace precedent, never market |
 | First pass | Review document collects party, stance, jurisdiction, context, and instructions. Playbook rules run first. Optional AI findings appear only with verified spans and stay proposals until Track |
+| Intake and routing | Resume a saved intake, assemble the packet and open its linked review. In protected mode, owners assign work to eligible accounts and only an assigned account can decide its approval or update its obligation |
+| Deadlines | Renewal notices and invoice clocks use accepted terms and confirmed dates. Missing or conflicting inputs stay unresolved. Review the source before relying on a deadline |
 | Word add-in | Office.js task pane: import open document, bidirectional sync, selection check, Word-audience comments |
 | Workspace access | Loopback demo mode, or protected local workspace with roles, sessions, encryption, retention, and activity log — see [docs/ACCESS.md](docs/ACCESS.md) |
 
@@ -38,7 +40,7 @@ The browser opens **Home**. The daily brief, upcoming notices, approvals, recent
 1. **Inspect** — Open the sample (or import a DOCX). Select paragraphs or outline entries; review proposals and tracked markup.
 2. **Decide** — Verify rule evidence, then track, accept, reject, or dismiss. Use a second browser seat via **Share** to exercise multi-reviewer flow on the same local server.
 3. **Collaborate** — Comment with the intended audience. Suggest custom wording where needed; keep one active revision per paragraph.
-4. **Configure** — Set party, stance, jurisdiction, and playbook rules; rerun in-scope proposals without wiping manual edits or pending approvals. Owners save versioned playbooks; reviewers can run them.
+4. **Configure** — Set party, stance, jurisdiction, and playbook rules. Owners save versioned playbooks; reviewers can run them. If terms, routing or assignees change, check for superseded approval requests before proceeding.
 5. **Export** — Compare versions, then export with explicit inclusion choices. Do not forward internal copies.
 6. **Return** — Save a sent round, upload the counterparty return (or try the demo return), and decide on differences.
 7. **Reuse** — Save named policies for later matters; use **Brief** against accepted text only.
@@ -72,9 +74,15 @@ QUILL_DATA="$(mktemp -d)" QUILL_DEMO=1 PORT=4180 node server.js
 
 Open **Ask Quill** from the sidebar for the full conversation, or from the top bar / Review Desk for the assistant panel. Scope a question to a document, a clause or selection, the portfolio, or a linked project attachment. Open a citation to inspect its wording. Actions require an explicit click; asking a question does not edit a contract. History stores up to 20 conversations of 20 turns per protected account, including questions, answers and quoted sources. The unprotected demo has one shared history. Delete a conversation from history to remove it.
 
+For a single automatic-renewal question, select **Auto-renewal** or **No auto-renewal** to inspect the exact accepted provisions in each group. Missing, conditional or contradictory terms are listed separately for review. Counts cover all accessible contracts scanned; up to 100 links per group are shown. Open a source to see the highlighted quotation and any pending change separately. Pending wording isn't answer evidence. A saved answer keeps its original quote and revision; ask again if the source has changed.
+
+A document price answer uses the written price, not an internal override. Other portfolio queries are **text searches**, not legal conclusions. A provider can rank up to five retrieved passages but cannot replace their wording with a free-form assertion. Multiple relevant passages stay visible. Review conditions, amendments and exceptions in the original documents. For one current, complete contract paragraph, **Draft internal comment** opens an editable draft; posting requires confirmation.
+
 Set the two **server runtime secrets** `QUILL_AI_ENDPOINT` and `QUILL_AI_KEY`. For OpenAI the Chat Completions endpoint is `https://api.openai.com/v1/chat/completions`. No other secrets or key file are needed. Alternatively, `OPENAI_API_KEY` alone selects that fixed endpoint; it is never sent to a custom gateway. `QUILL_AI_MODEL` defaults to `gpt-5.4`. Grok Build injects runtime secrets into **new agents**; they do not transfer to a local Mac or a running agent. For local development `npm run demo` also accepts a private `.env.quill-ai` file, ignored by Git. Never put credentials in the client or in Git.
 
 Review the model and opt in as an owner from Ask Quill before using AI. “Configured” describes server configuration, not a successful provider call. Opt-in also applies to other AI-assisted features, including first pass. Only use material you are authorized to share with that provider. Without credentials or consent, local retrieval remains available.
+
+`npm run check:openai` is a separate **opt-in, billable** connectivity check. It sends one synthetic invoice provision to the fixed OpenAI endpoint using the same server keys or local `.env.quill-ai` as `npm run demo`. It reads no workspace data, changes no settings and fails if unconfigured, if the response drops the exception, or if Quill falls back locally. It is not run by `npm test` or CI.
 
 **Protected workspace** (optional):
 
@@ -83,7 +91,7 @@ node server.js --init alex "Alex Morgan"   # once; back up the printed key
 node server.js --protected
 ```
 
-Details: [docs/ACCESS.md](docs/ACCESS.md).
+Details: [accounts, assignment and retention](docs/ACCESS.md). For older workspaces, review and assign legacy work by username, re-evaluate approval routes, and re-extract obligations before relying on dates. Startup does not rewrite prior decisions or infer accounts from names. A protected email approval requires the signed-in assignee; restricted matters must be decided inside Quill. Only the unprotected demo accepts a link without signing in.
 
 ## Word sideload
 
@@ -112,16 +120,16 @@ npm run word
 | Layer 1 — Core QA & Intake | `src/domain/consistency.js`, `hygiene.js`, `pdf.js`, `rounds.js` — defined-term & cross-ref QA, drafting hygiene gate, native PDF intake, 3-mode review scope, hidden redline alerts |
 | Layer 2 — Playbooks & Risk | `src/domain/playbook.js`, `risk.js`, `handoff.js` — 4-rung fallback ladders, deal-value risk scoring, `Accept?` triage, leak-verified cover email composer |
 | Layer 3 — Intake & Assembly | `src/domain/workflows.js`, `assembly.js` — zero-`eval()` conditional workflows, paper deflection kickout, OOXML `.docx` template assembly, Data Manager |
-| Layer 4 — Enterprise Governance & Workflows | `src/domain/vendors.js`, `lifecycle.js`, `approvals.js`, `src/server/workflow-runtime.js` — Multi-BU & Vendor/TPRM profiles, Contract FSM, dynamic clause-scoped approvals, zero-login HMAC email approval links, pluggable `local` / DBOS / Temporal durable runtime (`QUILL_WORKFLOW_RUNTIME`) |
+| Layer 4 — Enterprise Governance & Workflows | `src/domain/vendors.js`, `lifecycle.js`, `approvals.js`, `assignments.js`, `src/server/workflow-runtime.js` — business units, vendor profiles, lifecycle gates, scoped approval decisions, single-use signed links and account-based assignments |
 | Layer 5 — Portfolio, Matrix & Copilot | `src/domain/matrix.js`, `families.js`, `portfolio.js`, `memory.js`, `agent.js` — Tabular Review Matrix with audit-locked cells, Contract Families & precedence, Portfolio Risk Map & Horizon brief, `Cmd+K` search, inspectable Institutional Memory & Weekly Playbook Gap Report, read-only verified Deal Desk Copilot |
 | Layer 6 — Post-Signature, ROI & Ecosystem | `src/domain/obligations.js`, `analytics.js`, `provenance.js`, `src/server/api.js`, `src/server/mcp.js` — post-signature obligations & durable renewal alerts, baseline-anchored Legal Ops ROI, SHA-256 hash-chained provenance, `/api/v1/*` REST API + HMAC-signed webhooks, native JSON-RPC 2.0 MCP server (`POST /mcp` and `npm run mcp`) |
-
-See [`docs/architecture/adr/ADR-005-durable-workflow-runtime-and-agent-architecture.md`](docs/architecture/adr/ADR-005-durable-workflow-runtime-and-agent-architecture.md), `deploy/docker-compose.dbos.yml`, and `deploy/docker-compose.temporal.yml` for durable workflow runtime deployment options.
 | Model gateway | `src/domain/model.js`, `src/domain/prompts.js`, `src/domain/firstpass.js` — server-side cited Brief answers and first-pass findings; keys never enter the client |
 | Projects & precedent | `src/domain/projects.js`, `src/domain/precedent.js` — matter projects, attachment citations, and workspace-only precedent lookup |
 | Tests | `tests/` — unit, integration, and browser checks |
-| Eval harness | `quill-eval/` — frozen fixtures and a scorer for citation validity, occupancy, and abstention; not a quality score |
+| Eval harness | `quill-eval/` — offline checks of citations, occupancy, abstention, meaning and portfolio coverage; not a quality score |
 | Build output | `dist/` — compiled assets, local fonts, [third-party notices](dist/THIRD_PARTY_NOTICES.txt) |
+
+PostgreSQL workspaces use the database workflow journal. For file-mode runtime options (`QUILL_WORKFLOW_RUNTIME`), see [ADR-005](docs/architecture/adr/ADR-005-durable-workflow-runtime-and-agent-architecture.md), `deploy/docker-compose.dbos.yml`, and `deploy/docker-compose.temporal.yml`.
 
 `npm start` rebuilds the client and starts HTTP; `npm run build` rebuilds only. Sync notifies clients to refetch; conflicting writes are refused. This is revision-based collaboration, not real-time character coauthoring. Snapshots keep the first version plus up to 49 recent ones (fewer for large files).
 
@@ -130,7 +138,7 @@ See [`docs/architecture/adr/ADR-005-durable-workflow-runtime-and-agent-architect
 Stated clearly so expectations stay accurate:
 
 - **Rules engine** — Deterministic pattern matching for a limited set of English MSA constructs and instruction formats. Not a substantive legal opinion, not a market benchmark. Unmatched rules need human review; a pass applies only to the matched pattern. Jurisdiction preference rewrites governing-law wording; it is not a compliance analysis.
-- **Cited Brief (opt-in)** — AI is off by default. An owner can enable cited answers. The server retrieves accepted-text spans, asks a configured provider, and keeps a citation only when the quote matches the current clause slice. Advice and market questions still refuse. If AI is off, the provider is missing, or citations fail, Brief uses the local keyword quotes. Set `QUILL_AI_PROVIDER=fake` for the local test provider, or `QUILL_AI_ENDPOINT` plus `QUILL_AI_KEY` for an operator-chosen model. Keys stay in the server environment, not in the client or activity log.
+- **Cited Brief (opt-in)** — AI is off by default. The provider can select an exact retrieved passage, including its conditions and exceptions. Brief rejects free-form conclusions even with valid citations and keeps competing evidence visible. Advice and market questions still refuse. When AI is unavailable or verification fails, Brief uses local evidence. Set `QUILL_AI_PROVIDER=fake` for the local test provider, or `QUILL_AI_ENDPOINT` plus `QUILL_AI_KEY` for an operator-chosen model. Keys stay in the server environment, not in the client or activity log.
 - **First-pass review (opt-in AI)** — **Review document** still runs the nine playbook rules first. When cited AI is on, the server may add findings the regexes cannot see. A finding becomes a proposal only when its quote matches the current accepted paragraph. Invalid spans are stored as Needs review. Passed playbook matches stay visible. Reviewers can edit proposed wording before Track. One active revision per paragraph still applies. `nativeOnly` paragraphs stay Word-only. After a returned round, the pass can be limited to clauses whose text changed.
 - **Writable playbooks** — Owners can edit starter MSA, NDA, and DPA rule text or write a custom playbook with preferred, fallback, and unacceptable positions. Generate-from-file drafts stay inert until saved. Reviewers can run a saved playbook, including one rule at a time, and cannot save. Word and the web desk share finding ids for the same revision. AI remains off by default; generation uses the configured provider.
 - **Negotiation turns** — Summarize redlines on the current tracked set or a returned round. Playbook redline review recommends Accept, Reject, or Revise and never applies those decisions automatically. Uncovered or `nativeOnly` redlines are listed with no action. Missing playbook terms can be inserted as proposals. Clause rewrite is a proposal. Counterparty comment drafts exclude Internal thread text.
@@ -158,7 +166,8 @@ npm run e2e
 
 - `npm run e2e` creates fresh local test reviews (`CHROME`, `QUILL_URL` optional). `WORD_CHECK=1` adds an HTTPS pane check with Office.js outside Word.
 - `npm run proof` (Python 3.9+) runs the offline `quill-proof/` facilitator kit against temporary outputs. The kit is never hosted by the server. See `quill-proof/README.md`.
-- `npm run eval` scores frozen fixtures for citation validity, occupancy, and abstention with the fake provider. It prints counts only. See `quill-eval/README.md`.
+- `npm run eval` checks citation validity, occupancy, abstention, meaning and portfolio coverage offline. See `quill-eval/README.md`.
+- Set `QUILL_TEST_DATABASE_URL` for the PostgreSQL integration tests. With matching `pg_dump` and `pg_restore` tools, `npm run check:recovery` separately rehearses a protected restore using generated data and temporary schemas in a disposable local database. See [the recovery procedure and limits](docs/RECOVERY.md).
 
 Verified on Linux for two-browser collaboration, scoped rules, conflict and role guards, returned rounds, DOCX package checks, compact panes, Office.js load, and shared HTTPS/HTTP state. The development manifest passed Microsoft’s validator. Office unit tests use an API double, not a live Word host. No Windows / macOS / Word-on-the-web user study, assistive-technology study, or counsel-scored benchmark is claimed here.
 
@@ -167,6 +176,7 @@ Verified on Linux for two-browser collaboration, scoped rules, conflict and role
 - [docs/architecture/README.md](docs/architecture/README.md) — 6-layer AI-native CLM reference architecture, unified domain model, implementation plan, and ADRs
 - [docs/WORD.md](docs/WORD.md) — Word add-in runbook
 - [docs/ACCESS.md](docs/ACCESS.md) — Local workspace access, roles, encryption, retention
+- [docs/POSTGRES.md](docs/POSTGRES.md) and [docs/RECOVERY.md](docs/RECOVERY.md) — Database setup, migration, storage boundaries and isolated recovery
 - [quill-proof/README.md](quill-proof/README.md) — Offline proof kit
 - [quill-eval/README.md](quill-eval/README.md) — Frozen citation, occupancy, and abstention eval
 - [dist/THIRD_PARTY_NOTICES.txt](dist/THIRD_PARTY_NOTICES.txt) — Bundled dependency notices

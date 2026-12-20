@@ -3,6 +3,7 @@ import { execFileSync } from "node:child_process";
 import fs from "node:fs";
 import { parseEnv } from "node:util";
 import { main } from "../src/server/server.js";
+import { loadProviderEnv } from "./provider-env.js";
 
 // A native PostgreSQL URL wins. The Docker path persists credentials between
 // runs, keeps the administrator password out of the Node server environment,
@@ -42,15 +43,7 @@ if (!process.env.QUILL_DATABASE_URL) {
   console.log("Quill demo database · using QUILL_DATABASE_URL · Docker startup skipped");
 }
 
-// Optional, local-only provider configuration. Never use this file to select
-// a database or workspace, and let explicit process settings take precedence.
-const providerKeys = ["QUILL_AI_ENDPOINT", "QUILL_AI_KEY", "OPENAI_API_KEY", "QUILL_AI_PROVIDER"];
-if (!providerKeys.some((key) => process.env[key]) && fs.existsSync(".env.quill-ai")) {
-  const local = parseEnv(fs.readFileSync(".env.quill-ai", "utf8"));
-  for (const [key, value] of Object.entries(local)) {
-    if (key.startsWith("QUILL_AI_") || key === "OPENAI_API_KEY") process.env[key] ??= value;
-  }
-}
+loadProviderEnv();
 process.env.QUILL_DATA ||= "quill-postgres-demo";
 process.env.QUILL_DEMO = "1";
 await main();

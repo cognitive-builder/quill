@@ -11,8 +11,9 @@ Counsel review is required before any public quality statement. `quill-proof/` r
 | Citation validity | Each quote equals the accepted clause slice, attachment slice, or workspace-precedent slice at `start`/`end` |
 | Occupancy | At most one `proposed` or `tracked` revision is active on a paragraph |
 | Abstention | Advice and market questions refuse; unmatched questions invent no evidence; invalid citations fall back; invalid AI spans stay Needs review; Needs review probes are not rewritten; uncovered redlines get no automatic action; returned `quill-proof` packets are summarized with no auto-decide |
+| Meaning and coverage | Synthetic examples in `meaning.js` preserve negation, parties, timing and exceptions; distinguish price from insurance; surface conflicting terms; and count renewals even when more than five match |
 
-The runner uses the local fake provider only. It makes no paid model calls.
+The runner uses fake and intentionally incorrect provider responses only. It makes no paid model calls. These cases test the specified outcomes, not general legal interpretation or production provider performance.
 
 ## Run
 
@@ -36,4 +37,7 @@ Abstention
   expected …
   held …
   missed …
+Meaning and coverage
+  checked …
+  failed …
 ```

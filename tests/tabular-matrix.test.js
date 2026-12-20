@@ -85,6 +85,37 @@ test("Layer 5 Matrix: typed extraction + verified citations across multiple docu
   assert.ok(rowB.cells.risk_tags.value.includes("no_dpa"));
 });
 
+test("matrix cites the chosen fee and affirmative liability wording, never the first unrelated amount", () => {
+  const draft = {
+    id: "agreement",
+    clauses: [
+      { id: "insurance", kind: "p", text: "Maintain insurance of $5,000,000. Neither party assumes unlimited liability." },
+      { id: "fees", kind: "p", text: "Fees total USD 50K. The late fee is $300." },
+      { id: "liability", kind: "p", text: "Provider’s liability is uncapped for fraud." },
+    ],
+  };
+  const { rows } = createMatrix({ docs: [
+    draft,
+    { ...draft, id: "override", dealVariables: { contractValueUsd: 85_000 } },
+    { ...draft, id: "insurance-only", clauses: draft.clauses.slice(0, 1) },
+  ] });
+  const [inferred, recorded, unknown] = rows.map((row) => row.cells);
+  assert.equal(inferred.contract_value.value, "$50,000");
+  assert.equal(inferred.contract_value.contractValueSource, "inferred");
+  assert.equal(inferred.contract_value.citation.clauseId, "fees");
+  assert.equal(inferred.contract_value.citation.quote, "USD 50K");
+  assert.equal(inferred.liability_cap.citation.clauseId, "liability");
+  assert.deepEqual(inferred.risk_tags.value, ["uncapped_liability"]);
+  assert.deepEqual(inferred.risk_tags.citation, inferred.liability_cap.citation);
+  assert.equal(recorded.contract_value.value, "$85,000");
+  assert.equal(recorded.contract_value.contractValueSource, "metadata");
+  assert.equal(recorded.contract_value.citation, null);
+  assert.equal(unknown.contract_value.value, null);
+  assert.equal(unknown.contract_value.citation, null);
+  assert.equal(unknown.liability_cap.value, null);
+  assert.deepEqual(unknown.risk_tags.value, []);
+});
+
 test("Layer 5 Matrix: human audit states (locked/approved) survive durable batch Re-run All", async () => {
   const folder = fs.mkdtempSync(path.join(os.tmpdir(), "quill-matrix-"));
   const runtime = createWorkflowRuntime({ kind: "local", folder });

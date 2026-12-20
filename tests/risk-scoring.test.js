@@ -8,6 +8,155 @@ import { once } from "node:events";
 import { extractDealMetrics, scoreDocumentRisk } from "../src/domain/risk.js";
 import { starterMsa } from "../src/domain/playbook.js";
 import { createHandler } from "../src/server/server.js";
+import { create, update } from "../src/server/state.js";
+
+function uploaded(...lines) {
+  return create("supplier", {
+    title: "Supplier services agreement",
+    clauses: lines.map((text, i) => ({ id: `p${i + 1}`, kind: "p", text })),
+  });
+}
+
+test("a fresh upload separates the fee from insurance and flags unlimited liability before review", () => {
+  const text = "Fees are $50,000. Provider shall maintain $5,000,000 in insurance. Provider assumes unlimited liability.";
+  const doc = uploaded(text);
+  const risk = scoreDocumentRisk(doc);
+  assert.equal(risk.dealMetrics.contractValueUsd, 50_000);
+  assert.equal(risk.dealMetrics.contractValueSource, "inferred");
+  assert.ok(risk.overallScore >= 75);
+  assert.equal(risk.escalateEarly, true);
+  assert.equal(risk.highRiskCount, 1);
+  assert.equal(risk.totalExposureUsd, null, "an unlimited term has no defensible dollar estimate");
+  const [issue] = risk.clauseScores;
+  assert.equal(issue.ruleId, "liability");
+  assert.equal(issue.changeId, null);
+  assert.equal(issue.acceptCandidate, false);
+  assert.equal(issue.citation.clauseId, "p1");
+  assert.equal(text.slice(issue.citation.start, issue.citation.end), "unlimited liability");
+  assert.deepEqual(doc.changes, []);
+  assert.deepEqual(doc.rules, []);
+});
+
+test("an insurance requirement and a carve-out do not hide an explicit unlimited liability term", () => {
+  const doc = uploaded("Provider must carry $5,000,000 in insurance and assumes unlimited liability for fraud but not negligence.");
+  const risk = scoreDocumentRisk(doc);
+  assert.equal(risk.dealMetrics.contractValueUsd, null);
+  assert.equal(risk.dealMetrics.uncapped, true);
+  assert.equal(risk.clauseScores[0].citation.quote, "unlimited liability");
+  assert.equal(risk.escalateEarly, true);
+});
+
+test("only a clear price is inferred, and positive deal metadata takes precedence", () => {
+  const doc = uploaded(
+    "Insurance limits: $5,000,000. Implementation fee: USD 12K.",
+    "Total contract value: $1.25 million. Liability is capped at USD 4 million.",
+  );
+  const inferred = extractDealMetrics(doc);
+  assert.equal(inferred.contractValueUsd, 1_250_000);
+  assert.equal(inferred.contractValueCitation.clauseId, "p2");
+  doc.dealVariables = { contractValueUsd: 87_000 };
+  const recorded = extractDealMetrics(doc);
+  assert.equal(recorded.contractValueUsd, 87_000);
+  assert.equal(recorded.contractValueSource, "metadata");
+  assert.equal(recorded.contractValueCitation, null);
+  assert.equal(extractDealMetrics(doc, { contractValueUsd: 23_456 }).contractValueUsd, 23_456);
+
+  for (const [text, expected] of [
+    ["Insurance: $3 million; service fees are USD 42K; late fees are $400.", 42_000],
+    ["The fixed fee is $27,500.25 and the liability cap is $1,000,000.", 27_500.25],
+    ["Fees: $50,000, insurance: $5,000,000.", 50_000],
+    ["Payment terms: Fees are $50,000 and a $100,000 penalty applies for breach.", 50_000],
+    ["Service fees: $25,000 USD.", 25_000],
+    ["Fees for the initial term total USD 35000.", 35_000],
+    ["Contract total: US$50K. Total fees: $50,000.", 50_000],
+    ["Client shall pay Provider $50,000 for the services.", 50_000],
+    ["Client shall pay a subscription fee of $500.", 500],
+  ]) {
+    assert.equal(extractDealMetrics(uploaded(text)).contractValueUsd, expected, text);
+  }
+});
+
+test("unpriced, ambiguous, conditional and non-deal amounts do not generate a contract value", () => {
+  for (const text of [
+    "Provider maintains $5,000,000 in liability insurance.",
+    "Aggregate liability is limited to fees of $1,200,000.",
+    "Liability is capped at the lesser of fees paid and the contract value of $3,000,000.",
+    "The sole remedy is the contract value of $50,000.",
+    "Late fees are $1,500. The termination fee is $100,000.",
+    "The liquidated damages penalty is $80,000. Attorneys’ fees are $35,000.",
+    "Total insurance value: USD 8M. Reimburse expenses up to $50,000.",
+    "Total amount: $2,000,000 of liability coverage.",
+    "Fees shall not exceed $600,000.",
+    "If approved, fees are $70,000.",
+    "The proposed contract price of $200,000 is nonbinding.",
+    "Fees are $15,000, subject to approval.",
+    "Fees are $20,000 to $70,000.",
+    "Fees are $20,000 or $70,000.",
+    "Fees are $50,000, or $40,000 if prepaid.",
+    "Fees are $50,000 and an additional $15,000 on delivery.",
+    "Fees are $1,000, $2,000 and $3,000.",
+    "Service fees: $75,000. Additional fees: $5,000.",
+    "Fees: $12,000. Fees: $19,000.",
+    "Total contract value: USD 300,000. Total contract value: USD 400,000.",
+    "Monthly subscription fee is USD 12,000.",
+    "Fees are $10,000 a month.",
+    "Each customer shall pay $25,000 in fees.",
+    "Fees are $1,000 per user.",
+    "Fees are $1,000 annually per user.",
+    "Fees are $1,000 for each location.",
+    "Fees: CAD $75,000. Fees: $48,00.",
+    "Consider the example of a $50,000 transaction.",
+  ]) {
+    const metrics = extractDealMetrics(uploaded(text));
+    assert.equal(metrics.contractValueUsd, null, text);
+    assert.equal(metrics.contractValueCitation, null, text);
+  }
+});
+
+test("unassessed and stale drafts are unscored; a current, passed review stays low", () => {
+  const draft = uploaded("Client shall pay undisputed invoices within 30 days of receipt.");
+  assert.equal(scoreDocumentRisk(draft).overallScore, null);
+  assert.equal(scoreDocumentRisk(draft).totalExposureUsd, null);
+  const reviewed = update(draft, { type: "run", settings: draft.settings, ruleId: "payment", expectedRevision: 1 }, "Counsel");
+  assert.equal(reviewed.rules[0].outcome, "Passed");
+  assert.equal(scoreDocumentRisk(reviewed).overallScore, 10);
+  for (const outcome of ["Stale", "Not run", "Needs review", "No supported match"]) {
+    assert.equal(scoreDocumentRisk({ ...draft, rules: [{ outcome }] }).overallScore, null);
+  }
+});
+
+test("one reviewed issue is not counted again as a finding, change or text signal", () => {
+  const doc = uploaded("Provider’s aggregate liability is uncapped.");
+  const rule = { id: "f", clauseId: "p1", ruleId: "liability", outcome: "Fallback acceptable" };
+  doc.rules = [rule];
+  doc.findings = [{ ...rule, ruleId: "pb:liability" }];
+  doc.changes = [{ ...rule, id: "edit", status: "proposed", position: "Fallback" }];
+  const risk = scoreDocumentRisk(doc);
+  assert.equal(risk.clauseScores.length, 1);
+  assert.equal(risk.clauseScores[0].changeId, "edit");
+  assert.equal(risk.clauseScores[0].triage, "escalate");
+  assert.equal(risk.acceptCandidates.length, 0);
+  assert.equal(risk.highRiskCount, 1);
+});
+
+test("negated, hypothetical and insurance wording is not affirmative unlimited liability", () => {
+  for (const text of [
+    "Neither party assumes unlimited liability.",
+    "Provider shall not have unlimited liability.",
+    "Unlimited liability is expressly excluded.",
+    "Liability shall not be unlimited.",
+    "Would the provider accept unlimited liability?",
+    "Provider maintains unlimited liability insurance.",
+    "Provider will carry insurance for unlimited liability.",
+    "The words ‘unlimited liability’ are deleted.",
+    "Any term creating unlimited liability is void.",
+  ]) {
+    const risk = scoreDocumentRisk(uploaded(text));
+    assert.equal(risk.dealMetrics.uncapped, false, text);
+    assert.equal(risk.overallScore, null, text);
+    assert.equal(risk.escalateEarly, false, text);
+  }
+});
 
 test("extractDealMetrics parses USD value, term months, and liability cap lookback", () => {
   const doc = {

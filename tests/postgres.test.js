@@ -7,9 +7,11 @@ import path from "node:path";
 import test from "node:test";
 import { randomUUID } from "node:crypto";
 import { Client } from "pg";
+import { fakeProvider } from "../src/domain/model.js";
 import { Workspace } from "../src/server/access.js";
 import { openHandler } from "../src/server/server.js";
 import { openPostgres } from "../src/server/postgres.js";
+import { processNotifications } from "../src/server/notifications.js";
 import { create } from "../src/server/state.js";
 
 let databaseUrl = process.env.QUILL_TEST_DATABASE_URL;
@@ -55,7 +57,7 @@ async function start(t, options) {
     await handler.dispose();
   });
   let cookie;
-  return async (route, body, status = 200) => {
+  const call = async (route, body, status = 200) => {
     const response = await fetch(`http://127.0.0.1:${server.address().port}/api/${route}`, {
       method: body ? "POST" : "GET",
       headers: { "Content-Type": "application/json", ...(cookie && { cookie }) },
@@ -65,6 +67,54 @@ async function start(t, options) {
     const data = await response.json();
     assert.equal(response.status, status, `${route}: ${data.error || response.status}`);
     return data;
+  };
+  return Object.assign(call, { server });
+}
+
+// The second operation must commit *before* the first one can finish.
+// A time limit detects a held lock; no sleep is needed to order the events.
+async function bounded(promise) {
+  let timer;
+  try {
+    return await Promise.race([
+      promise,
+      new Promise((_, reject) => {
+        timer = setTimeout(() => reject(Error("Concurrent work was blocked")), 5000);
+      }),
+    ]);
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
+function pauseNext(operation) {
+  let intercept;
+  return {
+    async run(input) {
+      const wait = intercept;
+      intercept = null;
+      if (wait) await wait();
+      return operation(input);
+    },
+    async during(slowRequest, parallel, fail = false) {
+      const entered = Promise.withResolvers();
+      const release = Promise.withResolvers();
+      intercept = async () => {
+        entered.resolve();
+        await release.promise;
+        if (fail) throw Error("Simulated provider failure");
+      };
+      const request = slowRequest();
+      try {
+        await bounded(Promise.race([
+          entered.promise.then(parallel),
+          request.then(() => assert.fail("Request did not wait for the external operation")),
+        ]));
+      } finally {
+        release.resolve();
+      }
+      return request;
+    },
   };
 }
 
@@ -100,7 +150,14 @@ integration(
     const reopened = await start(t, config);
     assert.equal((await reopened("list")).length, 2);
     assert.equal((await reopened("doc?id=existing")).revision, 2);
-    assert.deepEqual(await reopened("assistant"), history);
+    const expected = structuredClone(history);
+    for (const span of expected.threads[0].turns[0].evidence) {
+      assert.equal(span.revision, 1);
+      assert.equal(span.pendingStatus, "proposed");
+      delete span.pendingStatus;
+      span.currentRevision = 2;
+    }
+    assert.deepEqual(await reopened("assistant"), expected, "only the live revision warning may change");
     const storage = await openPostgres(config, (s) => s.storage);
     t.after(() => storage.pool.end());
     await storage.transaction(async () => {
@@ -191,6 +248,154 @@ integration("RLS, atomic rollback and stale revision checks survive concurrent p
   assert.equal(unscoped.rows[0].count, "0");
 });
 
+integration("only a clean read may release a client, and resumption sees a fresh catalog", async (t) => {
+  const config = workspace(t);
+  await start(t, config);
+  const storage = await openPostgres(config, (s) => s.storage);
+  t.after(() => storage.pool.end());
+  const { store } = storage;
+  const profile = { lazyRuntime: true, recordsOnly: ["ai.settings"] };
+  await storage.transaction(async () => {
+    assert.equal(storage.tx.runtime, undefined);
+    assert.equal(store.has("sample"), false);
+    assert.throws(() => store.readCollection("obligations", []), /not loaded/);
+    assert.equal(store.aiEnabled(), false);
+    await storage.outsideTransaction(async () => {
+      assert.equal(storage.tx, null);
+      assert.equal(storage.pool.idleCount, storage.pool.totalCount);
+      await storage.transaction(() => store.setAi(null, true), profile);
+    });
+    assert.equal(store.aiEnabled(), true);
+  }, profile);
+  let delivered = false;
+  await assert.rejects(storage.transaction(async () => {
+    store.setAi(null, false);
+    store.afterCommit(() => { delivered = true; });
+    await storage.outsideTransaction(() => assert.fail("Pending writes must not be discarded"));
+  }, profile), /pending work/);
+  assert.equal(delivered, false);
+  await storage.transaction(() => assert.equal(store.aiEnabled(), true));
+});
+
+integration("a partial upload does not serialize the workspace or bypass route limits", async (t) => {
+  const call = await start(t, workspace(t));
+  const accepted = once(call.server, "request");
+  const upload = http.request({
+    hostname: "127.0.0.1", port: call.server.address().port, path: "/api/ai", method: "POST",
+    headers: { "Content-Type": "application/json" },
+  });
+  const done = once(upload, "response");
+  upload.write('{"enabled":');
+  await accepted;
+  try {
+    assert.equal((await bounded(call("doc"))).revision, 1);
+  } finally {
+    upload.end("true}");
+  }
+  const [response] = await done;
+  response.resume();
+  assert.equal(response.statusCode, 200);
+  await call("ai", { enabled: false, extra: "x".repeat(4096) }, 413);
+  assert.equal((await call("ai")).enabled, true);
+});
+
+integration("slow answers cannot overwrite edits, conversations, AI settings or revoked access", async (t) => {
+  const config = workspace(t, true);
+  const provider = pauseNext(fakeProvider().complete);
+  config.ai = { provider: { complete: provider.run }, timeoutMs: 15000 };
+  const owner = { username: "admin", name: "Workspace owner", password: "temporary owner phrase" };
+  const reviewer = { username: "sam", name: "Sam", role: "reviewer", password: "temporary reviewer phrase" };
+  await Workspace.init(config, owner);
+  const admin = await start(t, config);
+  await admin("login", owner);
+  await admin("access", { type: "add", ...reviewer });
+  await admin("ai", { enabled: true });
+  const user = await start(t, config);
+  await user("login", reviewer);
+  const { id } = await user("action", { action: { type: "sample" } });
+  const ask = { type: "ask", docId: id, scope: "document", question: "When are invoices due?" };
+  const edit = { action: { type: "comment", clauseId: "p2", text: "Check this.", expectedRevision: 1 } };
+
+  const stale = await provider.during(
+    () => user("assistant", ask, 409),
+    async () => assert.equal((await user(`action?id=${id}`, edit)).revision, 2),
+  );
+  assert.match(stale.error, /source changed/i);
+  const revoked = await provider.during(
+    () => user("assistant", ask, 409),
+    () => admin("matter-access", { docId: id, restricted: true, grants: [] }),
+    true, // Even an otherwise valid local fallback must recheck the ACL.
+  );
+  assert.match(revoked.error, /access changed/i);
+  await user(`doc?id=${id}`, null, 404);
+  await admin("matter-access", { docId: id, restricted: false });
+  assert.deepEqual((await user("assistant")).threads, []);
+
+  const answer = await provider.during(() => user("assistant", ask), () => admin("action", edit));
+  const [thread] = answer.threads;
+  assert.equal(thread.turns[0].source, "ai", "an unrelated edit should not invalidate an answer");
+  const followUp = { ...ask, threadId: thread.id };
+  const conflict = await provider.during(
+    () => user("assistant", followUp, 409),
+    () => user("assistant", followUp),
+  );
+  assert.match(conflict.error, /conversation changed/i);
+  assert.equal((await user("assistant")).threads[0].turns.length, 2);
+
+  const disabled = await provider.during(
+    () => user("assistant", ask),
+    () => admin("ai", { enabled: false }),
+  );
+  assert.equal(disabled.threads[0].turns[0].source, "local");
+  await admin("ai", { enabled: true });
+  await provider.during(
+    () => user("assistant", ask, 401),
+    () => admin("access", { type: "role", username: reviewer.username, role: "viewer" }),
+  );
+  await user("login", reviewer);
+  assert.deepEqual(await user("assistant"), disabled);
+});
+
+integration("first pass rechecks attached context and metadata even when the revision is unchanged", async (t) => {
+  const provider = pauseNext(fakeProvider().complete);
+  const config = { ...workspace(t), ai: { provider: { complete: provider.run }, timeoutMs: 15000 } };
+  const a = await start(t, config);
+  const b = await start(t, config);
+  await a("ai", { enabled: true });
+  const { project } = await a("projects", { type: "create", name: "Test deal", reviewId: "sample" });
+  const { revision, settings } = await a("doc");
+  const review = (status) => a("first-pass", { author: "Sam", expectedRevision: revision, settings }, status);
+  await provider.during(() => review(409), () => b("projects", {
+    type: "attach", projectId: project.id, name: "terms.txt", text: "Pay invoices within 45 days.",
+  }), true);
+  await provider.during(() => review(409), () => b("lifecycle", { businessUnitId: "bu-assessment-platforms" }));
+  await provider.during(() => review(409), () => b("ai", { enabled: false }));
+  assert.equal((await a("doc")).revision, revision);
+  assert.deepEqual((await a("ai")).usage, []);
+  await b("ai", { enabled: true });
+  const updated = await review(200);
+  assert.equal(updated.revision, revision + 1);
+  assert.ok(updated.changes.some((change) => change.source === "ai"));
+});
+
+integration("webhooks observe committed changes and slow delivery does not lose a concurrent receipt", async (t) => {
+  const webhook = pauseNext(() => ({ ok: true, status: 202 }));
+  const config = { ...workspace(t), webhookDeliver: webhook.run };
+  const call = await start(t, config);
+  await call("v1/webhooks", {
+    type: "create", url: "https://hooks.example.com/review", events: ["review.state_changed"],
+  });
+  const sendTest = () => call("v1/webhooks", { type: "test" });
+  await webhook.during(() => call("lifecycle", { to: "internal_review" }), async () => {
+    assert.equal((await call("lifecycle")).lifecycle.state, "internal_review");
+    await sendTest();
+  });
+  const { deliveries } = await webhook.during(sendTest, () => call("doc"));
+  assert.equal(deliveries[0].statusCode, 202);
+  const { recentDeliveries } = await call("v1/webhooks");
+  assert.equal(new Set(recentDeliveries.map((row) => row.id)).size, 3);
+});
+
 integration(
   "encrypted tenant imports accounts, protects objects, and persists changes on restart",
   async (t) => {
@@ -212,6 +417,66 @@ integration(
   },
 );
 
+integration("lists, reminders and citation warnings skip version objects, with a safe fallback for older reviews", async (t) => {
+  const config = { ...workspace(t), demo: true };
+  const call = await start(t, config);
+  const storage = await openPostgres(config, (s) => s.storage);
+  t.after(() => storage.pool.end());
+  const read = fs.readFileSync;
+  const bodies = [];
+  t.mock.method(fs, "readFileSync", (file, ...args) => {
+    if (typeof file === "string" && path.dirname(file) === storage.objects) bodies.push(path.basename(file));
+    return read(file, ...args);
+  });
+
+  const list = await call("list");
+  assert.equal(list.length, 22);
+  await call("policies");
+  await call("playbooks");
+  await storage.transaction(() => processNotifications(storage.tx.client, storage.tenantId, storage.store));
+  assert.ok((await call("notifications")).unread > 0);
+  assert.deepEqual(bodies, []);
+
+  await call("assistant", {
+    type: "ask", scope: "portfolio", docId: "sample", question: "Which contracts renew automatically?",
+  });
+  bodies.length = 0;
+  const { threads } = await call("assistant");
+  const voice = threads[0].turns[0].evidence.find((c) => c.docId === "demo-voice");
+  assert.equal(voice.pendingStatus, "tracked");
+  assert.match(voice.quote, /60 days/);
+  assert.deepEqual(bodies, [], "displaying history must not read every cited contract body");
+
+  const item = list.find((r) => r.hasReturn);
+  const object = await storage.transaction(async () => {
+    const { rows: [row] } = await storage.tx.client.query(
+      "SELECT object_id, metadata FROM quill_contracts WHERE contract_id=$1", [item.id],
+    );
+    const metadata = JSON.parse(row.metadata);
+    delete metadata.indexFields;
+    await storage.tx.client.query("UPDATE quill_contracts SET metadata=$1 WHERE contract_id=$2",
+      [Buffer.from(JSON.stringify(metadata)), item.id]);
+    return row.object_id;
+  });
+  assert.deepEqual((await call("list")).find((r) => r.id === item.id), item);
+  assert.deepEqual(bodies, [object], "only the older review needs a body read");
+
+  const doc = await call(`doc?id=${item.id}`);
+  assert.equal(doc.indexFields, undefined);
+  assert.equal(doc.rounds.at(-1).name, item.lastRound);
+  await call(`action?id=${item.id}`, {
+    author: "Alex", action: { type: "comment", expectedRevision: doc.revision,
+      clauseId: doc.clauses.find((c) => c.kind === "p").id, text: "Version check" },
+  });
+  bodies.length = 0;
+  const saved = (await call("list")).find((r) => r.id === item.id);
+  assert.equal(saved.revision, item.revision + 1);
+  assert.equal(saved.createdAt, item.createdAt);
+  assert.notEqual(saved.versionAt, item.versionAt);
+  assert.equal(saved.hasReturn, true);
+  assert.deepEqual(bodies, [], "an ordinary save refreshed the projection");
+});
+
 integration("seeded approvals and obligations round-trip as business records", async (t) => {
   const opts = { ...workspace(t), demo: true };
   const a = await start(t, opts);
@@ -229,6 +494,27 @@ integration("seeded approvals and obligations round-trip as business records", a
   assert.ok(unread > 0);
   await b("notifications", { type: "read", id: notifications[0].id });
   assert.equal((await a("notifications")).unread, unread - 1);
+
+  const storage = await openPostgres(opts, (s) => s.storage);
+  t.after(() => storage.pool.end());
+  const versions = () => storage.transaction(async () => {
+    const { rows } = await storage.tx.client.query(
+      "SELECT obligation_id, xmin::text AS version FROM quill_obligations ORDER BY ordinal",
+    );
+    return new Map(rows.map((r) => [r.obligation_id, r.version]));
+  });
+  const before = await versions();
+  assert.ok(before.size > 1);
+  const [item] = obligations;
+  await b("v1/obligations", { type: "update", obligationId: item.id, status: "completed" });
+  const after = await versions();
+  assert.deepEqual([...after].filter(([id, version]) => before.get(id) !== version).map(([id]) => id), [item.id]);
+  assert.deepEqual([...after.keys()], [...before.keys()]);
+  const { contract } = await a(`v1/contracts/${item.docId}`);
+  assert.equal(contract.obligations.find((o) => o.id === item.id).status, "completed");
+  await assert.rejects(storage.transaction(() =>
+    storage.store.writeCollection("obligations", [...obligations, item])), /Duplicate obligation/);
+  assert.deepEqual(await versions(), after);
 });
 
 integration(
@@ -247,9 +533,13 @@ integration(
     await admin("login", owner);
     await admin("access", { type: "add", ...reviewer });
     const doc = await admin("action", { action: { type: "sample" } });
+    await admin(`action?id=${doc.id}`, {
+      action: { type: "policy", expectedRevision: doc.revision, name: "Restricted policy", settings: {} },
+    });
     const call = await start(t, config);
     await call("login", reviewer);
     await call(`doc?id=${doc.id}`);
+    assert.equal((await call("policies"))[0].name, "Restricted policy");
     await call("assistant", {
       type: "ask",
       docId: doc.id,
@@ -259,6 +549,7 @@ integration(
     await admin("matter-access", { docId: doc.id, restricted: true, grants: [] });
     await call(`doc?id=${doc.id}`, null, 404);
     assert.equal((await call("list")).length, 1);
+    assert.deepEqual(await call("policies"), []);
     assert.equal((await call("portfolio")).riskMap.totalContracts, 1);
     assert.equal((await call("assistant")).threads.length, 0);
     for (const route of ["approvals/board", "approvals?id=sample"]) {
@@ -272,3 +563,125 @@ integration(
     await call(`approvals?id=${doc.id}`, { type: "mintEmailToken", stepId: "unused" }, 403);
   },
 );
+
+integration("assignment, decisions and reminders follow accounts across processes, never display names", async (t) => {
+  const config = workspace(t, true);
+  const owner = { username: "admin", name: "Workspace owner", password: "test owner passphrase" };
+  const reviewer = { username: "alex.one", role: "reviewer", name: "Alex Lee", password: "test reviewer passphrase" };
+  const other = { ...reviewer, username: "alex.two" };
+  await Workspace.init(config, owner);
+  const admin = await start(t, config);
+  await admin("login", owner);
+  const inferred = await admin("lifecycle?id=sample");
+  assert.equal(inferred.vendorSource, "inferred");
+  const samplePoint = (await admin("portfolio")).riskMap.points[0];
+  assert.equal(samplePoint.vendorId, inferred.vendor.id);
+  assert.equal(samplePoint.vendorSource, "inferred");
+  const unit = { businessUnitId: "bu-assessment-platforms", verifiedMetadata: true };
+  assert.equal((await admin("lifecycle?id=sample", unit)).gate.verifiedMetadata, false);
+  assert.equal((await admin("lifecycle?id=sample", { vendorId: inferred.vendor.id })).gate.verifiedMetadata, true);
+  assert.equal((await admin("lifecycle?id=sample", { vendorId: null })).gate.verifiedMetadata, false);
+  for (const user of [reviewer, other]) await admin("access", { type: "add", ...user });
+  const user = await start(t, config);
+  const second = await start(t, config);
+  await user("login", reviewer);
+  await second("login", other);
+  const { id, ownerUsername } = await user("action", { action: { type: "sample" } });
+  assert.equal(ownerUsername, reviewer.username);
+  const route = `approvals?id=${id}`;
+  const assign = `assignments?id=${id}`;
+  const obs = `v1/obligations?docId=${id}`;
+  const setMatter = { kind: "matter", username: other.username, expectedUsername: reviewer.username };
+  await second(assign, setMatter, 403);
+  await admin(assign, setMatter);
+  await admin(assign, setMatter, 409);
+  assert.equal((await user("list")).find((d) => d.id === id).ownerUsername, other.username);
+  const preview = await admin(route);
+  assert.deepEqual(preview.accounts.map((u) => u.username), ["admin", "alex.one", "alex.two"]);
+  assert.deepEqual(Object.keys(preview.accounts[0]).sort(), ["name", "username"]);
+  assert.equal((await user(route)).accounts, undefined);
+  assert.equal((await user(obs)).accounts, undefined);
+  const overview = `v1/obligations?contextId=${id}`;
+  assert.equal((await user(overview)).canExtract, false);
+  assert.equal((await second(overview)).canExtract, true);
+  await user(route, { type: "evaluate" }, 403);
+  await user(`lifecycle?id=${id}`, { to: "internal_review" }, 403);
+  await user(obs, { type: "extract", docId: id }, 403);
+  const step = preview.approvals.find((s) => s.status === "pending");
+  assert.equal(step.assigneeUsername, null);
+  const bindStep = (s, username) => ({
+    kind: "approval", username, expectedUsername: s.assigneeUsername, stepId: s.id, expectedStatus: s.status,
+  });
+  const decide = (stepId) => ({ type: "decide", stepId, decision: "approved", author: "admin" });
+  const { stepId } = await admin(assign, bindStep(step, reviewer.username));
+  assert.notEqual(stepId, step.id);
+  await admin(assign, bindStep(step, other.username), 409);
+  const current = (await user(route)).approvals.find((s) => s.id === stepId);
+  assert.equal(current.assigneeUsername, reviewer.username);
+  const board = (await second("approvals/board")).columns.flatMap((col) => col.items);
+  assert.equal(board.find((s) => s.stepId === stepId).assigneeUsername, reviewer.username);
+  await admin(route, decide(stepId), 403);
+  await second(route, decide(stepId), 403);
+  await user(route, { ...decide(stepId), channel: "email_link" }, 400);
+  await admin(route, { type: "nudge", stepId });
+  const { emailLink } = await admin(route, { type: "mintEmailToken", stepId });
+  await second("approvals/email", { token: emailLink.token }, 403);
+
+  const store = await openPostgres(config, (store) => store);
+  t.after(() => store.storage.pool.end());
+  const tick = () => store.storage.transaction(() =>
+    processNotifications(store.storage.tx.client, store.storage.tenantId, store));
+  await tick();
+  const notice = (await user("notifications")).notifications.find((n) => n.sourceId === stepId);
+  assert.ok(notice && !notice.read);
+  assert.equal((await second("notifications")).unread, 0);
+  await second("notifications", { type: "read", id: notice.id }, 404);
+  const next = await admin(assign, bindStep(current, other.username));
+  assert.equal((await user("notifications")).unread, 0, "no stale reminder before worker tick");
+  await user("approvals/email", { token: emailLink.token }, 409);
+  await user(route, decide(next.stepId), 403);
+  const { approvals } = await second(route, decide(next.stepId));
+  const approved = approvals.find((s) => s.id === next.stepId);
+  assert.equal(approved.decidedBy, other.username);
+  await admin(assign, bindStep(approved, reviewer.username), 409);
+  await admin(assign, bindStep({ ...current, id: next.stepId, assigneeUsername: other.username }, reviewer.username), 409);
+
+  const extract = () => second("v1/obligations", { type: "extract", docId: id });
+  const [duty] = (await extract()).extracted;
+  assert.equal(duty.ownerUsername, other.username);
+  const bindDuty = { kind: "obligation", username: reviewer.username, expectedUsername: other.username, obligationId: duty.id };
+  await admin(assign, bindDuty);
+  await admin(assign, bindDuty, 409);
+  assert.equal((await extract()).extracted[0].ownerUsername, reviewer.username);
+  const update = { type: "update", obligationId: duty.id, status: "completed" };
+  await second(obs, update, 403);
+  await admin(obs, update, 403);
+  await user(obs, { ...update, owner: "Alex Lee" }, 403);
+  await user(obs, update);
+  assert.equal((await admin(obs)).obligations.find((o) => o.id === duty.id).updatedBy, reviewer.username);
+  await user(obs, { ...update, status: "open" });
+
+  // Restoring visibility must never restore authorization or a grant made
+  // before removal, even when an old session belongs to a different process.
+  await admin("matter-access", { docId: id, restricted: true, grants: [reviewer.username] });
+  await second(route, null, 404);
+  const restricted = await admin(route);
+  assert.equal(restricted.ownerUsername, null);
+  assert.equal(restricted.approvals.find((s) => s.id === next.stepId).previousStatus, "approved");
+  assert.deepEqual(restricted.accounts.map((u) => u.username), ["admin", "alex.one"]);
+  await admin(assign, { ...setMatter, expectedUsername: null }, 400);
+  await admin("matter-access", { docId: id, restricted: false });
+  const unassigned = (await second(route)).approvals.find((s) => s.approverRole === current.approverRole);
+  assert.equal(unassigned.assigneeUsername, null);
+  assert.equal(unassigned.status, "pending");
+  await second(route, decide(unassigned.id), 409);
+  const last = await admin(assign, bindStep(unassigned, reviewer.username));
+  await admin("access", { type: "role", username: reviewer.username, role: "viewer" });
+  assert.equal((await admin(obs)).obligations.find((o) => o.id === duty.id).ownerUsername, null);
+  await admin(assign, { ...setMatter, username: reviewer.username, expectedUsername: null }, 400);
+  await admin("access", { type: "role", username: reviewer.username, role: "reviewer" });
+  await user(route, null, 401);
+  await user("login", reviewer);
+  await user(route, decide(last.stepId), 409);
+  await user(obs, update, 403);
+});

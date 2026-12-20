@@ -6,17 +6,19 @@ import { isIP } from "node:net";
 import { checkConsistency } from "../domain/consistency.js";
 import { checkHygiene } from "../domain/hygiene.js";
 import { scoreDocumentRisk } from "../domain/risk.js";
+import { managesMatter, mayDecide } from "../domain/assignments.js";
 import { starterMsa } from "../domain/playbook.js";
 import {
   buildMonthlyCommitments,
   DEFAULT_STANDING_RULES,
   evaluateStandingAlerts,
-  extractObligations,
+  reconcileObligations,
   scheduleRenewalWatch,
   updateObligationStatus,
 } from "../domain/obligations.js";
 import { computeLegalOpsRoi } from "../domain/analytics.js";
 import { exportProvenanceMarkdown, verifyProvenanceChain } from "../domain/provenance.js";
+import { assignableAccounts } from "./matter-access.js";
 
 export const WEBHOOK_EVENTS = [
   "review.state_changed",
@@ -261,7 +263,7 @@ export async function handleV1Api({
   post,
   actor,
   store,
-  requestBody,
+  body,
   check,
   json,
   workflowRuntime,
@@ -274,6 +276,7 @@ export async function handleV1Api({
   getWebhooks,
   getWebhookDeliveries,
   emitWebhook,
+  testWebhook,
   recordProvenance,
 }) {
   // GET /api/v1/contracts
@@ -294,8 +297,9 @@ export async function handleV1Api({
           lifecycleState: d.lifecycle?.state || "draft",
           ballInCourt: d.lifecycle?.ballInCourt || "legal",
           overallRiskScore: risk.overallScore,
-          contractValueUsd: risk.dealMetrics?.contractValueUsd || 0,
-          updatedAt: d.updatedAt,
+          contractValueUsd: risk.dealMetrics.contractValueUsd,
+          contractValueSource: risk.dealMetrics.contractValueSource,
+          updatedAt: d.updatedAt || d.versions?.at(-1)?.createdAt || null,
         };
       }),
     });
@@ -332,6 +336,8 @@ export async function handleV1Api({
   // GET /api/v1/obligations
   if (req.method === "GET" && route === "/api/v1/obligations") {
     const docId = url.searchParams.get("docId");
+    const contextId = url.searchParams.get("contextId");
+    if (docId && store.protectedMode) check(store.has(docId), "Document not found", 404);
     const all = getObligations();
     const filtered = docId ? all.filter((o) => o.docId === docId) : all;
     const alerts = evaluateStandingAlerts(filtered, DEFAULT_STANDING_RULES);
@@ -339,6 +345,8 @@ export async function handleV1Api({
     return json({
       apiVersion: "v1",
       obligations: filtered,
+      ...(contextId && { canExtract: store.has(contextId) && managesMatter(actor, store.load(contextId).ownerUsername) }),
+      ...(docId && store.protectedMode && actor.role === "owner" && { accounts: assignableAccounts(store, docId) }),
       alerts,
       standingRules: DEFAULT_STANDING_RULES,
       monthlyCommitments: commitments,
@@ -347,27 +355,21 @@ export async function handleV1Api({
 
   // POST /api/v1/obligations (extract, update status, fire due timers)
   if (post && route === "/api/v1/obligations") {
-    store.authorize(actor, "round");
-    const body = await requestBody(req, 65_536);
+    store.authorize(store.require(req), "round");
     let obligations = getObligations();
 
     if (body.type === "extract" || !body.type) {
       const targetDocId = body.docId || url.searchParams.get("id") || "sample";
       check(store.has(targetDocId), "Document not found", 404);
       const doc = store.load(targetDocId);
-      const extracted = extractObligations(doc);
-      // Merge: replace non-completed items for this docId, preserve completed/waived
-      const kept = obligations.filter(
-        (o) => o.docId !== doc.id || o.status === "completed" || o.status === "waived",
-      );
-      const keptIds = new Set(kept.map((o) => o.id));
-      obligations = [...kept, ...extracted.filter((e) => !keptIds.has(e.id))];
-      store.writeCollection("obligations", obligations);
+      check(managesMatter(actor, doc.ownerUsername), "Only the matter or workspace owner can extract obligations.", 403);
+      const { extracted, obligations: merged } = reconcileObligations(doc, obligations);
+      store.writeCollection("obligations", merged);
       const watch = await scheduleRenewalWatch(workflowRuntime, doc, extracted);
       recordProvenance({
         docId: doc.id,
         eventType: "obligations.extracted",
-        actor: actor.name || "Reviewer",
+        actor: actor.username || actor.name || "Reviewer",
         outputSummary: `Extracted ${extracted.length} obligation(s) and scheduled ${watch?.scheduledTimers?.length || 0} durable timer(s).`,
         citations: extracted.filter((e) => e.citation),
       });
@@ -375,19 +377,30 @@ export async function handleV1Api({
         apiVersion: "v1",
         extracted,
         watch,
-        alerts: evaluateStandingAlerts(obligations, DEFAULT_STANDING_RULES),
-        monthlyCommitments: buildMonthlyCommitments(obligations),
+        alerts: evaluateStandingAlerts(merged, DEFAULT_STANDING_RULES),
+        monthlyCommitments: buildMonthlyCommitments(merged),
       });
     }
 
     if (body.type === "update") {
+      if (store.protectedMode) {
+        const item = obligations.find((o) => o.id === body.obligationId);
+        check(item, "Obligation not found.", 404);
+        check(!Object.hasOwn(body, "owner") && !Object.hasOwn(body, "ownerUsername"),
+          "Use account assignments to change an obligation owner.", 403);
+        check(mayDecide(actor, item.ownerUsername), "Only the assigned account can update this obligation.", 403);
+      }
       obligations = updateObligationStatus(obligations, body.obligationId, {
         status: body.status,
         owner: body.owner,
         note: body.note,
-        actor: actor.name || "Reviewer",
+        paymentStartDate: body.paymentStartDate,
+        actor: actor.username || actor.name || "Reviewer",
       });
+      const { docId } = obligations.find((o) => o.id === body.obligationId);
+      const doc = store.load(docId);
       store.writeCollection("obligations", obligations);
+      await scheduleRenewalWatch(workflowRuntime, doc, obligations.filter((o) => o.docId === docId));
       return json({ apiVersion: "v1", obligations });
     }
 
@@ -447,7 +460,6 @@ export async function handleV1Api({
   if (post && route === "/api/v1/webhooks") {
     store.require(req, store.protectedMode);
     store.authorize(actor, "round");
-    const body = await requestBody(req, 32_768);
     let subs = getWebhooks();
 
     if (body.type === "create" || !body.type) {
@@ -468,7 +480,7 @@ export async function handleV1Api({
     }
     if (body.type === "test") {
       const event = WEBHOOK_EVENTS.includes(body.event) ? body.event : "review.state_changed";
-      const deliveries = await emitWebhook(event, { test: true, triggeredBy: actor.name || "Reviewer" });
+      const deliveries = await testWebhook(event, { test: true, triggeredBy: actor.name || "Reviewer" });
       return json({ apiVersion: "v1", deliveries });
     }
     check(false, "Unknown webhook action.");

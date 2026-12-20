@@ -34,7 +34,8 @@
     0 14px 60px #121f3a30,
     0 2px 12px #121f3a0d;
 }
-.reviewWrap > .aqPanel {
+.reviewWrap > .aqPanel,
+.wsBody > .aqPanel {
   position: relative;
   inset: auto;
   z-index: auto;
@@ -43,6 +44,12 @@
   border: none;
   border-radius: 0;
   box-shadow: none;
+}
+.wsBody > .aqPanel {
+  width: min(450px, 46%);
+  flex-shrink: 0;
+  border-left: 1px solid #c5cde0;
+  overflow: hidden;
 }
 .aqBar,
 .aqFoot,
@@ -164,6 +171,8 @@
   min-height: 132px;
   padding: 24px 0;
   overflow: auto;
+  scroll-padding-block: 18px;
+  border-bottom: 1px solid #b7c0d4;
   overscroll-behavior: contain;
 }
 .aqInner {
@@ -263,9 +272,66 @@
 .aqByline {
   margin: 18px 0 6px;
 }
-.aqSource {
+.renewalGroups {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  margin: 12px 0 4px;
+}
+.renewalGroups button {
+  min-height: 44px;
+  padding: 6px 10px;
+  font-size: 12.5px;
+  border: 1px solid var(--line);
+  color: #485671;
+  white-space: normal;
+}
+.renewalGroups b {
+  border-radius: 6px;
+  background: #edf0f6;
+  padding: 2px 6px;
+  font-variant-numeric: tabular-nums;
+}
+.renewalGroups [aria-pressed="true"],
+.aqSource[aria-current="true"] {
+  background: #f3f4ff;
+  border-color: #928be1;
+  color: #40349d;
+}
+.renewalGroups [aria-pressed="true"] b {
+  background: #5147ba;
+  color: white;
+}
+.reviewExceptions summary {
+  padding: 12px 0;
+  min-height: 44px;
+  font-weight: 570;
+  color: #805010;
+  cursor: pointer;
+}
+.reviewExceptions .aqSource {
+  margin: 0 0 8px;
+  background: #fffaf2;
+  line-height: 1.4;
+  padding: 9px 12px;
+}
+.reviewExceptions .aqSource > span:first-child {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+}
+.reviewExceptions .aqSource :is(span, small) {
+  white-space: normal;
+  overflow-wrap: anywhere;
+}
+details:not([open]) > :not(summary) {
+  display: none;
+}
+button.aqSource {
   display: block;
+}
+.aqSource {
   margin-top: 10px;
+  overflow-wrap: anywhere;
   width: 100%;
   border-radius: 10px;
   border: 1px solid var(--line);
@@ -308,17 +374,12 @@
   -webkit-box-orient: vertical;
   overflow: hidden;
 }
-.aqPending {
-  margin-top: 8px;
-  padding: 9px 12px;
-  font-size: 12.5px;
-  border-radius: 9px;
-  background: #fff8e9;
-  color: #754611;
+.aqEvidence:has(.aqPending) .aqSource {
+  border-radius: 10px 10px 0 0;
 }
-.aqPending strong {
-  display: block;
-  margin-bottom: 3px;
+.aqEvidence .aqPending {
+  border-radius: 0 0 10px 10px;
+  padding: 6px 13px;
 }
 .aqActions {
   flex-wrap: wrap;
@@ -340,7 +401,7 @@
   height: 15px;
 }
 .aqBottom {
-  padding-bottom: 12px;
+  padding-block: 14px 12px;
   font-size: 13px;
 }
 .aqBottom > :not(.aqFoot, form) {
@@ -386,6 +447,7 @@
 .aqBottom select {
   padding: 7px;
   font-size: 12px;
+  width: 100%;
 }
 .aqInput {
   margin-top: 6px;
@@ -494,6 +556,15 @@
     padding: 7px;
   }
 }
+@media (max-width: 835px) {
+  .wsBody > .aqPanel {
+    position: absolute;
+    inset: 0;
+    width: 100%;
+    z-index: 3;
+    border-left: 0;
+  }
+}
 @media (max-width: 500px) {
   .aqPanel {
     inset: 0;
@@ -501,6 +572,11 @@
     border: 0;
     border-radius: 0;
     padding-bottom: env(safe-area-inset-bottom);
+  }
+  .wsBody > .aqPanel,
+  .reviewWrap > .aqPanel {
+    position: relative;
+    inset: auto;
   }
   .aqInput textarea {
     font-size: 16px;
@@ -515,6 +591,9 @@
 @media (max-height: 760px) {
   .aqStream {
     padding-block: 14px;
+  }
+  .aqBottom {
+    padding-block: 10px 6px;
   }
   .aqMark {
     width: 40px;

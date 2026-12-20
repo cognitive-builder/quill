@@ -7,16 +7,17 @@ import {
   ShieldAlert, SlidersHorizontal, Upload, X,
 } from "lucide-react";
 import { useDesk } from "./ui.jsx";
+import { taskRoute } from "./navigation.js";
 import {
   assignedTo, bands, focusLabels, label, matches, matchesApproval, matchesRenewal,
-  playbookStats, records, sortDocs, sortKeys, stages, workItems,
+  playbookStats, records, sortDocs, sortKeys, stages, valueSourceLabel, workItems,
 } from "./insights-data.js";
 import "./insights.css";
 
 const count = (n) => n.toLocaleString("en-US");
 const qty = (n, noun) => `${count(n)} ${noun}${n === 1 ? "" : "s"}`;
 const percent = (n, total) => total ? `${Math.round(100 * n / total)}%` : "—";
-const usd = new Intl.NumberFormat("en-US", { style: "currency", currency: "USD", maximumFractionDigits: 0 });
+const usd = new Intl.NumberFormat("en-US", { style: "currency", currency: "USD", minimumFractionDigits: 0 });
 const compact = new Intl.NumberFormat("en-US", {
   style: "currency", currency: "USD", notation: "compact", maximumFractionDigits: 2,
 });
@@ -154,6 +155,7 @@ function Overview({ docs, drill, errors }) {
   const n = docs.length;
   const active = selectRows(docs, { stage: "active" }).length;
   const valued = selectRows(docs, { value: "known" });
+  const inferred = selectRows(valued, { value: "inferred" }).length;
   const total = sum(valued, "value");
   const scored = docs.filter((d) => d.risk !== "unscored").length;
   const high = selectRows(docs, { risk: "high" }).length;
@@ -165,7 +167,7 @@ function Overview({ docs, drill, errors }) {
         note={`${count(active)} of ${count(n)} active`} onClick={() => drill()} />
       <Metric icon={CircleDollarSign} tone="teal" title="Portfolio value" exact={money(total)}
         number={total ? compact.format(total) : "—"}
-        note={total ? `${valued.length} of ${n} valued · USD` : "No values recorded"}
+        note={valued.length ? `${valued.length} of ${n} valued · ${inferred} inferred` : "No values available"}
         onClick={() => drill({ value: "known" })} />
       <Metric icon={ShieldAlert} tone="red" title="High risk" number={scored ? count(high) : "—"}
         note={scored ? `${percent(high, scored)} of ${count(scored)} scored · 65+` : "No risk scores"}
@@ -422,8 +424,11 @@ const missingSource = ({ focus, approver, month }, errors) =>
 
 function exportCsv(docs) {
   const cells = [
-    ["Contract", "Matter", "Vendor", "Business unit", "Owner", "Stage", "Risk / 100", "Value (USD)", "Updated"],
-    ...docs.map((d) => [d.title, d.matter, d.vendorName, d.buName, d.owner, label(d.stage), d.overallRiskScore, d.value, d.updatedAt]),
+    ["Contract", "Matter", "Vendor", "Business unit", "Owner", "Stage", "Risk / 100", "Value (USD)", "Value source", "Updated"],
+    ...docs.map((d) => [
+      d.title, d.matter, d.vendorName, d.buName, d.owner, label(d.stage),
+      d.overallRiskScore, d.value, valueSourceLabel(d.contractValueSource), d.updatedAt,
+    ]),
   ];
   function quote(value) {
     const text = String(value ?? "").replaceAll('"', '""');
@@ -460,7 +465,9 @@ function Filters({ docs, filters, update, clear }) {
     risk: ["All risk levels", bands.map((b) => [b.id, b.label])],
     owner: ["All owners", [...new Set(docs.map((d) => d.owner || "Unassigned"))].sort().map((o) => [o, o])],
     vendor: ["All vendors", options(docs, "vendor", "vendorName").map(([id, name]) => [id, id === "unassigned" ? "No vendor" : name])],
-    value: ["Any value", [["known", "Value recorded"], ["unknown", "Value missing"]]],
+    value: ["Any value", [
+      ["known", "Value available"], ["metadata", "Recorded value"], ["inferred", "Inferred value"], ["unknown", "Value missing"],
+    ]],
     focus: ["All activity", Object.entries(focusLabels)],
     approver: ["All approvers", options(docs.flatMap((d) => d.approvals), "role", "label")],
     month: ["All renewal months", [...new Set(docs.flatMap((d) => d.renewals.map((r) => r.renewalDate?.slice(0, 7))))]
@@ -521,7 +528,7 @@ function Owner({ name }) {
 function Score({ doc }) {
   return (
     <span className={"insScore ins-" + doc.risk}>
-      {label(doc.risk)} {doc.overallRiskScore}
+      {doc.risk === "unscored" ? "Unscored" : `${label(doc.risk)} ${doc.overallRiskScore}`}
     </span>
   );
 }
@@ -544,7 +551,21 @@ function MatchDetail({ doc, route }) {
 }
 
 function ContractsTable({ rows, sort, direction, update }) {
-  const { openDoc, route } = useDesk();
+  const { openDoc, route, navigate } = useDesk();
+  function open(doc) {
+    const id = doc.docId;
+    if (route.focus === "hidden") return navigate(...taskRoute("hidden_redline", id, doc.hiddenIssueId));
+    if (route.approver || ["approvals", "overdue", "pending"].includes(route.focus)) {
+      const matches = doc.approvals.filter((s) => matchesApproval(s, route));
+      return navigate(...taskRoute("approval", id, matches.length === 1 ? matches[0].stepId : undefined));
+    }
+    if (route.month || ["renewals", "auto"].includes(route.focus)) {
+      const renewal = doc.renewals.find((o) => matchesRenewal(o, route));
+      return navigate(...taskRoute("obligation", id, renewal?.id));
+    }
+    if (route.focus === "obligations") return navigate("obligations", { id, filter: "matter" });
+    openDoc(id);
+  }
   const sortBy = (next) => {
     const desc = next === sort ? direction === "asc" : ["value", "updatedAt", "overallRiskScore"].includes(next);
     update({ sort: next, dir: desc ? "desc" : "asc" });
@@ -580,13 +601,14 @@ function ContractsTable({ rows, sort, direction, update }) {
         </thead>
         <tbody>
           {rows.slice(start, start + pageSize).map((d) => (
-            <tr key={d.docId} onClick={() => openDoc(d.docId)}>
+            <tr key={d.docId} onClick={() => open(d)}>
               <td>
                 <button className="insDoc" title={d.title} aria-label={`Open ${d.title}`}>
                   <span className="insIcon ins-blue"><FileText /></span>
                   <span>
                     <strong>{d.title}</strong>
-                    <small>{d.vendorName || d.vendorId || "No vendor"}</small>
+                    <small>{d.vendorName || d.vendorId || "No vendor"}{d.vendorSource === "inferred" && " · Inferred"}</small>
+                    {d.uncapped && <small>Review unlimited liability wording</small>}
                     <MatchDetail doc={d} route={route} />
                   </span>
                 </button>
@@ -595,7 +617,10 @@ function ContractsTable({ rows, sort, direction, update }) {
               <td><Owner name={d.owner} /></td>
               <td><span className={"insBadge ins-" + d.stage}>{label(d.stage)}</span></td>
               <td><Score doc={d} /></td>
-              <td title={money(d.value)}>{money(d.value)}</td>
+              <td title={d.value == null ? "Value unknown" : money(d.value)}>
+                {money(d.value)}
+                {d.contractValueSource && <small>{valueSourceLabel(d.contractValueSource)}</small>}
+              </td>
               <td>{dateLabel(d.updatedAt)}</td>
             </tr>
           ))}
@@ -691,20 +716,17 @@ const workFilters = [
 ];
 
 function WorkRow({ item }) {
-  const { navigate, openDoc } = useDesk();
+  const { navigate } = useDesk();
   const { type, doc, title, owner, due, overdue, soon, days } = item;
   const { icon: Icon, tone, link } = workTypes[type];
-  const id = doc.docId;
   const dueLabel = overdue ? (due ? "Overdue" : "Past SLA") : days === 0 ? "Due today" :
-    days === 1 ? "Due tomorrow" : soon ? `Due in ${days} days` : due ? "Due" : label(doc.stage);
+    days === 1 ? "Due tomorrow" : soon ? `Due in ${days} days` : due ? "Due" : item.undatedLabel || label(doc.stage);
   function open() {
-    if (type === "approval") navigate("approvals", { id, tab: "approvals" });
-    else if (type === "obligation") navigate("obligations", { id, obligationId: item.id });
-    else openDoc(id);
+    navigate(...item.target);
   }
   return (
     <li className="insTask">
-      <button className="insDoc" onClick={() => openDoc(id)} title={doc.title}>
+      <button className="insDoc" onClick={open} title={doc.title}>
         <span className={`insIcon ins-${tone}`}><Icon /></span>
         <span><strong>{doc.title}</strong><small>{title}</small></span>
       </button>
@@ -719,10 +741,10 @@ function WorkRow({ item }) {
 }
 
 export function MyWork() {
-  const { name, route, navigate } = useDesk();
+  const { name, username, route, navigate } = useDesk();
   const { data, refresh } = useInsights();
   const all = useMemo(() => workItems(data?.docs || []), [data]);
-  const mine = assignedTo(all, name);
+  const mine = assignedTo(all, name, username);
   const scope = route.scope === "all" ? "all" : "me";
   const type = Object.hasOwn(workTypes, route.type) ? route.type : "";
   const [when, , , , predicate] = workFilters.find(([id]) => id === route.when) || workFilters[0];

@@ -4,13 +4,22 @@ import { extractDealMetrics, scoreDocumentRisk } from "./risk.js";
 import { hiddenRedlines } from "./rounds.js";
 import { starterMsa } from "./playbook.js";
 import { buildApproverBoard } from "./approvals.js";
+import { matchVendorForDoc } from "./vendors.js";
+import { automaticRenewalQuery, renewalTerms, termStatements } from "./terms.js";
+import { compareHiddenChanges, rankBrief } from "./priorities.js";
 
 function docRiskSummary(doc, playbook) {
   const pb = playbook || doc?.settings?.playbook || starterMsa();
   const risk = scoreDocumentRisk(doc, { playbook: pb });
   const metrics = risk.dealMetrics || extractDealMetrics(doc);
   const hidden = hiddenRedlines(doc);
-  return { risk, metrics, hiddenCount: hidden.count };
+  // A tracked mark can mask a second, silent edit. Prefer that combination
+  // over a purely untracked change of the same priority, including old returns.
+  const pending = hidden.items.filter((item) => !item.resolved);
+  const high = pending.filter((item) => item.priority === "High");
+  const tier = high.length ? high : pending;
+  const first = tier.find((item) => item.tracking === "Mixed") || tier[0];
+  return { risk, metrics, hiddenCount: hidden.count, hiddenIssueId: first?.id };
 }
 
 function contractRef(doc) {
@@ -19,16 +28,26 @@ function contractRef(doc) {
     title: doc.title || doc.matter || doc.id,
     matter: doc.matter || doc.title || doc.id,
     owner: doc.owner || doc.lifecycle?.owner || null,
+    ...(Object.hasOwn(doc, "ownerUsername") && { ownerUsername: doc.ownerUsername }),
   };
 }
 
 function quadrantFor(valueUsd, riskScore) {
-  const highValue = (valueUsd || 0) >= 100_000;
+  if (!Number.isFinite(valueUsd) || !Number.isFinite(riskScore)) return null;
+  const highValue = valueUsd >= 100_000;
   const highRisk = riskScore >= 65;
   if (highValue && highRisk) return "critical_high_value";
   if (!highValue && highRisk) return "high_risk_low_value";
   if (highValue && !highRisk) return "high_value_low_risk";
   return "standard";
+}
+
+function valueFields({ contractValueUsd, contractValueSource }) {
+  return { contractValueUsd, contractValueSource };
+}
+
+function sumUsd(rows, key) {
+  return rows.length ? rows.reduce((sum, row) => sum + Math.round(row[key] * 100), 0) / 100 : null;
 }
 
 export function buildPortfolioRiskMap(docs = [], { vendors = [], businessUnits = [] } = {}) {
@@ -37,33 +56,43 @@ export function buildPortfolioRiskMap(docs = [], { vendors = [], businessUnits =
   const points = [];
 
   for (const doc of docs) {
-    const { risk, metrics, hiddenCount } = docRiskSummary(doc);
-    const valueUsd = metrics.contractValueUsd || 0;
-    const score = risk.overallScore || 0;
+    const { risk, metrics, hiddenCount, hiddenIssueId } = docRiskSummary(doc);
     const buId = doc.businessUnitId || doc.settings?.buId || null;
-    const vendorId = doc.vendorId || doc.settings?.vendorId || null;
-    const vendor = vendorId ? vendorById.get(vendorId) : null;
+    const savedVendor = doc.vendorId || doc.settings?.vendorId;
+    const vendor = vendorById.get(savedVendor) || matchVendorForDoc(doc, vendors || []);
+    const vendorId = vendor?.id || savedVendor || null;
+    const changes = (doc.changes || []).filter((c) => c.status === "proposed" || c.status === "tracked");
+    const walkAways = risk.clauseScores.filter((c) => c.rung === "walk_away");
     points.push({
       ...contractRef(doc),
       buId,
       buName: buId ? buById.get(buId)?.name || buId : "Unassigned",
       vendorId,
       vendorName: vendor ? vendor.legalName || vendor.name || vendorId : null,
+      vendorSource: !vendor ? null : savedVendor === vendor.id ? "recorded" : "inferred",
       lifecycleState: doc.lifecycle?.state || "draft",
       slaDueAt: doc.lifecycle?.slaDueAt || null,
       ballInCourt: doc.lifecycle?.ballInCourt || "legal",
-      contractValueUsd: valueUsd,
-      overallRiskScore: score,
-      estimatedExposureUsd: risk.totalExposureUsd || 0,
-      quadrant: quadrantFor(valueUsd, score),
+      ...valueFields(metrics),
+      overallRiskScore: risk.overallScore,
+      uncapped: metrics.uncapped,
+      estimatedExposureUsd: risk.totalExposureUsd,
+      quadrant: quadrantFor(metrics.contractValueUsd, risk.overallScore),
       hiddenRedlineCount: hiddenCount,
-      openChangeCount: (doc.changes || []).filter((c) => c.status === "proposed" || c.status === "tracked").length,
-      walkAwayCount: (risk.clauseScores || []).filter((c) => c.rung === "walk_away").length,
-      updatedAt: doc.updatedAt || null,
+      hiddenIssueId,
+      openChangeCount: changes.length,
+      walkAwayCount: walkAways.length,
+      reviewClauseId: walkAways[0]?.clauseId || metrics.uncappedCitations[0]?.clauseId || changes[0]?.clauseId,
+      updatedAt: doc.updatedAt || doc.versions?.at(-1)?.createdAt || null,
     });
   }
 
-  points.sort((a, b) => b.overallRiskScore - a.overallRiskScore || b.contractValueUsd - a.contractValueUsd);
+  points.sort((a, b) =>
+    (b.overallRiskScore ?? -1) - (a.overallRiskScore ?? -1) || (b.contractValueUsd ?? -1) - (a.contractValueUsd ?? -1)
+  );
+  const valued = points.filter((p) => Number.isFinite(p.contractValueUsd));
+  const estimated = points.filter((p) => Number.isFinite(p.estimatedExposureUsd));
+  const scored = points.filter((p) => Number.isFinite(p.overallRiskScore));
 
   const quadrants = {
     critical_high_value: points.filter((p) => p.quadrant === "critical_high_value").length,
@@ -75,10 +104,14 @@ export function buildPortfolioRiskMap(docs = [], { vendors = [], businessUnits =
   return {
     generatedAt: new Date().toISOString(),
     totalContracts: points.length,
-    totalPortfolioValueUsd: points.reduce((s, p) => s + p.contractValueUsd, 0),
-    totalEstimatedExposureUsd: points.reduce((s, p) => s + p.estimatedExposureUsd, 0),
-    averageRiskScore: points.length
-      ? Math.round(points.reduce((s, p) => s + p.overallRiskScore, 0) / points.length)
+    valuedCount: valued.length,
+    inferredValueCount: valued.filter((p) => p.contractValueSource === "inferred").length,
+    totalPortfolioValueUsd: sumUsd(valued, "contractValueUsd"),
+    estimatedExposureCount: estimated.length,
+    totalEstimatedExposureUsd: sumUsd(estimated, "estimatedExposureUsd"),
+    scoredCount: scored.length,
+    averageRiskScore: scored.length
+      ? Math.round(scored.reduce((s, p) => s + p.overallRiskScore, 0) / scored.length)
       : null,
     quadrants,
     points,
@@ -99,13 +132,13 @@ export function buildHorizonBrief(docs = [], { now = new Date() } = {}) {
 
   // Group presentation, not contracts. Changing ages/scores belong to each affected
   // document; different clause families or approval requirements stay separate.
-  function flag(doc, kind, priority, issue, summary, reason) {
+  function flag(doc, kind, priority, issue, summary, reason, task) {
     const ref = contractRef(doc);
     const key = JSON.stringify([normalizeLabel(ref.title), kind, normalizeLabel(issue), normalizeLabel(reason || "")]);
     if (!groups.has(key)) {
       groups.set(key, { kind, priority, issue, affected: new Map() });
     }
-    groups.get(key).affected.set(ref.docId, { ...ref, summary, ...(reason && { reason }) });
+    groups.get(key).affected.set(ref.docId, { ...ref, summary, ...(reason && { reason }), ...task });
     urgentIds.add(ref.docId);
   }
 
@@ -113,12 +146,12 @@ export function buildHorizonBrief(docs = [], { now = new Date() } = {}) {
     const state = doc.lifecycle?.state || "draft";
     if (CLOSED_STATES.has(state)) continue;
 
-    const { risk, metrics, hiddenCount } = docRiskSummary(doc);
+    const { risk, metrics, hiddenCount, hiddenIssueId } = docRiskSummary(doc);
     if (state === "signature" || state === "executed") {
       readyToActivate.push({
         docId: doc.id,
         title: doc.title || doc.matter || doc.id,
-        contractValueUsd: metrics.contractValueUsd || 0,
+        ...valueFields(metrics),
       });
       if (state === "executed") continue;
     }
@@ -128,14 +161,21 @@ export function buildHorizonBrief(docs = [], { now = new Date() } = {}) {
 
     if (hiddenCount > 0) {
       flag(doc, "hidden_redline", "critical", "Unresolved hidden redlines",
-        `${hiddenCount} unresolved hidden counterparty redline${hiddenCount === 1 ? "" : "s"} in the returned draft.`);
+        `${hiddenCount} unresolved hidden counterparty redline${hiddenCount === 1 ? "" : "s"} in the returned draft.`,
+        null, { task: "hidden_redline", sourceId: hiddenIssueId, hiddenRedlineCount: hiddenCount });
     }
 
     const walkAways = (risk.clauseScores || []).filter((c) => c.rung === "walk_away");
     if (walkAways.length > 0) {
       const rules = [...new Set(walkAways.map((c) => c.ruleId))].sort().join(", ").replaceAll("_", " ");
       flag(doc, "walk_away_risk", "high", `Walk-away risk: ${rules}`,
-        `${walkAways.length} ${walkAways.length === 1 ? "clause breaches" : "clauses breach"} the walk-away threshold for ${rules} (risk ${risk.overallScore}/100).`);
+        `${walkAways.length} ${walkAways.length === 1 ? "clause breaches" : "clauses breach"} the walk-away threshold for ${rules} (risk ${risk.overallScore}/100).`,
+        null, { task: "clause", sourceId: walkAways[0].clauseId });
+    }
+    if (metrics.uncapped && !walkAways.some((c) => c.ruleId === "liability")) {
+      flag(doc, "unlimited_liability", "high", "Review unlimited liability wording",
+        "Unlimited liability wording detected. Check which party it covers, its scope and any exceptions.",
+        null, { task: "clause", sourceId: metrics.uncappedCitations[0].clauseId });
     }
 
     for (const step of pendingSteps) {
@@ -144,7 +184,8 @@ export function buildHorizonBrief(docs = [], { now = new Date() } = {}) {
         const approver = step.approverLabel || step.approverRole || step.assignee;
         const issue = `${approver ? `${approver} approval` : "Approval"} pending`;
         const reason = step.logicCondition?.replaceAll("Auto-route triggered: ", "");
-        flag(doc, "approval_sla", "high", issue, `${issue} · ${ageHours >= 0 ? `${ageHours}h waiting` : "overdue"}`, reason);
+        flag(doc, "approval_sla", "high", issue, `${issue} · ${ageHours >= 0 ? `${ageHours}h waiting` : "overdue"}`, reason,
+          { task: "approval", sourceId: step.id, overdue: nowMs > Date.parse(step.slaDueAt) });
       }
     }
 
@@ -154,14 +195,14 @@ export function buildHorizonBrief(docs = [], { now = new Date() } = {}) {
         docId: doc.id,
         title: doc.title || doc.matter || doc.id,
         state,
-        contractValueUsd: metrics.contractValueUsd || 0,
+        ...valueFields(metrics),
       });
     } else {
       waitingInternal.push({
         docId: doc.id,
         title: doc.title || doc.matter || doc.id,
         state,
-        overallRiskScore: risk.overallScore || 0,
+        overallRiskScore: risk.overallScore,
         pendingApprovals: pendingSteps.length,
       });
     }
@@ -169,6 +210,7 @@ export function buildHorizonBrief(docs = [], { now = new Date() } = {}) {
 
   const urgent = [...groups.values()].map(({ kind, priority, issue, affected }) => {
     const contracts = [...affected.values()];
+    if (kind === "hidden_redline") contracts.sort(compareHiddenChanges);
     const first = contracts[0];
     return {
       kind,
@@ -177,7 +219,7 @@ export function buildHorizonBrief(docs = [], { now = new Date() } = {}) {
       title: first.title,
       summary: contracts.length === 1 ? first.summary : issue,
       count: contracts.length,
-      docIds: [...affected.keys()],
+      docIds: contracts.map((item) => item.docId),
       affected: contracts,
     };
   });
@@ -189,8 +231,8 @@ export function buildHorizonBrief(docs = [], { now = new Date() } = {}) {
       ? `${urgent.length} urgent ${urgent.length === 1 ? "issue" : "issues"} across ${urgentIds.size} ${
           urgentIds.size === 1 ? "contract" : "contracts"
         }; ${waitingInternal.length} internal, ${waitingCounterparty.length} with counterparty.`
-      : `All clear on urgent blockers; ${waitingInternal.length} matter(s) in internal queue, ${readyToActivate.length} ready to activate.`,
-    urgent,
+      : `No urgent issues detected; ${waitingInternal.length} matter(s) in internal queue, ${readyToActivate.length} ready to activate.`,
+    urgent: rankBrief(urgent),
     urgentContractCount: urgentIds.size,
     waitingInternal,
     waitingCounterparty,
@@ -216,9 +258,9 @@ export function searchRepository(docs = [], query = "", filters = {}) {
     if (filters.buId && buId !== filters.buId) continue;
     if (filters.vendorId && vendorId !== filters.vendorId) continue;
     if (filters.lifecycleState && state !== filters.lifecycleState) continue;
-    if (typeof filters.minRisk === "number" && (risk.overallScore || 0) < filters.minRisk) continue;
-    if (typeof filters.maxRisk === "number" && (risk.overallScore || 0) > filters.maxRisk) continue;
-    if (typeof filters.minValueUsd === "number" && (metrics.contractValueUsd || 0) < filters.minValueUsd) continue;
+    if (Number.isFinite(filters.minRisk) && (risk.overallScore == null || risk.overallScore < filters.minRisk)) continue;
+    if (Number.isFinite(filters.maxRisk) && (risk.overallScore == null || risk.overallScore > filters.maxRisk)) continue;
+    if (Number.isFinite(filters.minValueUsd) && (metrics.contractValueUsd == null || metrics.contractValueUsd < filters.minValueUsd)) continue;
     if (filters.hasHiddenRedlines === true && hiddenCount === 0) continue;
 
     let bestCitation = null;
@@ -263,15 +305,15 @@ export function searchRepository(docs = [], query = "", filters = {}) {
       buId,
       vendorId,
       lifecycleState: state,
-      contractValueUsd: metrics.contractValueUsd || 0,
-      overallRiskScore: risk.overallScore || 0,
+      ...valueFields(metrics),
+      overallRiskScore: risk.overallScore,
       hiddenRedlineCount: hiddenCount,
       citation: bestCitation,
       score,
     });
   }
 
-  results.sort((a, b) => b.score - a.score || b.overallRiskScore - a.overallRiskScore);
+  results.sort((a, b) => b.score - a.score || (b.overallRiskScore ?? -1) - (a.overallRiskScore ?? -1));
   const limit = Number(filters.limit) > 0 ? Number(filters.limit) : results.length;
   return {
     query: String(query || ""),
@@ -280,45 +322,125 @@ export function searchRepository(docs = [], query = "", filters = {}) {
   };
 }
 
-export function answerPortfolioQuestion(docs = [], question = "", { limit = 6 } = {}) {
+export const MAX_QUOTE = 4000;
+
+// Keep the match (and its preceding negation) inside a bounded excerpt.
+// Renewal statements may start partway through the paragraph.
+function quoteWindow(text, at, offset = 0) {
+  const from = Math.max(0, Math.min(at - 1500, text.length - MAX_QUOTE));
+  const quote = text.slice(from, from + MAX_QUOTE);
+  const start = offset + from;
+  return { start, end: start + quote.length, quote, ...(quote.length < text.length && { excerpt: true }) };
+}
+
+function renewalSummary(matched, scanned, { positive, oppositeDocs, unresolvedDocs, conflictingDocs }) {
+  const verb = (yes, n) => yes ? `provide${n === 1 ? "s" : ""} for` : `explicitly rule${n === 1 ? "s" : ""} out`;
+  const first = `${matched} of ${scanned} accessible contracts ${verb(positive, matched)} automatic renewal.`;
+  const second = positive
+    ? `${oppositeDocs} explicitly rule${oppositeDocs === 1 ? "s" : ""} it out.`
+    : `${oppositeDocs} ${verb(true, oppositeDocs)} it.`;
+  const unclear = unresolvedDocs
+    ? ` ${unresolvedDocs} need${unresolvedDocs === 1 ? "s" : ""} review (${conflictingDocs} with conflicting language).`
+    : "";
+  return `${first} ${second}${unclear}`;
+}
+
+function resultPage(question, docs, hits, size, details = {}) {
+  const citations = hits.slice(0, size).map(({ score, matchedCount, ...hit }) => hit);
+  const scannedDocs = docs.length;
+  const matchedDocs = hits.length;
+  const truncated = citations.length < matchedDocs;
+  const { oppositeDocs } = details;
+  const summary = details.mode === "automatic_renewal"
+    ? renewalSummary(matchedDocs, scannedDocs, details)
+    : `Text matches in ${matchedDocs} of ${scannedDocs} accessible contracts. Check the wording and exceptions; a text match alone does not establish a term.`;
+  return {
+    question, mode: "text", ...details, scannedDocs, matchedDocs, truncated, citations,
+    answer: summary + (truncated ? ` Showing ${citations.length} of ${matchedDocs} matches.` : "") +
+      (oppositeDocs > size ? ` Showing ${size} of ${oppositeDocs} contrary provisions.` : ""),
+  };
+}
+
+function provisionWord(word) {
+  if (/^(?:payments?|pays?|paid|payable|invoices?|invoicing)$/.test(word)) return "pay";
+  if (/^(?:renew(?:al|als|s|ing|ed)?|autorenew(?:al|s)?)$/.test(word)) return "renew";
+  if (/^(?:caps?|capped|limits?|limited|exceed)$/.test(word)) return "cap";
+  return word;
+}
+
+export function answerPortfolioQuestion(docs = [], question = "", { limit } = {}) {
+  const size = Number.isInteger(limit) && limit > 0 ? Math.min(100, limit) : 100;
+  const positive = automaticRenewalQuery(question);
+  const hits = [];
+  if (positive != null) {
+    let unresolvedDocs = 0, conflictingDocs = 0;
+    const opposite = [];
+    const reviewNeeded = [];
+    for (const doc of docs) {
+      const terms = renewalTerms(termStatements(doc));
+      if (terms.autoRenew == null) {
+        unresolvedDocs++;
+        if (terms.conflicting) conflictingDocs++;
+        // An absence is not evidence. Keep exceptions separate from verified
+        // matches so people can check the originals without a false citation.
+        if (reviewNeeded.length < size) reviewNeeded.push({
+          docId: doc.id, title: doc.title || doc.matter || doc.id, matter: doc.matter,
+          reason: terms.conflicting ? "Conflicting provisions"
+            : terms.citation ? "Conditional or unclear wording" : "No clear automatic renewal provision found",
+        });
+      } else {
+        // Contrary terms are inspectable evidence, not matches to the question.
+        const group = terms.autoRenew === positive ? hits : opposite;
+        const { clauseId, quote, start } = terms.citation;
+        group.push({
+          ...contractRef(doc), revision: doc.revision, clauseId,
+          ...quoteWindow(quote, quote.search(/\b(?:automatic|auto[- ‐‑–]?renew|renew)/i), start),
+        });
+      }
+    }
+    const byTitle = (a, b) => a.title.localeCompare(b.title) || a.docId.localeCompare(b.docId);
+    return resultPage(question, docs, hits.sort(byTitle), size, {
+      mode: "automatic_renewal", positive, unresolvedDocs, conflictingDocs, reviewNeeded,
+      oppositeDocs: opposite.length, oppositeCitations: opposite.sort(byTitle).slice(0, size),
+    });
+  }
   const stop = new Set([
     "what", "which", "where", "when", "who", "how", "does", "have", "with", "that", "this",
     "from", "into", "about", "there", "their", "across", "contracts", "contract", "agreements",
     "agreement", "show", "find", "list", "give", "tell", "our", "the", "and", "for", "are",
     "specify", "specifies", "contain", "contains", "include", "includes", "mention", "mentions",
+    "is", "it", "do", "has", "in", "of", "to", "portfolio", "workspace", "terms", "clauses",
   ]);
-  const tokens = tokenize(question).filter((t) => !stop.has(t));
+  const tokens = [...new Set(tokenize(question).filter((t) => !stop.has(t)).map(provisionWord))];
   if (!tokens.length) {
     return {
-      question,
+      ...resultPage(question, docs, [], size),
       answer: "Please ask a specific question about contract provisions, renewals, liability caps, or governing law.",
-      citations: [],
-      matchedDocs: 0,
     };
   }
 
-  const hits = [];
   for (const doc of docs) {
     let best = null;
     for (const clause of doc.clauses || []) {
-      if (!clause?.text || clause.kind === "title") continue;
-      const lower = clause.text.toLowerCase();
-      const matched = tokens.filter((t) => lower.includes(t));
+      if (!clause?.text || clause.pendingInsert || (clause.kind && clause.kind !== "p")) continue;
+      const words = new Set(tokenize(clause.text).map(provisionWord));
+      const matched = tokens.filter((t) => words.has(t));
       if (!matched.length) continue;
       const score = matched.length + (matched.length === tokens.length ? 3 : 0);
       if (!best || score > best.score) {
-        const at = lower.indexOf(matched[0]);
-        const start = Math.max(0, at - 35);
-        const end = Math.min(clause.text.length, at + 165);
+        // Keep the complete provision whenever possible, not a fragment
+        // beginning in the middle of a negation or ending before an exception.
+        const at = clause.text.length > MAX_QUOTE
+          ? [...clause.text.matchAll(/[a-z0-9]{2,}/gi)].find((m) => matched.includes(provisionWord(m[0].toLowerCase())))?.index || 0
+          : 0;
         best = {
           score,
           matchedCount: matched.length,
           docId: doc.id,
           title: doc.title || doc.matter || doc.id,
+          revision: doc.revision,
           clauseId: clause.id,
-          start,
-          end,
-          quote: clause.text.slice(start, end),
+          ...quoteWindow(clause.text, at),
         };
       }
     }
@@ -333,25 +455,5 @@ export function answerPortfolioQuestion(docs = [], question = "", { limit = 6 } 
       : hits;
 
   filtered.sort((a, b) => b.score - a.score || a.docId.localeCompare(b.docId));
-  const citations = filtered.slice(0, limit).map(({ score, matchedCount, ...c }) => c);
-
-  if (!citations.length) {
-    return {
-      question,
-      answer: `No verified clauses across ${docs.length} workspace contract(s) matched "${question}".`,
-      citations: [],
-      matchedDocs: 0,
-    };
-  }
-
-  const summaryLines = citations.map(
-    (c, i) => `${i + 1}. ${c.title} [${c.clauseId}]: "${c.quote.replace(/\s+/g, " ").trim()}"`,
-  );
-
-  return {
-    question,
-    answer: `Found ${citations.length} verified provision(s) across ${docs.length} workspace contract(s):\n${summaryLines.join("\n")}`,
-    citations,
-    matchedDocs: citations.length,
-  };
+  return resultPage(question, docs, filtered, size);
 }

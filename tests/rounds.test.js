@@ -101,8 +101,12 @@ test("prioritizes silent risks and links unchanged usage; a deletion does not sh
     ["Inconsistent defined term", "Amount", "Deadline", "Deleted clause", "Wording"],
   );
   assert.deepEqual(issues[0].related, [3]);
-  assert.equal(issues[1].details[0], "USD 2,500 → USD 3,500");
-  assert.equal(issues[2].details[0], "20 days → 45 days");
+  assert.equal(issues[1].details[0], "Amount changed from USD 2,500 to USD 3,500");
+  assert.equal(issues[2].details[0], "Deadline changed from 20 days to 45 days");
+  const uptime = draft("Service credits are 10% if uptime falls below 99.9%.");
+  sent(uptime);
+  const slipped = compare(uptime, draft("Service credits are 10% if uptime falls below 99.5%."));
+  assert.equal(slipped.issues[0].details[0], "Amount changed from 99.9% to 99.5%");
   assert.equal(issues[3].target, -1);
   assert.equal(issues[4].source, 5);
   assert.equal(issues[4].target, 4);

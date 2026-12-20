@@ -8,6 +8,17 @@ const act = (doc, action) => update(doc, { expectedRevision: doc.revision, ...ac
 const proposals = (doc) => doc.changes.filter((c) => c.status === "proposed");
 const payment = (doc) => proposals(doc).find((c) => c.clauseId === "p2");
 
+test("new and legacy matters report the real last revision without moving their creation date", () => {
+  const doc = create("new", { title: "Agreement", clauses: [{ id: "p", kind: "p", text: "Terms." }] });
+  assert.equal(doc.createdAt, doc.versions[0].createdAt);
+  assert.equal(doc.updatedAt, doc.createdAt);
+  doc.versions[0].createdAt = "2024-01-15T00:00:00Z";
+  delete doc.createdAt;
+  const edited = act(doc, { type: "comment", clauseId: "p", text: "Please review" });
+  assert.equal(edited.createdAt, "2024-01-15T00:00:00Z");
+  assert.equal(edited.updatedAt, edited.versions.at(-1).createdAt);
+});
+
 test("the guided review adapts to party, stance, instructions and jurisdiction", () => {
   const sample = create("sample");
   assert.equal(proposals(sample).length, 6);
