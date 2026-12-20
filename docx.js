@@ -673,6 +673,7 @@ export async function writeDocx(doc, mode = "redline", options = {}) {
   const { ranges, comments, extended } = exportComments(threads, now);
   let revision = 0;
   const body = doc.clauses
+    .filter((clause) => !clause.pendingInsert || (redline && active.has(clause.id)))
     .map((clause) => {
       const style = clause.kind === "title" ? "Title" : clause.kind === "heading" ? "Heading1" : "Normal";
       const change = active.get(clause.id);

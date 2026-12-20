@@ -107,7 +107,27 @@ function Write({ comment }) {
         {comment && (
           <label>
             Audience
-            <select value={audience} onChange={(e) => setAudience(e.target.value)}>
+            <select
+              value={audience}
+              onChange={async (e) => {
+                const next = e.target.value;
+                setAudience(next);
+                if (next === "internal") return;
+                setDrafting(true);
+                try {
+                  const draft = await response("/api/comment-draft?id=" + encodeURIComponent(doc.id), {
+                    method: "POST",
+                    headers: { "Content-Type": "application/json" },
+                    body: JSON.stringify({ clauseId: c.id, style: "counterparty" }),
+                  });
+                  if (draft?.text) set(draft.text);
+                } catch {
+                  set("");
+                } finally {
+                  setDrafting(false);
+                }
+              }}
+            >
               <option value="internal">Internal · workspace only</option>
               <option value="external">Counterparty · eligible for export</option>
               <option value="word">Word · visible to document readers</option>

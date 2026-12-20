@@ -422,7 +422,7 @@ export function createHandler(options) {
           const reviewId = body.reviewId || url.searchParams.get("id") || "sample";
           check(store.has(reviewId), "Document not found", 404);
           const existing = store.projectForReview(reviewId);
-          if (existing) store.unlinkReview(reviewId);
+          if (existing) store.unlinkReview(reviewId, { keepOrphans: true });
           const project = validateProject({
             id: randomUUID(),
             name: body.name.trim(),
@@ -527,6 +527,7 @@ export function createHandler(options) {
           return json({ error: "Enter your name." }, 400);
         check(store.has(id), "Document not found", 404);
         let nextAction = action;
+        let aiError = null;
         if (action.type === "redlines") {
           const current = store.load(id);
           check(
@@ -595,12 +596,18 @@ export function createHandler(options) {
             linked.attachments,
           );
           const scoped = { ...action, settings };
-          const aiFindings = await collectFirstPass(current, scoped, {
-            enabled,
-            complete: enabled
-              ? (request) => complete(provider, request, { timeoutMs, secrets })
-              : undefined,
-          });
+          let aiFindings = [];
+          try {
+            aiFindings = await collectFirstPass(current, scoped, {
+              enabled,
+              complete: enabled
+                ? (request) => complete(provider, request, { timeoutMs, secrets })
+                : undefined,
+            });
+          } catch (error) {
+            if (!error?.firstPassFailed) throw error;
+            aiError = error.message;
+          }
           const playbookFindings = await collectPlaybookFindings(current, playbook, settings, {
             enabled,
             complete: enabled
@@ -633,8 +640,12 @@ export function createHandler(options) {
         store.log(user, `${nextAction.type} · v${doc.revision}`, doc.id);
         return json(
           route === "/api/first-pass"
-            ? { ...view(doc), promptVersion: store.aiEnabled() && provider ? FIRST_PASS_VERSION : null }
-            : view(doc),
+            ? {
+                ...view(doc),
+                promptVersion: store.aiEnabled() && provider ? FIRST_PASS_VERSION : null,
+                ...(aiError ? { aiError } : {}),
+              }
+            : { ...view(doc), ...(aiError ? { aiError } : {}) },
         );
       }
       return json({ error: "Not found" }, 404);

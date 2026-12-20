@@ -673,7 +673,11 @@ export function Project() {
                   Attachments · {project.attachments.length}
                   {busy ? ` · ${busy}…` : ""}
                 </b>
-                {!project.attachments.length && <small>No deal files yet. Attach a term sheet to cite it on the next first pass.</small>}
+                <small>
+                  {project.attachments.length
+                    ? "Attachment text is citation context only. Lines such as “Net 45” or “old => new” change the review only when they are in standing instructions."
+                    : "No deal files yet. Attach a term sheet to cite it on the next first pass. Attachment text is citation context only. Lines such as “Net 45” or “old => new” change the review only when they are in standing instructions."}
+                </small>
                 {project.attachments.map((item) => (
                   <details key={item.id}>
                     <summary>
@@ -814,9 +818,11 @@ export function Settings() {
       focus(flagged[0].clauseId, { issueId: flagged[0].changeId });
       const aiCount = flagged.filter((r) => r.source === "ai").length;
       toast(
-        aiCount
-          ? `${flagged.length} suggestion${flagged.length === 1 ? "" : "s"} · ${aiCount} AI finding${aiCount === 1 ? "" : "s"}`
-          : `${flagged.length} playbook suggestion${flagged.length === 1 ? "" : "s"}`,
+        next.aiError
+          ? next.aiError
+          : aiCount
+            ? `${flagged.length} suggestion${flagged.length === 1 ? "" : "s"} · ${aiCount} AI finding${aiCount === 1 ? "" : "s"}`
+            : `${flagged.length} playbook suggestion${flagged.length === 1 ? "" : "s"}`,
       );
     });
   const represented = s[nameKey(s.party)].trim();

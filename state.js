@@ -2,6 +2,7 @@ import { randomUUID as uuid } from "node:crypto";
 import { analyze, defaults, mergeFirstPass, sample } from "./review.js";
 import {
   evaluatePlaybook,
+  extraPlaybookRules,
   findingId,
   mergePlaybookAi,
   overridesFromPlaybook,
@@ -14,6 +15,7 @@ import {
   applyRevise,
   applyRewrite,
   insertMissingClause,
+  leaksInternal,
   summarizeRedlines,
 } from "./redlines.js";
 import { stripProjectRuntime } from "./projects.js";
@@ -161,6 +163,7 @@ function run(doc, settings, ruleId, revision = doc.revision + 1, aiFindings = []
     doc.changes.filter((c) => ["tracked", "proposed"].includes(c.status)).map((c) => c.clauseId),
   );
   const customBook = s.playbook && !usesRegexEngine(s.playbook);
+  const extraRules = extraPlaybookRules(s.playbook);
   const playbookRule = Boolean(ruleId) && String(ruleId).startsWith("pb:");
   const regexOnly = Boolean(ruleId) && !String(ruleId).startsWith("ai:") && !playbookRule;
   const regex =
@@ -170,8 +173,13 @@ function run(doc, settings, ruleId, revision = doc.revision + 1, aiFindings = []
         ? analyze(doc, s).filter((r) => !ruleId || r.ruleId === ruleId)
         : [];
   const scoped = regex.filter((r) => matches(r) || (!r.clauseId && !changed && !s.scope && !s.selection));
-  const authored = customBook
-    ? mergePlaybookAi(doc, evaluatePlaybook(doc, s.playbook, s, ruleId), playbookFindings).filter(
+  const authoredBook = customBook
+    ? s.playbook
+    : extraRules.length
+      ? { ...s.playbook, kind: "custom", engine: "text", rules: extraRules }
+      : null;
+  const authored = authoredBook
+    ? mergePlaybookAi(doc, evaluatePlaybook(doc, authoredBook, s, ruleId), playbookFindings).filter(
         (r) => matches(r) || (!r.clauseId && !changed && !s.scope && !s.selection),
       )
     : [];
@@ -182,11 +190,17 @@ function run(doc, settings, ruleId, revision = doc.revision + 1, aiFindings = []
     }).filter((r) => matches(r) || (!r.clauseId && !changed && !s.scope && !s.selection)),
     ...authored,
   ];
-  if (s.selection && !rules.length)
-    requireValue(
-      false,
-      "No supported match in these words. Select the complete phrase or write a suggestion.",
+  if (s.selection && !rules.length) {
+    const passed = analyze(doc, { ...s, selection: null }).filter(
+      (row) => row.clauseId === s.scope && row.outcome === "Passed",
     );
+    if (passed.length) rules.push(...passed);
+    else
+      requireValue(
+        false,
+        "No supported match in these words. Select the complete phrase or write a suggestion.",
+      );
+  }
   for (const r of rules) {
     r.revision = revision;
     r.id = r.id || findingId(r.ruleId, r.clauseId);
@@ -228,7 +242,23 @@ function run(doc, settings, ruleId, revision = doc.revision + 1, aiFindings = []
           replies: [],
         });
     }
-    if (r.outcome !== "Flagged") continue;
+    if (r.comments?.internal && r.clauseId) {
+      const exists = doc.comments.some(
+        (note) => note.clauseId === r.clauseId && note.author === "Quill" && note.text === r.comments.internal,
+      );
+      if (!exists)
+        doc.comments.push({
+          id: uuid(),
+          clauseId: r.clauseId,
+          text: r.comments.internal,
+          author: "Quill",
+          createdAt: now(),
+          audience: "internal",
+          resolved: false,
+          replies: [],
+        });
+    }
+    if (!["Flagged", "Fallback acceptable"].includes(r.outcome) || r.after === r.before) continue;
     if (occupied.has(r.clauseId)) {
       r.outcome = "Pending";
       continue;
@@ -242,8 +272,9 @@ function run(doc, settings, ruleId, revision = doc.revision + 1, aiFindings = []
       author: "Quill",
       source: r.source === "ai" ? "ai" : "playbook",
       origin: r.source === "ai" ? "ai" : "playbook",
-      position: "Preferred",
-      preferredAfter: r.after,
+      position: r.outcome === "Fallback acceptable" ? "Preferred" : "Preferred",
+      keptFallback: r.outcome === "Fallback acceptable",
+      preferredAfter: r.preferred || r.after,
       proposedBy: "Quill",
       autoComment: !!s.autoComment,
       span: changedSpan(r.before, r.after),
@@ -322,7 +353,11 @@ function record(doc, label, author, original = false) {
       r.outcome = "Stale";
     else if (c?.conflict) r.outcome = "Needs review";
     else if (c?.status === "tracked") r.outcome = "Pending";
-    else if (c?.status === "proposed") r.outcome = c.position === "Fallback" ? "Fallback acceptable" : "Flagged";
+    else if (c?.status === "proposed")
+      r.outcome =
+        c.position === "Fallback" || (c.keptFallback && paragraphs.get(r.clauseId)?.text === r.before)
+          ? "Fallback acceptable"
+          : "Flagged";
     else if (c?.status === "dismissed" || c?.status === "rejected") r.outcome = "Needs review";
   }
   validate(doc);
@@ -505,7 +540,7 @@ export function update(current, a, author, role = "owner", workspacePolicies = c
         author,
         clauseId: a.clauseId,
         status: "proposed",
-        position: a.position === "Fallback" ? "Fallback" : "Custom",
+        position: a.position === "Fallback" ? "Fallback" : a.position === "Preferred" ? "Preferred" : "Custom",
         span,
         evidence,
         revision: version,
@@ -564,6 +599,37 @@ export function update(current, a, author, role = "owner", workspacePolicies = c
         c.reviewedBy = author;
         c.updatedAt = now();
         event(c, actions[a.status], author, version, c.position || "");
+        if (p?.pendingInsert && a.status === "accepted") delete p.pendingInsert;
+        if (p?.pendingInsert && ["dismissed", "rejected"].includes(a.status)) {
+          doc.clauses = doc.clauses.filter((clause) => clause.id !== p.id);
+          doc.comments = doc.comments.filter((note) => note.clauseId !== p.id);
+        }
+      }
+      const occupied = new Set(
+        doc.changes.filter((change) => ["tracked", "proposed"].includes(change.status)).map((change) => change.clauseId),
+      );
+      for (const rule of doc.rules) {
+        if (rule.outcome !== "Pending" || !rule.clauseId || occupied.has(rule.clauseId)) continue;
+        if (!rule.after || rule.after === rule.before) continue;
+        const paragraph = doc.clauses.find((clause) => clause.id === rule.clauseId);
+        if (!paragraph || paragraph.text !== rule.before || paragraph.nativeOnly) continue;
+        rule.changeId = uuid();
+        rule.outcome = "Flagged";
+        occupied.add(rule.clauseId);
+        doc.changes.unshift({
+          ...rule,
+          id: rule.changeId,
+          status: "proposed",
+          author: "Quill",
+          source: rule.source === "ai" ? "ai" : "playbook",
+          origin: rule.source === "ai" ? "ai" : "playbook",
+          position: "Preferred",
+          preferredAfter: rule.preferred || rule.after,
+          proposedBy: "Quill",
+          span: changedSpan(rule.before, rule.after),
+          createdAt: now(),
+          timeline: [{ event: "Proposed", author: "Quill", revision: version, detail: rule.policy || "", at: now() }],
+        });
       }
       label = `${actions[a.status]} ${a.ids.length} change${a.ids.length > 1 ? "s" : ""}`;
       break;
@@ -612,17 +678,21 @@ export function update(current, a, author, role = "owner", workspacePolicies = c
       event(c, label, author, version, c.escalationNote);
       break;
     }
-    case "comment":
+    case "comment": {
       requireValue(paragraph);
+      const audience = ["word", "external"].includes(a.audience) ? a.audience : "internal";
+      if (audience !== "internal" && leaksInternal(a.text, doc))
+        requireValue(false, "Internal notes cannot be posted to Counterparty or Word.");
       doc.comments.unshift({
         ...note(a.text),
-        audience: ["word", "external"].includes(a.audience) ? a.audience : "internal",
+        audience,
         clauseId: paragraph.id,
         replies: [],
         resolved: false,
       });
       label = "Added comment";
       break;
+    }
     case "reply":
       requireValue(thread);
       thread.replies.push({ ...note(a.text), audience: thread.audience || "internal" });

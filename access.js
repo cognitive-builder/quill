@@ -270,11 +270,11 @@ export class Workspace {
     if (fs.existsSync(record)) fs.unlinkSync(record);
   }
 
-  unlinkReview(reviewId) {
+  unlinkReview(reviewId, { keepOrphans = false } = {}) {
     for (const project of [...this.projects()]) {
       if (!project.reviewIds?.includes(reviewId)) continue;
       const reviewIds = project.reviewIds.filter((id) => id !== reviewId);
-      if (!reviewIds.length) this.deleteProjectFiles(project);
+      if (!reviewIds.length && !keepOrphans) this.deleteProjectFiles(project);
       else this.saveProject({ ...project, reviewIds, updatedAt: new Date(this.now()).toISOString() });
     }
   }
