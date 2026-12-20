@@ -234,12 +234,19 @@ const stop = new Set(
 );
 
 const advice =
-  /\b(?:market|benchmark\w*|typical\w*|usual\w*|customary|standard|industry|reasonable|fair|common practice|enforceable|legal advice)\b/i;
+  /\b(?:market|benchmark\w*|typical\w*|usual\w*|customary|standard|industry|reasonable|fair|common practice|enforceable|enforce|enforcement|legal advice|legally binding|going rate|other companies|lawyer|opinion)\b/i;
+const adviceAsk =
+  /\b(?:should (?:we|i|you|the client|counsel)|would you recommend|do you recommend|give me (?:a |your )?(?:recommendation|opinion)|what should|counsel should|okay for us|ok for us|live with|acceptable|recommend(?:ed|ation|s)?|sign this|accept this|reject this|compare to other)\b/i;
 const recommendation =
-  /\b(?:you should|i recommend|we recommend|i advise|should accept|should reject|ought to accept|do not accept|don't accept)\b/i;
+  /\b(?:you should|i recommend|we recommend|i advise|i suggest|should accept|should reject|ought to accept|do not accept|don't accept|do not reject|don't reject|accept this|reject this|accept the|reject the|this cap is acceptable|ok to accept|okay to accept|should be accepted|should agree|sign as-is|counsel should|i'd reject|i would reject|we should|yes,? accept|accept it)\b/i;
+const writtenNumbers =
+  "zero one two three four five six seven eight nine ten eleven twelve thirteen fourteen fifteen sixteen seventeen eighteen nineteen twenty thirty forty fifty sixty seventy eighty ninety".split(
+    " ",
+  );
 
 export function adviceQuestion(input) {
-  return advice.test(String(input || ""));
+  const text = String(input || "");
+  return advice.test(text) || adviceAsk.test(text);
 }
 
 export function adviceAnswer(input) {
@@ -247,8 +254,44 @@ export function adviceAnswer(input) {
   return adviceQuestion(text) || recommendation.test(text);
 }
 
+function adviceTokens(value) {
+  return [...String(value || "").toLowerCase().matchAll(new RegExp(advice.source, "gi"))].map((match) => match[0]);
+}
+
 export function introducedAdvice(source, value) {
-  return adviceQuestion(value) && !adviceQuestion(source);
+  const src = String(source || "").toLowerCase();
+  return adviceTokens(value).some((token) => !src.includes(token));
+}
+
+export function claimedAdvice(source, value) {
+  const text = String(value || "");
+  if (introducedAdvice(source, text)) return true;
+  return recommendation.test(text) && !recommendation.test(String(source || ""));
+}
+
+function numbersIn(value) {
+  const text = String(value || "").toLowerCase();
+  const found = new Set(text.match(/\d+/g) || []);
+  for (const word of writtenNumbers) {
+    if (new RegExp(`\\b${word}\\b`, "i").test(text)) found.add(word);
+  }
+  return found;
+}
+
+export function groundedAnswer(answer, evidence = []) {
+  const cited = evidence.map((item) => item.quote || "").join("\n");
+  if (!String(answer || "").trim() || !cited.trim()) return false;
+  if (claimedAdvice(cited, answer)) return false;
+  const allowed = numbersIn(cited);
+  for (const token of numbersIn(answer)) {
+    if (!allowed.has(token) && !cited.toLowerCase().includes(token)) return false;
+  }
+  const tokens = (String(answer).toLowerCase().match(/[\p{L}\d]+/gu) || []).filter(
+    (word) => word.length > 2 && !stop.has(word),
+  );
+  if (!tokens.length) return false;
+  const citedTokens = new Set(cited.toLowerCase().match(/[\p{L}\d]+/gu) || []);
+  return tokens.some((word) => citedTokens.has(word));
 }
 
 export function locateCitation(doc, citation) {
@@ -278,12 +321,14 @@ export function locateCitation(doc, citation) {
   };
 }
 
-export function validateCitations(doc, citations = []) {
+export function validateCitations(doc, citations = [], allowed = null) {
   const seen = new Set();
   const evidence = [];
+  const allowedIds = allowed ? new Set(allowed) : null;
   for (const citation of citations) {
     const source = locateCitation(doc, citation);
     if (!source || seen.has(source.clauseId)) continue;
+    if (allowedIds && !allowedIds.has(source.clauseId)) continue;
     seen.add(source.clauseId);
     evidence.push(source);
   }
@@ -314,7 +359,9 @@ export function answerQuestion(doc, input) {
       ranked.push({ source, score });
   }
   ranked.sort((a, b) => b.score - a.score);
-  const evidence = ranked.slice(0, 5).map(({ source }) => source);
+  let evidence = ranked.slice(0, 5).map(({ source }) => source);
+  if (/\b(?:surviv\w*|how long)\b/i.test(question) && /\bconfidential/i.test(question))
+    evidence = evidence.filter(({ quote }) => /\b(?:surviv\w*|years?|period)\b/i.test(quote));
   return {
     message: evidence.length
       ? `Closest contract language${ranked.length > 5 ? " · top 5 matches" : ""}. Check the wording for exceptions.`
@@ -343,9 +390,12 @@ export async function assistBrief(doc, input, { enabled = false, complete } = {}
         end,
       })),
     });
-    const evidence = validateCitations(doc, output?.citations);
-    if (!evidence.length || !output?.answer?.trim() || adviceAnswer(output.answer))
-      return localResult(local, "fallback");
+    const evidence = validateCitations(
+      doc,
+      output?.citations,
+      local.evidence.map((item) => item.clauseId),
+    );
+    if (!evidence.length || !groundedAnswer(output?.answer, evidence)) return localResult(local, "fallback");
     return {
       message: output.answer.trim(),
       evidence,

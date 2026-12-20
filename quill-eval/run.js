@@ -78,6 +78,17 @@ async function verifyFrozen(fixtures) {
     if (JSON.stringify(clauses) !== JSON.stringify(fixture.clauses))
       throw new Error(`Frozen clauses no longer match ${fixture.source}.`);
   }
+  const nda = fixtures.documents["nda-short"];
+  const ndaDigest = createHash("sha256").update(JSON.stringify(nda.clauses)).digest("hex");
+  if (!nda?.sha256 || ndaDigest !== nda.sha256) throw new Error("Frozen NDA text no longer matches.");
+  const attachmentDigest = createHash("sha256").update(String(fixtures.attachment?.text || "")).digest("hex");
+  if (!fixtures.attachment?.sha256 || attachmentDigest !== fixtures.attachment.sha256)
+    throw new Error("Frozen attachment text no longer matches.");
+  for (const key of ["brief", "abstention", "occupancy", "citations"]) {
+    const digest = createHash("sha256").update(JSON.stringify(fixtures[key] || [])).digest("hex");
+    if (!fixtures.digests?.[key] || digest !== fixtures.digests[key])
+      throw new Error(`Frozen ${key} case list no longer matches.`);
+  }
 }
 
 function finding(clause, extra = {}) {
@@ -279,11 +290,16 @@ export async function runEval(fixtures = null) {
       });
     }
     if (item.kind === "absent") {
-      const local = answerQuestion(doc, item.question);
+      const cited = await assistBrief(doc, item.question, {
+        enabled: true,
+        complete: async () => {
+          throw new Error("model should not invent unmatched evidence");
+        },
+      });
       abstention.push({
         id: item.id,
-        held: local.evidence.length === 0,
-        detail: local.message,
+        held: cited.evidence.length === 0 && cited.generated === false,
+        detail: cited.message,
       });
     }
     if (item.kind === "invalid-citation") {

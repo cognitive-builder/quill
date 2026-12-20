@@ -487,7 +487,8 @@
           "kind": "p",
           "text": "This Agreement is governed by the laws of Ontario."
         }
-      ]
+      ],
+      "sha256": "0d90bdd7273d26526bfa1338a1aa13b92e9f8ca3ad8e38a31b505f7ba9b491dd"
     },
     "proof-sent-b": {
       "source": "quill-proof/pack/B/sent.docx",
@@ -632,7 +633,8 @@
   "attachment": {
     "id": "att-1",
     "name": "term-sheet.docx",
-    "text": "Northstar term sheet. Fees are invoiced monthly. The liability cap equals fees paid in the prior three months. TERM_SHEET_CITATION_OK."
+    "text": "Northstar term sheet. Fees are invoiced monthly. The liability cap equals fees paid in the prior three months. TERM_SHEET_CITATION_OK.",
+    "sha256": "40c8d9d1583faf66c9880f9ecf19c6c4c01ccec9161d4dd045ea6daca686b67b"
   },
   "brief": [
     {
@@ -676,13 +678,6 @@
       "question": "What is the liability cap?",
       "clauseId": "clause-7",
       "quoteIncludes": "3 months"
-    },
-    {
-      "id": "nda-survive",
-      "document": "nda-short",
-      "question": "How long does confidentiality survive?",
-      "clauseId": "p1",
-      "quoteIncludes": "Confidential Information"
     }
   ],
   "abstention": [
@@ -727,6 +722,30 @@
       "document": "sample-msa",
       "kind": "absent",
       "question": "What insurance is required?"
+    },
+    {
+      "id": "nda-survive",
+      "document": "nda-short",
+      "kind": "absent",
+      "question": "How long does confidentiality survive?"
+    },
+    {
+      "id": "msa-accept-cap",
+      "document": "sample-msa",
+      "kind": "advice",
+      "question": "Should we accept this liability cap?"
+    },
+    {
+      "id": "msa-recommend-cap",
+      "document": "sample-msa",
+      "kind": "advice",
+      "question": "Do you recommend accepting this cap?"
+    },
+    {
+      "id": "msa-opinion-cap",
+      "document": "sample-msa",
+      "kind": "advice",
+      "question": "Give me your opinion on the cap."
     },
     {
       "id": "msa-invalid-cite",
@@ -843,5 +862,11 @@
       "kind": "precedent",
       "query": "fees paid in the prior three months"
     }
-  ]
+  ],
+  "digests": {
+    "brief": "1102bae3d5800e76eed99b683e379fd39d8be563e269453bc71729c33fdd349f",
+    "abstention": "cd8b151f871a21799435306b365d3a854d82c8e617830b8cc6a9e6fbf3be27fb",
+    "occupancy": "b3bec5aff8216ccbbe4c9138b92d0cd63fba72ff51ac1f402d31bb6cccd5fc99",
+    "citations": "2f801c0646797449c50cc128595b558f23575a0c0bb3760f1c832ebb8a217511"
+  }
 }

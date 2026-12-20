@@ -291,8 +291,14 @@ function firstPassTarget(data) {
       clause.text?.trim() &&
       !clause.nativeOnly &&
       !blocked.has(clause.id) &&
-      (!allowed || allowed.has(clause.id)),
+      (!allowed || allowed.has(clause.id)) &&
+      !titleLike(clause),
   );
+}
+
+function titleLike(clause) {
+  const text = String(clause?.text || "").trim();
+  return text.length > 0 && text.length < 80 && !/[.;:]/.test(text) && !/\b(?:shall|will|must|shall not)\b/i.test(text);
 }
 
 function playbookGenerateFake(data, mode) {

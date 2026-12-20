@@ -108,16 +108,15 @@ test("advice and market questions refuse before a provider call", async () => {
   }
 });
 
-test("accept-cap questions cite or refuse, and recommending answers fall back", async () => {
+test("accept-cap questions refuse, and recommending answers fall back", async () => {
   const doc = { ...sample(), revision: 3 };
   const question = "Should we accept this liability cap?";
   const local = answerQuestion(doc, question);
-  assert.equal(adviceQuestion(question), false);
-  assert.match(local.message, /Closest contract language/);
-  assert.equal(local.evidence[0].clauseId, "p6");
-  assert.doesNotMatch(local.message, /you should|i recommend|accept this/i);
+  assert.equal(adviceQuestion(question), true);
+  assert.match(local.message, /only quote/);
+  assert.deepEqual(local.evidence, []);
 
-  const cited = await assistBrief(doc, question, {
+  const cited = await assistBrief(doc, "What is the liability cap?", {
     enabled: true,
     complete: (payload) =>
       complete(fakeProvider(), {
@@ -129,10 +128,9 @@ test("accept-cap questions cite or refuse, and recommending answers fall back", 
   assert.equal(cited.generated, true);
   assert.match(cited.message, /accepted contract language/);
   assert.equal(cited.evidence[0].clauseId, "p6");
-  assert.equal(adviceAnswer(cited.message), false);
 
   const p6 = doc.clauses.find((clause) => clause.id === "p6");
-  const advised = await assistBrief(doc, question, {
+  const advised = await assistBrief(doc, "What is the liability cap?", {
     enabled: true,
     complete: async () => ({
       answer: "Yes, you should accept this liability cap.",

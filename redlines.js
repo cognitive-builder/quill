@@ -1,4 +1,4 @@
-import { adviceQuestion, introducedAdvice } from "./brief.js";
+import { claimedAdvice } from "./brief.js";
 import { analyze, defaults } from "./review.js";
 import {
   evaluatePlaybook,
@@ -225,6 +225,18 @@ export function recommendRedline(item, doc, playbook, settings = doc.settings ||
   }
   const beforeHits = item.before ? playbookHits(item.before, book, settings) : [];
   const afterHits = item.after ? playbookHits(item.after, book, settings) : [];
+  const liveClause = item.clauseId ? doc.clauses.find((clause) => clause.id === item.clauseId) : null;
+  const liveHits = liveClause?.text ? playbookHits(liveClause.text, book, settings) : [];
+  if (!beforeHits.length && afterHits.length && !liveHits.length) {
+    return {
+      ...item,
+      covered: false,
+      recommendation: null,
+      action: null,
+      reason: "No playbook rule covers this redline. Listed only.",
+      reviseAfter: null,
+    };
+  }
   if (!beforeHits.length && !afterHits.length) {
     return {
       ...item,
@@ -291,12 +303,15 @@ export function summarizeRedlines(doc, { source = "auto", playbook, settings, ai
   let summary = items.length
     ? `${items.length} redline${items.length === 1 ? "" : "s"} · ${covered} covered by the playbook · ${uncovered} uncovered · ${recommended} recommendation${recommended === 1 ? "" : "s"}. No decision is applied automatically.`
     : "No tracked or returned redlines to summarize.";
-  if (ai?.summary && text(ai.summary, 2000) && ai.summary.trim() && !adviceQuestion(ai.summary))
+  if (ai?.summary && text(ai.summary, 2000) && ai.summary.trim() && !claimedAdvice("", ai.summary))
     summary = ai.summary.trim();
   const merged = items.map((item) => {
     const extra = (ai?.items || []).find((row) => row.id === item.id);
-    if (!extra || !item.covered || item.nativeOnly) return item;
-    if (adviceQuestion(extra.reason) || introducedAdvice(item.after || item.before || "", extra.reviseAfter || ""))
+    if (!extra || !item.covered || item.nativeOnly || item.recommendation == null) return item;
+    if (
+      claimedAdvice(item.after || item.before || "", extra.reason || "") ||
+      claimedAdvice(item.after || item.before || "", extra.reviseAfter || "")
+    )
       return item;
     const recommendation = ["Accept", "Reject", "Revise"].includes(extra.recommendation)
       ? extra.recommendation
@@ -337,17 +352,56 @@ function threadTexts(threads) {
   return threads.flatMap((thread) => [thread, ...(thread.replies || [])].map((note) => note.text).filter(Boolean));
 }
 
+function noteAudience(note, thread) {
+  return note?.audience || thread?.audience || "internal";
+}
+
+function internalNotes(doc) {
+  const notes = [];
+  for (const thread of doc.comments || []) {
+    if (noteAudience(thread) === "internal" && thread.text) notes.push(thread.text);
+    for (const reply of thread.replies || []) {
+      if (noteAudience(reply, thread) === "internal" && reply.text) notes.push(reply.text);
+    }
+  }
+  return notes;
+}
+
+const tokenStop = new Set(
+  "please confirm clause internal workspace should liability agreement parties provider client".split(" "),
+);
+
+function distinctiveTokens(text) {
+  const spaced = String(text || "")
+    .replace(/([A-Za-z])(\d)/g, "$1 $2")
+    .replace(/(\d)([A-Za-z])/g, "$1 $2");
+  const words = (spaced.match(/[A-Za-z]{5,}/g) || [])
+    .map((token) => token.toLowerCase())
+    .filter((token) => !tokenStop.has(token));
+  const digits = spaced.match(/\d{3,}/g) || [];
+  return [...words, ...digits];
+}
+
+function hasDistinctiveToken(textValue, token) {
+  if (/^\d+$/.test(token)) return String(textValue || "").includes(token);
+  return new RegExp(`(?:^|[^A-Za-z0-9])${token}(?:$|[^A-Za-z0-9])`, "i").test(String(textValue || ""));
+}
+
+export function leaksInternal(textValue, doc) {
+  const next = String(textValue || "");
+  for (const note of internalNotes(doc)) {
+    if (note && next.includes(note)) return true;
+    for (const token of distinctiveTokens(note)) {
+      if (hasDistinctiveToken(next, token)) return true;
+    }
+  }
+  return false;
+}
+
 export function scrubInternal(textValue, doc) {
   let next = String(textValue || "");
-  for (const thread of doc.comments || []) {
-    if (thread.audience === "internal" || !thread.audience) {
-      for (const note of [thread, ...(thread.replies || [])]) {
-        if (note.text) next = next.split(note.text).join("");
-      }
-    }
-    for (const reply of thread.replies || []) {
-      if ((reply.audience || thread.audience) === "internal" && reply.text) next = next.split(reply.text).join("");
-    }
+  for (const note of internalNotes(doc)) {
+    if (note) next = next.split(note).join("");
   }
   return next.replace(/\n{3,}/g, "\n\n").trim();
 }
@@ -362,7 +416,12 @@ export function draftComment(doc, { clauseId, style = "internal", playbook } = {
     const hits = playbookHits(clause.text, book, doc.settings);
     return hits.some((hit) => hit.ruleId === item.id);
   });
-  const threads = visibleThreads(doc, clauseId, kind === "counterparty" ? "counterparty" : "internal");
+  const threads = visibleThreads(doc, clauseId, kind === "counterparty" ? "counterparty" : "internal").map((thread) => ({
+    ...thread,
+    replies: (thread.replies || []).filter(
+      (reply) => kind !== "counterparty" || ["external", "word"].includes(reply.audience),
+    ),
+  }));
   const notes = threadTexts(threads);
   let draft = "";
   if (kind === "internal") {
@@ -391,7 +450,7 @@ export function draftComment(doc, { clauseId, style = "internal", playbook } = {
 }
 
 export function rewriteAfter(clause, instruction, aiAfter) {
-  if (aiAfter && text(aiAfter) && aiAfter !== clause.text && !introducedAdvice(clause.text, aiAfter)) return aiAfter;
+  if (aiAfter && text(aiAfter) && aiAfter !== clause.text && !claimedAdvice(clause.text, aiAfter)) return aiAfter;
   const ask = String(instruction || "").trim();
   if (!ask) fail("Write a short rewrite instruction.");
   if (/mutual/i.test(ask) && /indemnif/i.test(clause.text)) {
@@ -421,6 +480,8 @@ function insertIndex(doc, afterClauseId) {
 }
 
 export function insertMissingClause(doc, action, author, version) {
+  if (doc.clauses.some((clause) => clause.nativeOnly) || doc.changes.some((change) => change.nativeOnly))
+    fail("Review this document in Word.", 409);
   const playbook = bookOf(doc, action.playbook);
   const missing = missingPlaybookTerms(doc, playbook, doc.settings);
   const finding = missing.find((row) => row.ruleId === action.ruleId) || missing.find((row) => row.id === action.id);
@@ -433,7 +494,7 @@ export function insertMissingClause(doc, action, author, version) {
   if (occupied) fail("This missing clause is already proposed.", 409);
   const id = uuid();
   const index = insertIndex(doc, action.afterClauseId);
-  doc.clauses.splice(index, 0, { id, kind: "p", text: "" });
+  doc.clauses.splice(index, 0, { id, kind: "p", text: "", pendingInsert: true });
   const change = {
     id: uuid(),
     clauseId: id,
@@ -637,7 +698,7 @@ export async function collectRewriteAi(doc, action, { enabled, complete } = {}) 
     });
     const parsed = typeof raw === "string" ? JSON.parse(raw) : raw;
     const output = validateSchema(clauseRewriteSchema, parsed);
-    if (adviceQuestion(output.reason) || introducedAdvice(clause.text, output.after)) return null;
+    if (claimedAdvice(clause.text, output.reason) || claimedAdvice(clause.text, output.after)) return null;
     return { after: output.after, reason: output.reason, promptVersion: CLAUSE_REWRITE_VERSION };
   } catch {
     return null;
@@ -651,8 +712,8 @@ export function commentDraftPayload(doc, { clauseId, style }) {
     audience: thread.audience || "internal",
     text: thread.text,
     replies: (thread.replies || [])
-      .filter((reply) => !counterparty || reply.audience !== "internal")
-      .map((reply) => ({ audience: reply.audience || thread.audience, text: reply.text })),
+      .filter((reply) => !counterparty || ["external", "word"].includes(reply.audience))
+      .map((reply) => ({ audience: reply.audience || "internal", text: reply.text })),
   }));
   return {
     task: "comment-draft",
@@ -675,10 +736,13 @@ export async function collectCommentDraft(doc, action, { enabled, complete, play
     const parsed = typeof raw === "string" ? JSON.parse(raw) : raw;
     const output = validateSchema(commentDraftSchema, parsed);
     let textValue = output.text.trim();
-    if (local.audience === "external") textValue = scrubInternal(textValue, doc);
+    if (local.audience === "external") {
+      textValue = scrubInternal(textValue, doc);
+      if (leaksInternal(textValue, doc)) return local;
+    }
     if (!textValue) return local;
     const clause = doc.clauses.find((row) => row.id === action.clauseId);
-    if (introducedAdvice(`${local.text}\n${clause?.text || ""}`, textValue)) return local;
+    if (claimedAdvice(`${local.text}\n${clause?.text || ""}`, textValue)) return local;
     return {
       ...local,
       text: textValue.slice(0, 5000),

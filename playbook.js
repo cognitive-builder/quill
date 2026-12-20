@@ -1,4 +1,4 @@
-import { adviceQuestion, introducedAdvice } from "./brief.js";
+import { claimedAdvice } from "./brief.js";
 import { analyze, defaults, ruleNames } from "./review.js";
 import { playbookGenerateSchema, playbookRunSchema, validateSchema } from "./model.js";
 import { PLAYBOOK_GENERATE_VERSION, PLAYBOOK_RUN_VERSION, playbookGenerateSystem, playbookRunSystem } from "./prompts.js";
@@ -370,8 +370,14 @@ function tokens(rule) {
     .filter((word) => word.length > 4);
 }
 
+const relatedStop = new Set(
+  "about after agreement breach counsel hours notify party parties preferred fallback shall should their there these those which would personal".split(
+    " ",
+  ),
+);
+
 function relatedClause(clauses, rule) {
-  const words = tokens(rule);
+  const words = tokens(rule).filter((word) => !relatedStop.has(word));
   let best = null;
   let score = 0;
   for (const clause of clauses) {
@@ -426,7 +432,9 @@ export function evaluateRule(doc, rule, settings = {}) {
   const preferredHits = scan(rule.preferred);
   const fallbackHits = scan(rule.fallback);
   const unacceptableHits = rule.unacceptable.flatMap((phrase) => scan(phrase).map((hit) => ({ ...hit, phrase })));
-  if ([...preferredHits, ...fallbackHits, ...unacceptableHits].some((hit) => hit.multiple)) {
+  const phraseHits = [...preferredHits, ...fallbackHits, ...unacceptableHits];
+  const paragraphIds = new Set(phraseHits.map((hit) => hit.clause.id));
+  if (phraseHits.some((hit) => hit.multiple) || paragraphIds.size > 1) {
     const hit = preferredHits[0] || fallbackHits[0] || unacceptableHits[0];
     return result(rule, hit.clause, hit, "Needs review", {
       reason: "Several possible matches. Select one provision or tighten the rule wording.",
@@ -477,6 +485,11 @@ export function evaluatePlaybook(doc, playbook, settings = {}, ruleId) {
     .map((rule) => evaluateRule(doc, rule, settings));
 }
 
+export function extraPlaybookRules(playbook) {
+  if (!playbook || playbook.kind !== "msa") return [];
+  return (playbook.rules || []).filter((rule) => rule.enabled !== false && !MSA_IDS.has(rule.id));
+}
+
 export function usesRegexEngine(playbook) {
   return !playbook || playbook.kind === "msa" || playbook.engine === "regex";
 }
@@ -491,7 +504,16 @@ export function previewReview(doc, settings = {}, ruleId) {
     return [...instructions, ...custom].filter((row) => !ruleId || row.ruleId === ruleId);
   }
   const overrides = { ...(settings.overrides || {}), ...overridesFromPlaybook(playbook) };
-  return analyze(doc, { ...defaults, ...settings, overrides }).filter((row) => !ruleId || row.ruleId === ruleId);
+  const regex = analyze(doc, { ...defaults, ...settings, overrides }).filter((row) => !ruleId || row.ruleId === ruleId);
+  const extra = extraPlaybookRules(playbook);
+  if (!extra.length) return regex;
+  const authored = evaluatePlaybook(
+    doc,
+    { ...playbook, kind: "custom", engine: "text", rules: extra },
+    settings,
+    ruleId,
+  );
+  return [...regex, ...authored];
 }
 
 export function resolvePlaybook(settings = {}, saved = []) {
@@ -539,6 +561,19 @@ export async function collectPlaybookDraft(text, name, { enabled, complete } = {
   const output = validateSchema(playbookGenerateSchema, parsed);
   const rules = (output.rules || []).map((rule, index) => normalizeRule(rule, index));
   if (!rules.length) fail("The draft contained no usable rules.");
+  for (const rule of rules) {
+    const blob = [
+      rule.name,
+      rule.instruction,
+      rule.preferred,
+      rule.fallback,
+      rule.escalation,
+      rule.comments?.internal,
+      rule.comments?.counterparty,
+      ...(rule.unacceptable || []),
+    ].join("\n");
+    if (claimedAdvice(text, blob)) fail("Generated playbook drafts cannot introduce market or advice claims.");
+  }
   return {
     draft: true,
     name: String(name || "Generated playbook").slice(0, 100),
@@ -588,7 +623,8 @@ export function mergePlaybookAi(doc, results, findings = []) {
       continue;
     }
     const claimed =
-      adviceQuestion(raw.reason) || introducedAdvice(paragraph.text, typeof raw.after === "string" ? raw.after : "");
+      claimedAdvice(paragraph.text, raw.reason) ||
+      claimedAdvice(paragraph.text, typeof raw.after === "string" ? raw.after : "");
     if (claimed) {
       next[index] = {
         ...current,

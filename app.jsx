@@ -215,6 +215,7 @@ function App({ role = "owner", protectedMode = false, name: login, manageAccess 
         }),
       });
       if (doc.id === current.current.id) receive(next);
+      if (next.aiError) toast(next.aiError);
       return next;
     } catch (e) {
       toast(e.message);
@@ -254,6 +255,7 @@ function App({ role = "owner", protectedMode = false, name: login, manageAccess 
     if (e.quote && c.text.slice(e.start, e.end) !== e.quote)
       return toast("Source has changed. Rerun review.");
     close();
+    jump(c.id);
     focus(c.id, { evidence: e.quote ? e : null, issueId: item.changeId || item.id || "" });
     if (innerWidth <= 835) setDrawer(false);
   }
@@ -802,6 +804,7 @@ function Manuscript() {
       <div className="stage">
         <article className="paper" style={{ "--zoom": zoom / 100 }}>
           {doc.clauses.map((c) => {
+            if (c.pendingInsert && !changes.get(c.id)) return null;
             const change = changes.get(c.id),
               active = selected === c.id;
             const highlight = search && c.text.toLowerCase().includes(search.toLowerCase());

@@ -52,7 +52,11 @@ export async function collectFirstPass(doc, action, { enabled, complete } = {}) 
       ...finding,
       promptVersion: FIRST_PASS_VERSION,
     }));
-  } catch {
-    return [];
+  } catch (error) {
+    const failed = new Error("Cited first pass failed. Regex results were kept.");
+    failed.status = 502;
+    failed.cause = error;
+    failed.firstPassFailed = true;
+    throw failed;
   }
 }

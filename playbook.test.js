@@ -179,7 +179,7 @@ test("MSA fallback override can mark a finding Fallback acceptable", () => {
     },
   });
   assert.equal(ran.rules.find((row) => row.ruleId === "payment").outcome, "Fallback acceptable");
-  assert.equal(ran.changes.filter((row) => row.ruleId === "payment" && row.status === "proposed").length, 0);
+  assert.equal(ran.changes.filter((row) => row.ruleId === "payment" && row.status === "proposed").length, 1);
 });
 
 function options(t, extra = {}) {

@@ -1,4 +1,4 @@
-import { adviceQuestion, introducedAdvice } from "./brief.js";
+import { claimedAdvice } from "./brief.js";
 
 export const defaults = {
   party: "Client",
@@ -126,7 +126,7 @@ function readBrief({ instructions = "", context = "", projectInstructions = "", 
     ignored = [],
     edits = new Map();
   let days;
-  for (const raw of `${projectInstructions}\n${instructions}\n${context}\n${projectContext}`.split(/[\r\n]+/)) {
+  for (const raw of `${projectInstructions}\n${instructions}\n${context}`.split(/[\r\n]+/)) {
     const line = raw.trim();
     if (!line) continue;
     const net =
@@ -651,8 +651,20 @@ function spanMatches(paragraph, evidence) {
 // Needs review items, but it must not drop a regex hit or overwrite a Passed match.
 export function mergeFirstPass(doc, regexResults, findings = [], settings = {}) {
   const results = regexResults.map((row) => ({ ...row }));
+  const baseline = analyze(doc, {
+    ...defaults,
+    party: settings.party || defaults.party,
+    style: settings.style || defaults.style,
+    jurisdiction: settings.jurisdiction || defaults.jurisdiction,
+    overrides: settings.overrides || {},
+    instructions: settings.instructions || "",
+    context: settings.context || "",
+    projectInstructions: settings.projectInstructions || "",
+  });
   const passed = new Set(
-    results.filter((row) => row.outcome === "Passed" && row.clauseId).map((row) => row.clauseId),
+    [...results, ...baseline, ...(doc.rules || [])]
+      .filter((row) => row.outcome === "Passed" && row.clauseId)
+      .map((row) => row.clauseId),
   );
   const allowed = Array.isArray(settings.changedIds) ? new Set(settings.changedIds) : null;
   for (const raw of Array.isArray(findings) ? findings : []) {
@@ -667,7 +679,6 @@ export function mergeFirstPass(doc, regexResults, findings = [], settings = {}) 
       !(evidence.start < settings.selection.end && evidence.end > settings.selection.start)
     )
       continue;
-    if (passed.has(clauseId)) continue;
     const priority = ["High", "Medium", "Low"].includes(raw.priority) ? raw.priority : "Medium";
     const title =
       typeof raw.title === "string" && raw.title.trim() ? raw.title.trim().slice(0, 200) : "AI finding";
@@ -693,6 +704,8 @@ export function mergeFirstPass(doc, regexResults, findings = [], settings = {}) 
     };
     const cited = locateAttachment(settings.attachments, raw.attachment);
     if (cited) finding.attachment = cited;
+    else if (raw.attachment)
+      finding.reason = "Cannot safely verify this attachment citation. Check the original file.";
     const verified =
       paragraph?.kind === "p" &&
       spanMatches(paragraph, evidence) &&
@@ -700,7 +713,11 @@ export function mergeFirstPass(doc, regexResults, findings = [], settings = {}) 
       after !== paragraph.text &&
       !paragraph.nativeOnly;
     const claimed =
-      adviceQuestion(reason) || adviceQuestion(title) || introducedAdvice(paragraph?.text || "", after);
+      claimedAdvice(paragraph?.text || "", finding.reason) ||
+      claimedAdvice(paragraph?.text || "", title) ||
+      claimedAdvice(paragraph?.text || "", after);
+    if (typeof raw.fallback === "string" && claimedAdvice(paragraph?.text || "", raw.fallback)) finding.fallback = null;
+    if (passed.has(clauseId) && verified && !claimed && !paragraph?.nativeOnly) continue;
     if (!verified || claimed) {
       results.push({
         ...finding,

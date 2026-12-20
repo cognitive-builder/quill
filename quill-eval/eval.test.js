@@ -67,9 +67,17 @@ test("abstention scorer records held and missed refusals without a quality score
   assert.doesNotMatch(report, /%/);
   assert.equal(
     scoreHeld({
-      citations: { invalid: 0 },
-      occupancy: { violations: 0 },
-      abstention: { missed: 0 },
+      citations: { checked: 0, invalid: 0 },
+      occupancy: { runs: 0, violations: 0 },
+      abstention: { expected: 0, missed: 0 },
+    }),
+    false,
+  );
+  assert.equal(
+    scoreHeld({
+      citations: { checked: 1, invalid: 0 },
+      occupancy: { runs: 1, violations: 0 },
+      abstention: { expected: 1, missed: 0 },
     }),
     true,
   );

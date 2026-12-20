@@ -99,5 +99,12 @@ export function formatReport(score) {
 }
 
 export function scoreHeld(score) {
-  return score.citations.invalid === 0 && score.occupancy.violations === 0 && score.abstention.missed === 0;
+  return (
+    score.citations.checked > 0 &&
+    score.citations.invalid === 0 &&
+    score.occupancy.runs > 0 &&
+    score.occupancy.violations === 0 &&
+    score.abstention.expected > 0 &&
+    score.abstention.missed === 0
+  );
 }
