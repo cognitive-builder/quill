@@ -135,6 +135,7 @@ Verified on Linux for two-browser collaboration, scoped rules, conflict and role
 
 ## Documentation
 
+- [docs/architecture/README.md](docs/architecture/README.md) — 6-layer AI-native CLM reference architecture, unified domain model, implementation plan, and ADRs
 - [docs/WORD.md](docs/WORD.md) — Word add-in runbook
 - [docs/ACCESS.md](docs/ACCESS.md) — Local workspace access, roles, encryption, retention
 - [quill-proof/README.md](quill-proof/README.md) — Offline proof kit
