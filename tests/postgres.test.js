@@ -261,8 +261,14 @@ integration(
     assert.equal((await call("list")).length, 1);
     assert.equal((await call("portfolio")).riskMap.totalContracts, 1);
     assert.equal((await call("assistant")).threads.length, 0);
+    for (const route of ["approvals/board", "approvals?id=sample"]) {
+      assert.deepEqual((await call(route)).runtime, { kind: "postgres", durable: true });
+      assert.ok("workflowCount" in (await admin(route)).runtime);
+    }
     await admin("matter-access", { docId: doc.id, restricted: true, grants: [reviewer.username] });
     assert.equal((await call("assistant")).threads.length, 1);
     assert.equal((await call("list")).length, 2);
+    assert.ok("workflowCount" in (await call("approvals/board")).runtime);
+    await call(`approvals?id=${doc.id}`, { type: "mintEmailToken", stepId: "unused" }, 403);
   },
 );

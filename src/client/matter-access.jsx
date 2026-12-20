@@ -153,6 +153,7 @@ function Permissions({ initialId }) {
                     ? `Owners and ${grants.length} selected account${grants.length === 1 ? "" : "s"}`
                     : "Owners only"}
                   . Anyone excluded also loses access to linked projects and attachments.
+                  {" "}Existing approval links expire. Approvers must sign in.
                 </p>
                 <div className="maList" role="group" aria-label="Grant access to accounts">
                   {data.users.map(({ username, name, role }) => (

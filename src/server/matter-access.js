@@ -25,6 +25,22 @@ function permit(ok) {
   check(ok, "Access denied.", 403);
 }
 
+// Email links carry no workspace account, so they cannot establish a grant.
+export function checkEmailApprovalAccess(store, docId) {
+  if (!store.protectedMode) return;
+  const state = installed.get(store);
+  permit(state);
+  const restricted = state.context.run(null, () => Object.hasOwn(store.readCollection(ACL, {}), docId));
+  check(!restricted, "Restricted matters require a signed-in approval.", 403);
+}
+
+export function approvalRuntimeInfo(store, runtime) {
+  const scope = installed.get(store)?.context.getStore();
+  const info = runtime.info();
+  // Aggregate counts refer to all workflows, not just the visible board.
+  return scope?.hidden.size ? { kind: info.kind, durable: info.durable } : info;
+}
+
 // Missing entry = shared. An empty grant list is deliberately owners-only.
 export function matterPermissions(store, actor, body) {
   permit(store.protectedMode && actor?.role === "owner");
@@ -45,8 +61,17 @@ export function matterPermissions(store, actor, body) {
         grants.every((username) => eligible.has(username)),
       "Choose a sharing option and valid workspace accounts.",
     );
-    if (restricted) acl[docId] = [...grants];
-    else delete acl[docId];
+    if (restricted) {
+      // Invalidate outstanding links so re-sharing never revives them.
+      const doc = store.load(docId);
+      if (doc.approvals?.some((step) => step.emailTokenDigest && !step.emailTokenUsed)) {
+        const approvals = doc.approvals.map((step) =>
+          step.emailTokenDigest ? { ...step, emailTokenUsed: true } : step,
+        );
+        store.write(store.docFile(docId), { ...doc, approvals });
+      }
+      acl[docId] = [...grants];
+    } else delete acl[docId];
     store.writeCollection(ACL, acl);
     const state = installed.get(store);
     if (state) state.version++;

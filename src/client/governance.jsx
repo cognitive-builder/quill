@@ -212,10 +212,10 @@ function Board({ revision }) {
                   <h3>{col.approverLabel}</h3>
                   <span className="clmTabBadge">{visible.length}</span>
                 </div>
-                <span className="clmSub">{col.assignee}</span>
+                {col.assignee && <span className="clmSub">{col.assignee}</span>}
                 {visible.map((item) => (
                   <a
-                    key={item.stepId}
+                    key={`${item.reviewId}:${item.stepId}`}
                     className="boardCard"
                     href={locationFor("approvals", { id: item.reviewId, tab: "approvals" })}
                     onClick={(e) => {
@@ -229,6 +229,8 @@ function Board({ revision }) {
                       <ArrowRight />
                     </span>
                     <span className="clmSub">{reason(item.logicCondition)}</span>
+                    {!col.assignee && <span className="clmSub">{item.assignee || "Unassigned"}</span>}
+                    {item.slaDueAt && <span className="clmSub">Due {shortTime(item.slaDueAt)}</span>}
                     <span className="clmCardHead">
                       <Status status={item.status} />
                       <span className={item.overdue ? "clmPill high" : "clmSub"}>

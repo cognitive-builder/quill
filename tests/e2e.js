@@ -103,6 +103,9 @@ try {
     await nav(page);
     await heading(a, page);
     assert.equal(await dialog(a).count(), 0, `Unexpected dialog on ${page}`);
+    if (page === "Approvals" && notifications.some((item) => item.kind === "approval" && item.dueAt)) {
+      await visible(a.locator(".boardCard").getByText(/^Due /).first());
+    }
     await noOverflow(a);
   }
   const portfolioUrl = a.url();

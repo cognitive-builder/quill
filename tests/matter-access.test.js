@@ -5,6 +5,7 @@ import { join } from "node:path";
 import { test } from "node:test";
 import { Workspace } from "../src/server/access.js";
 import {
+  checkEmailApprovalAccess,
   checkMatterRoute,
   installMatterAccess,
   matterPermissions,
@@ -102,6 +103,24 @@ test("owners manage explicit account grants without exposing account storage or 
   });
   matterPermissions(store, owner, { docId: "restricted", restricted: false });
   withMatterAccess(store, viewer, () => assert.equal(store.load("restricted").revision, 2));
+});
+
+test("restricting a matter disables email approvals and retires outstanding links before re-sharing", (t) => {
+  const store = workspace(t);
+  const doc = store.load("restricted");
+  const pending = { status: "pending", emailTokenDigest: "fixture", emailTokenUsed: false };
+  store.write(store.docFile(doc.id), { ...doc, approvals: [pending] });
+  checkEmailApprovalAccess(store, doc.id);
+  restrict(store, [reviewer.username]);
+  assert.throws(() => checkEmailApprovalAccess(store, doc.id), { status: 403 });
+  withMatterAccess(store, reviewer, () => {
+    assert.ok(store.has(doc.id));
+    assert.throws(() => checkEmailApprovalAccess(store, doc.id), { status: 403 });
+    checkEmailApprovalAccess(store, "shared");
+  });
+  matterPermissions(store, owner, { docId: doc.id, restricted: false });
+  checkEmailApprovalAccess(store, doc.id);
+  assert.deepEqual(store.load(doc.id).approvals, [{ ...pending, emailTokenUsed: true }]);
 });
 
 test("parallel requests, nested owner work and background maintenance keep distinct views", async (t) => {

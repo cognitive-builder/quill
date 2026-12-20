@@ -1,5 +1,7 @@
 import assert from "node:assert/strict";
 import test from "node:test";
+import { buildApproverBoard } from "../src/domain/approvals.js";
+import { buildPortfolioRiskMap } from "../src/domain/portfolio.js";
 import {
   assignedTo, matches, playbookStats, records, riskBand, sortDocs, workItems,
 } from "../src/client/insights-data.js";
@@ -41,6 +43,26 @@ test("a role filter and a status filter must match the same approval, and only a
   assert.equal(approvals.length, 2);
   assert.equal(assignedTo(approvals, " ALEX ")[0].id, "l1");
   assert.equal(assignedTo(approvals, "Maya")[0].id, "f2");
+});
+
+test("My Work uses each approval's own assignee and SLA even when roles are shared", () => {
+  const step = { approverRole: "legal", status: "pending" };
+  const contracts = [
+    { id: "a", title: "Archive", owner: "Alex", lifecycle: { state: "approval", slaDueAt: "2026-12-24T12:00:00Z" },
+      approvals: [{ ...step, id: "a1", assignee: "Maya", slaDueAt: "2026-12-21T12:00:00Z" }] },
+    { id: "b", title: "Storage",
+      approvals: [{ ...step, id: "b1", assignee: "Alex", slaDueAt: "2026-12-19T12:00:00Z" }] },
+  ];
+  const board = buildApproverBoard(contracts, Date.parse("2026-12-20T00:00:00Z"));
+  assert.equal(board[0].assignee, null);
+  const docs = records(buildPortfolioRiskMap(contracts).points, board, []);
+  const tasks = workItems(docs, "2026-12-20");
+  const mine = assignedTo(tasks, "Alex");
+  assert.deepEqual(mine.map((item) => [item.id, item.due]), [["b1", "2026-12-19"], ["a", "2026-12-24"]]);
+  assert.equal(mine[0].overdue, true);
+  const [other] = assignedTo(tasks, "Maya");
+  assert.equal(other.id, "a1");
+  assert.equal(other.soon, true);
 });
 
 test("renewal months use renewal dates while work uses notice deadlines, excluding closed or orphan items", () => {

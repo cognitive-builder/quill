@@ -7,7 +7,14 @@ import { randomUUID } from "node:crypto";
 import { check, Workspace } from "./access.js";
 import { seedDemoWorkspace } from "./demo.js";
 import { assistant, forgetAssistantDocument } from "./assistant.js";
-import { checkMatterRoute, installMatterAccess, matterPermissions, withMatterAccess } from "./matter-access.js";
+import {
+  approvalRuntimeInfo,
+  checkEmailApprovalAccess,
+  checkMatterRoute,
+  installMatterAccess,
+  matterPermissions,
+  withMatterAccess,
+} from "./matter-access.js";
 import { inbox, processNotifications } from "./notifications.js";
 import { create, view, update } from "./state.js";
 import { assistBrief } from "../domain/brief.js";
@@ -394,6 +401,7 @@ export function createHandler(options) {
           // Decode claims first (signature verified below against workspace secret & stored digest)
           claims = verifyEmailApprovalToken(token, { secret: store.approvalSecret() });
           check(store.has(claims.reviewId), "Document not found", 404);
+          checkEmailApprovalAccess(store, claims.reviewId);
           doc = store.load(claims.reviewId);
           step = (doc.approvals || []).find((s) => s.id === claims.stepId);
           check(step, "Approval step not found.", 404);
@@ -599,7 +607,7 @@ export function createHandler(options) {
         const docs = [...store.documents()];
         return json({
           columns: buildApproverBoard(docs),
-          runtime: workflowRuntime.info(),
+          runtime: approvalRuntimeInfo(store, workflowRuntime),
         });
       }
       if (req.method === "GET" && route === "/api/workflows/runtime") {
@@ -859,7 +867,7 @@ export function createHandler(options) {
           return json({
             approvals: steps,
             workflow: workflowRuntime.getWorkflow(`approval-${doc.id}`),
-            runtime: workflowRuntime.info(),
+            runtime: approvalRuntimeInfo(store, workflowRuntime),
           });
         }
         if (route === "/api/version") {
@@ -1446,6 +1454,7 @@ export function createHandler(options) {
             await workflowRuntime.signalWorkflow(wfId, "nudgeApprover", { stepId: body.stepId });
           }
         } else if (body.type === "mintEmailToken") {
+          checkEmailApprovalAccess(store, doc.id);
           const idx = steps.findIndex((s) => s.id === body.stepId);
           check(idx >= 0, "Approval step not found.", 404);
           const minted = mintEmailApprovalToken({

@@ -50,6 +50,7 @@ export function buildPortfolioRiskMap(docs = [], { vendors = [], businessUnits =
       vendorId,
       vendorName: vendor ? vendor.legalName || vendor.name || vendorId : null,
       lifecycleState: doc.lifecycle?.state || "draft",
+      slaDueAt: doc.lifecycle?.slaDueAt || null,
       ballInCourt: doc.lifecycle?.ballInCourt || "legal",
       contractValueUsd: valueUsd,
       overallRiskScore: score,
