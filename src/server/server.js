@@ -35,6 +35,14 @@ import {
 } from "../domain/approvals.js";
 import { createWorkflowRuntime } from "./workflow-runtime.js";
 import {
+  createWorkflowSession,
+  pushSessionToWorkflow,
+  seedWorkflows,
+  updateWorkflowSession,
+  validateWorkflowTemplate,
+} from "../domain/workflows.js";
+import { generatePacket, lintTemplate } from "../domain/assembly.js";
+import {
   applyProjectSettings,
   PROJECT_LIMITS,
   publicProject,
@@ -136,6 +144,9 @@ export function createHandler(options) {
     store.readCollection("business-units", () => store.writeCollection("business-units", seedBusinessUnits()));
   const getVendors = () =>
     store.readCollection("vendors", () => store.writeCollection("vendors", seedVendors()));
+  const getWorkflows = () =>
+    store.readCollection("workflows", () => store.writeCollection("workflows", seedWorkflows()));
+  const getWorkflowSessions = () => store.readCollection("workflow-sessions", []);
   const provider = resolveProvider(env, options.ai?.provider);
   const rawTimeout = Number(env.QUILL_AI_TIMEOUT_MS);
   const timeoutMs =
@@ -384,6 +395,158 @@ export function createHandler(options) {
           runtime: workflowRuntime.info(),
           workflows: workflowRuntime.listWorkflows(),
         });
+      }
+      if (req.method === "GET" && route === "/api/workflows") {
+        return json(getWorkflows());
+      }
+      if (post && route === "/api/workflows") {
+        const user = store.require(req, store.protectedMode);
+        const body = await requestBody(req, 200_000);
+        const wf = validateWorkflowTemplate(body);
+        for (const tpl of wf.templates || []) {
+          const lint = lintTemplate(tpl.body || "");
+          check(lint.valid, `Template '${tpl.name || tpl.id}' syntax error: ${lint.errors.map((e) => e.message).join(" ")}`);
+        }
+        const list = getWorkflows();
+        const idx = list.findIndex((w) => w.id === wf.id);
+        const next = idx >= 0 ? list.map((w, i) => (i === idx ? wf : w)) : [...list, wf];
+        store.writeCollection("workflows", next);
+        store.log(user, `Saved workflow ${wf.id}`);
+        return json(wf);
+      }
+      if (post && route === "/api/workflows/lint") {
+        const body = await requestBody(req, 100_000);
+        return json(lintTemplate(body.template || ""));
+      }
+      if (req.method === "GET" && route === "/api/workflows/sessions") {
+        return json(getWorkflowSessions());
+      }
+      if (post && route === "/api/workflows/sessions") {
+        const user = store.require(req);
+        store.authorize(user, "import");
+        const body = await requestBody(req, 200_000);
+        const wfList = getWorkflows();
+        const wf = wfList.find((w) => w.id === body.workflowId);
+        check(wf, "Workflow not found.", 404);
+        const bus = getBusinessUnits();
+        const vendors = getVendors();
+        const bu = bus.find((b) => b.id === (body.businessUnitId || body.variables?.businessUnitId || wf.businessUnitId)) || null;
+        let session = createWorkflowSession(wf, body.variables || {}, {
+          createdBy: user.name || body.author || "Alex Morgan",
+          businessUnit: bu,
+        });
+        await workflowRuntime.startWorkflow("guided_intake_session", {
+          workflowId: `intake-${session.id}`,
+          input: { sessionId: session.id, workflowId: wf.id },
+        });
+        if (session.status === "kicked_out") {
+          const vMatch = vendors.find((v) =>
+            v.legalName.toLowerCase().includes(String(session.variables.counterpartyName || "").toLowerCase()),
+          );
+          const title = `${session.variables.counterpartyName || "Vendor"} · ${wf.name}`;
+          const createdDoc = create(
+            randomUUID(),
+            {
+              title,
+              clauses: [
+                { id: "p1", kind: "title", text: title },
+                {
+                  id: "p2",
+                  kind: "p",
+                  text: `Intake kickout routed to Legal Review Desk. Counterparty: ${session.variables.counterpartyName || "TBD"}. Estimated Contract Value: USD ${(session.variables.contractValueUsd || 0).toLocaleString()}. Effective Date: ${session.variables.effectiveDate || "TBD"}.`,
+                },
+              ],
+            },
+            user.name || "Alex Morgan",
+          );
+          createdDoc.businessUnitId = bu?.id || null;
+          createdDoc.vendorId = vMatch?.id || null;
+          createdDoc.dealVariables = {
+            contractValueUsd: Number(session.variables.contractValueUsd) || 0,
+            effectiveDate: session.variables.effectiveDate || null,
+            includesRegulatedData: Boolean(session.variables.includesRegulatedData),
+            paperOrigin: session.variables.paperOrigin || "counterparty",
+          };
+          createdDoc.lifecycle = transitionLifecycle(createdDoc, {
+            to: "internal_review",
+            actor: user.name || "Intake Router",
+            reason: session.deflection.message,
+          });
+          save(createdDoc);
+          session = { ...session, linkedReviewId: createdDoc.id };
+        } else if (session.status === "ready" && body.generate !== false) {
+          const artifacts = await generatePacket(wf, session);
+          session = {
+            ...session,
+            generatedArtifacts: artifacts.map(({ docxBase64: _b, ...meta }) => meta),
+          };
+          if (body.openAsReview && artifacts[0]?.doc) {
+            const createdDoc = create(randomUUID(), artifacts[0].doc, user.name || "Alex Morgan");
+            createdDoc.businessUnitId = bu?.id || null;
+            createdDoc.dealVariables = {
+              contractValueUsd: Number(session.variables.contractValueUsd) || 0,
+              effectiveDate: session.variables.effectiveDate || null,
+              paperOrigin: "our_paper",
+            };
+            save(createdDoc);
+            session = { ...session, linkedReviewId: createdDoc.id };
+          }
+          const sessions = [session, ...getWorkflowSessions()];
+          store.writeCollection("workflow-sessions", sessions);
+          await workflowRuntime.signalWorkflow(`intake-${session.id}`, "submitAnswers", {
+            status: "completed",
+            variables: session.variables,
+          });
+          return json({ session, artifacts });
+        }
+        const sessions = [session, ...getWorkflowSessions()];
+        store.writeCollection("workflow-sessions", sessions);
+        await workflowRuntime.signalWorkflow(`intake-${session.id}`, "submitAnswers", {
+          status: session.status,
+          variables: session.variables,
+        });
+        return json({ session, artifacts: [] });
+      }
+      if (post && route === "/api/workflows/sessions/update") {
+        const user = store.require(req);
+        store.authorize(user, "import");
+        const body = await requestBody(req, 200_000);
+        const sessions = getWorkflowSessions();
+        const idx = sessions.findIndex((s) => s.id === body.sessionId);
+        check(idx >= 0, "Workflow session not found.", 404);
+        const existing = sessions[idx];
+        const wf = getWorkflows().find((w) => w.id === existing.workflowId);
+        check(wf, "Workflow not found.", 404);
+        const bu = getBusinessUnits().find((b) => b.id === (body.businessUnitId || existing.businessUnitId)) || null;
+        let updated = updateWorkflowSession(wf, existing, body.variables || {}, { businessUnit: bu });
+        let artifacts = [];
+        if (updated.status === "ready" && body.regenerate !== false) {
+          artifacts = await generatePacket(wf, updated);
+          updated = {
+            ...updated,
+            generatedArtifacts: artifacts.map(({ docxBase64: _b, ...meta }) => meta),
+          };
+        }
+        const nextList = sessions.map((s, i) => (i === idx ? updated : s));
+        store.writeCollection("workflow-sessions", nextList);
+        return json({ session: updated, artifacts });
+      }
+      if (post && route === "/api/workflows/sessions/push") {
+        const user = store.require(req);
+        store.authorize(user, "import");
+        const body = await requestBody(req, 65_536);
+        const sessions = getWorkflowSessions();
+        const source = sessions.find((s) => s.id === body.sessionId);
+        check(source, "Source workflow session not found.", 404);
+        const targetWf = getWorkflows().find((w) => w.id === body.targetWorkflowId);
+        check(targetWf, "Target workflow not found.", 404);
+        const bu = getBusinessUnits().find((b) => b.id === (body.businessUnitId || source.businessUnitId)) || null;
+        const pushed = pushSessionToWorkflow(source, targetWf, {
+          createdBy: user.name || "Alex Morgan",
+          businessUnit: bu,
+        });
+        store.writeCollection("workflow-sessions", [pushed, ...sessions]);
+        return json({ session: pushed });
       }
       const id = url.searchParams.get("id") || "sample";
       if (req.method === "GET") {

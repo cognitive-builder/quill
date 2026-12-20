@@ -19,6 +19,7 @@ import { readDocx } from "../domain/docx.js";
 import { Settings, Brief, Project } from "./guidance.jsx";
 import Handoff from "./handoff.jsx";
 import GovernanceModal from "./governance.jsx";
+import IntakeModal from "./intake.jsx";
 import Rounds from "./rounds.jsx";
 import { Issue, Rules, Rename } from "./issues.jsx";
 
@@ -532,6 +533,8 @@ export default function Dialogs() {
       return <Handoff />;
     case "governance":
       return <GovernanceModal />;
+    case "intake":
+      return <IntakeModal />;
     case "rounds":
       return <Rounds />;
     case "rename":
