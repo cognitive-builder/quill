@@ -17,6 +17,24 @@ import { buildPreflightProof, composeCoverEmail } from "../domain/handoff.js";
 import { lookupPrecedent, PRECEDENT_LABEL } from "../domain/precedent.js";
 import { scoreDocumentRisk } from "../domain/risk.js";
 import {
+  matchVendorForDoc,
+  resolveEffectivePolicy,
+  seedBusinessUnits,
+  seedVendors,
+  validateBusinessUnit,
+  validateVendorProfile,
+} from "../domain/vendors.js";
+import { checkActivationGate, normalizeLifecycle, transitionLifecycle } from "../domain/lifecycle.js";
+import {
+  applyApprovalDecision,
+  buildApproverBoard,
+  evaluateApprovals,
+  mintEmailApprovalToken,
+  nudgeApprovalStep,
+  verifyEmailApprovalToken,
+} from "../domain/approvals.js";
+import { createWorkflowRuntime } from "./workflow-runtime.js";
+import {
   applyProjectSettings,
   PROJECT_LIMITS,
   publicProject,
@@ -109,6 +127,15 @@ export function createHandler(options) {
   const store = new Workspace(options);
   const clients = new Map();
   const env = options.env || process.env;
+  const workflowRuntime = createWorkflowRuntime({
+    kind: options.workflowRuntime || env.QUILL_WORKFLOW_RUNTIME || "local",
+    folder: store.folder,
+    ...(options.workflowOptions || {}),
+  });
+  const getBusinessUnits = () =>
+    store.readCollection("business-units", () => store.writeCollection("business-units", seedBusinessUnits()));
+  const getVendors = () =>
+    store.readCollection("vendors", () => store.writeCollection("vendors", seedVendors()));
   const provider = resolveProvider(env, options.ai?.provider);
   const rawTimeout = Number(env.QUILL_AI_TIMEOUT_MS);
   const timeoutMs =
@@ -225,6 +252,44 @@ export function createHandler(options) {
         await requestBody(req, 4096);
         return json(store.logout(req, res));
       }
+      // Zero-login HMAC-signed single-use email-link approval endpoint (authenticated solely by signed token)
+      if (post && route === "/api/approvals/email") {
+        const body = await requestBody(req, 16_384);
+        const token = typeof body.token === "string" ? body.token : "";
+        const decision = body.decision === "revision_requested" ? "revision_requested" : "approved";
+        const note = typeof body.note === "string" ? body.note : "";
+        // Decode claims first (signature verified below against workspace secret & stored digest)
+        const claims = verifyEmailApprovalToken(token, { secret: store.approvalSecret() });
+        check(store.has(claims.reviewId), "Document not found", 404);
+        const doc = store.load(claims.reviewId);
+        const step = (doc.approvals || []).find((s) => s.id === claims.stepId);
+        check(step, "Approval step not found.", 404);
+        verifyEmailApprovalToken(token, {
+          secret: store.approvalSecret(),
+          expectedDigest: step.emailTokenDigest,
+          used: Boolean(step.emailTokenUsed),
+        });
+        const nextApprovals = applyApprovalDecision(doc.approvals || [], {
+          stepId: step.id,
+          decision,
+          actor: claims.assignee || step.assignee || "Email Approver",
+          channel: "email_link",
+          note,
+        });
+        const updated = { ...doc, approvals: nextApprovals };
+        save(updated);
+        const remaining = nextApprovals.filter((s) => s.status === "pending" || s.status === "waiting_dependency").length;
+        const wfId = `approval-${doc.id}`;
+        if (workflowRuntime.getWorkflow(wfId)) {
+          await workflowRuntime.signalWorkflow(wfId, "approvalDecision", {
+            stepId: step.id,
+            decision,
+            channel: "email_link",
+            remainingOpen: remaining,
+          });
+        }
+        return json({ ok: true, reviewId: doc.id, stepId: step.id, decision, remainingOpen: remaining, approvals: nextApprovals });
+      }
       const actor = store.require(req);
       if (route === "/api/ai") {
         if (post) {
@@ -279,6 +344,46 @@ export function createHandler(options) {
         if (route === "/api/playbooks")
           return json(playbookList(saved).sort((a, b) => Number(b.starter) - Number(a.starter) || b.createdAt.localeCompare(a.createdAt)));
         return json(items.sort((a, b) => b.createdAt.localeCompare(a.createdAt)));
+      }
+      if (req.method === "GET" && route === "/api/business-units") {
+        return json(getBusinessUnits());
+      }
+      if (post && route === "/api/business-units") {
+        store.require(req, store.protectedMode);
+        const body = await requestBody(req, 32_768);
+        const bu = validateBusinessUnit(body);
+        const list = getBusinessUnits();
+        const idx = list.findIndex((x) => x.id === bu.id);
+        const next = idx >= 0 ? list.map((x, i) => (i === idx ? bu : x)) : [...list, bu];
+        store.writeCollection("business-units", next);
+        return json(bu);
+      }
+      if (req.method === "GET" && route === "/api/vendors") {
+        return json(getVendors());
+      }
+      if (post && route === "/api/vendors") {
+        const user = store.require(req);
+        store.authorize(user, "project");
+        const body = await requestBody(req, 65_536);
+        const vendor = validateVendorProfile(body);
+        const list = getVendors();
+        const idx = list.findIndex((x) => x.id === vendor.id);
+        const next = idx >= 0 ? list.map((x, i) => (i === idx ? vendor : x)) : [...list, vendor];
+        store.writeCollection("vendors", next);
+        return json(vendor);
+      }
+      if (req.method === "GET" && route === "/api/approvals/board") {
+        const docs = [...store.documents()];
+        return json({
+          columns: buildApproverBoard(docs),
+          runtime: workflowRuntime.info(),
+        });
+      }
+      if (req.method === "GET" && route === "/api/workflows/runtime") {
+        return json({
+          runtime: workflowRuntime.info(),
+          workflows: workflowRuntime.listWorkflows(),
+        });
       }
       const id = url.searchParams.get("id") || "sample";
       if (req.method === "GET") {
@@ -337,6 +442,48 @@ export function createHandler(options) {
               attachments: linked.attachments,
             }),
             scorecard: computePlaybookScorecard(doc, playbook),
+          });
+        }
+        if (route === "/api/lifecycle") {
+          const bus = getBusinessUnits();
+          const vendors = getVendors();
+          const bu = bus.find((b) => b.id === doc.businessUnitId) || null;
+          const vendor = matchVendorForDoc(doc, vendors);
+          const policy = resolveEffectivePolicy(undefined, bu);
+          const lifecycle = normalizeLifecycle(doc, policy);
+          const linked = loadLinkedProject(id);
+          const gate = checkActivationGate(doc, {
+            approvals: doc.approvals || [],
+            attachments: linked.attachments,
+            verifiedMetadata: Boolean(doc.lifecycle?.activationGate?.verifiedMetadata || (bu && vendor)),
+          });
+          return json({
+            lifecycle,
+            gate,
+            businessUnit: bu,
+            vendor,
+            policy,
+            dealVariables: doc.dealVariables || {},
+          });
+        }
+        if (route === "/api/approvals") {
+          const bus = getBusinessUnits();
+          const vendors = getVendors();
+          const bu = bus.find((b) => b.id === doc.businessUnitId) || null;
+          const vendor = matchVendorForDoc(doc, vendors);
+          const saved = [...store.documents()].flatMap((item) => item.policies || []);
+          const playbook = resolvePlaybook(doc.settings || {}, saved);
+          const steps = evaluateApprovals(doc, {
+            playbook,
+            businessUnit: bu,
+            vendor,
+            dealVariables: doc.dealVariables || {},
+            existingSteps: doc.approvals || [],
+          });
+          return json({
+            approvals: steps,
+            workflow: workflowRuntime.getWorkflow(`approval-${doc.id}`),
+            runtime: workflowRuntime.info(),
           });
         }
         if (route === "/api/version") {
@@ -553,6 +700,144 @@ export function createHandler(options) {
         }
         check(false, "Unknown project action.");
       }
+      if (post && route === "/api/lifecycle") {
+        const user = store.require(req);
+        store.authorize(user, "round");
+        check(store.has(id), "Document not found", 404);
+        const body = await requestBody(req, 65_536);
+        let doc = store.load(id);
+        const bus = getBusinessUnits();
+        const vendors = getVendors();
+        if (body.businessUnitId !== undefined) doc = { ...doc, businessUnitId: body.businessUnitId || null };
+        if (body.vendorId !== undefined) doc = { ...doc, vendorId: body.vendorId || null };
+        if (body.dealVariables && typeof body.dealVariables === "object") {
+          doc = { ...doc, dealVariables: { ...(doc.dealVariables || {}), ...body.dealVariables } };
+        }
+        const bu = bus.find((b) => b.id === doc.businessUnitId) || null;
+        const vendor = matchVendorForDoc(doc, vendors);
+        const policy = resolveEffectivePolicy(undefined, bu);
+        const linked = loadLinkedProject(id);
+        if (body.to || body.reversibleAction) {
+          const lifecycle = transitionLifecycle(doc, {
+            to: body.to,
+            reversibleAction: body.reversibleAction,
+            actor: user.name || body.author || "Alex Morgan",
+            role: user.role,
+            reason: body.reason || "",
+            policy,
+            approvals: doc.approvals || [],
+            attachments: linked.attachments,
+            verifiedMetadata: Boolean(body.verifiedMetadata || (bu && vendor)),
+            overrideGate: Boolean(body.overrideGate),
+          });
+          doc = { ...doc, lifecycle };
+          const wfId = `approval-${doc.id}`;
+          if (lifecycle.state === "approval") {
+            await workflowRuntime.startWorkflow("contract_approval_cycle", {
+              workflowId: wfId,
+              input: { reviewId: doc.id, title: doc.title, slaDueAt: lifecycle.slaDueAt },
+            });
+          } else if (body.reversibleAction === "cancel_approval" || body.reversibleAction === "revoke_signature") {
+            if (workflowRuntime.getWorkflow(wfId)) {
+              await workflowRuntime.signalWorkflow(wfId, body.reversibleAction === "cancel_approval" ? "cancelApproval" : "revokeSignature", {
+                actor: user.name || "reviewer",
+                reason: body.reason || body.reversibleAction,
+              });
+            }
+          }
+        }
+        save(doc);
+        store.log(user, `lifecycle · ${doc.lifecycle?.state || "metadata"}`, doc.id);
+        return json({
+          doc: view(doc),
+          lifecycle: normalizeLifecycle(doc, policy),
+          gate: checkActivationGate(doc, {
+            approvals: doc.approvals || [],
+            attachments: linked.attachments,
+            verifiedMetadata: Boolean(body.verifiedMetadata || (bu && vendor)),
+          }),
+          businessUnit: bu,
+          vendor,
+          policy,
+        });
+      }
+      if (post && route === "/api/approvals") {
+        const user = store.require(req);
+        store.authorize(user, "round");
+        check(store.has(id), "Document not found", 404);
+        const body = await requestBody(req, 65_536);
+        let doc = store.load(id);
+        const bus = getBusinessUnits();
+        const vendors = getVendors();
+        const bu = bus.find((b) => b.id === doc.businessUnitId) || null;
+        const vendor = matchVendorForDoc(doc, vendors);
+        const saved = [...store.documents()].flatMap((item) => item.policies || []);
+        const playbook = resolvePlaybook(doc.settings || {}, saved);
+        let steps = Array.isArray(doc.approvals) ? doc.approvals : [];
+        let emailLink = null;
+        const wfId = `approval-${doc.id}`;
+
+        if (body.type === "evaluate" || !body.type) {
+          steps = evaluateApprovals(doc, {
+            playbook,
+            businessUnit: bu,
+            vendor,
+            dealVariables: doc.dealVariables || {},
+            existingSteps: steps,
+          });
+          if (steps.some((s) => s.status === "pending")) {
+            await workflowRuntime.startWorkflow("contract_approval_cycle", {
+              workflowId: wfId,
+              input: { reviewId: doc.id, title: doc.title, slaDueAt: doc.lifecycle?.slaDueAt || null },
+            });
+          }
+        } else if (body.type === "decide") {
+          steps = applyApprovalDecision(steps, {
+            stepId: body.stepId,
+            decision: body.decision,
+            actor: user.name || body.author || "Approver",
+            channel: body.channel || "web",
+            note: body.note || "",
+          });
+          const remaining = steps.filter((s) => s.status === "pending" || s.status === "waiting_dependency").length;
+          if (workflowRuntime.getWorkflow(wfId)) {
+            await workflowRuntime.signalWorkflow(wfId, "approvalDecision", {
+              stepId: body.stepId,
+              decision: body.decision,
+              channel: body.channel || "web",
+              remainingOpen: remaining,
+            });
+          }
+        } else if (body.type === "nudge") {
+          steps = nudgeApprovalStep(steps, body.stepId);
+          if (workflowRuntime.getWorkflow(wfId)) {
+            await workflowRuntime.signalWorkflow(wfId, "nudgeApprover", { stepId: body.stepId });
+          }
+        } else if (body.type === "mintEmailToken") {
+          const idx = steps.findIndex((s) => s.id === body.stepId);
+          check(idx >= 0, "Approval step not found.", 404);
+          const minted = mintEmailApprovalToken({
+            reviewId: doc.id,
+            stepId: steps[idx].id,
+            assignee: steps[idx].assignee,
+            secret: store.approvalSecret(),
+          });
+          steps = steps.map((s, i) =>
+            i === idx ? { ...s, emailTokenDigest: minted.digest, emailTokenUsed: false } : s,
+          );
+          emailLink = minted;
+        } else {
+          check(false, "Unknown approval action.");
+        }
+        doc = { ...doc, approvals: steps };
+        save(doc);
+        store.log(user, `approvals:${body.type || "evaluate"}`, doc.id);
+        return json({
+          approvals: steps,
+          ...(emailLink && { emailLink }),
+          workflow: workflowRuntime.getWorkflow(wfId),
+        });
+      }
       if (post && route === "/api/cover-email") {
         const user = store.require(req);
         store.authorize(user, "round");
@@ -731,7 +1016,11 @@ export function createHandler(options) {
       return json({ error: e.status ? e.message : "Unable to process document." }, e.status || 400);
     }
   }
-  serve.dispose = () => clearInterval(maintenance);
+  serve.dispose = () => {
+    clearInterval(maintenance);
+    workflowRuntime.close?.();
+  };
+  serve.workflowRuntime = workflowRuntime;
   return serve;
 }
 

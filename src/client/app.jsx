@@ -585,6 +585,10 @@ function Header() {
           <FolderOpen />
           Matter project
         </button>
+        <button onClick={() => show({ type: "governance" })}>
+          <ShieldCheck />
+          Governance &amp; Approvals
+        </button>
         {role === "owner" && (
           <button onClick={() => show({ type: "rename" })}>
             <PenLine />

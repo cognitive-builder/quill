@@ -192,10 +192,37 @@ export class Workspace {
   *documents() {
     const pattern = this.protectedMode ? /^doc-([a-z0-9-]{1,60})\.enc$/ : /^([a-z0-9-]{1,60})\.json$/;
     for (const file of fs.readdirSync(this.folder)) {
-      if (/^(project-|attach-|ai\.)/.test(file)) continue;
+      if (/^(project-|attach-|col-|ai\.)/.test(file)) continue;
       const match = file.match(pattern);
       if (match) yield this.load(match[1]);
     }
+  }
+
+  collectionFile(name) {
+    check(typeof name === "string" && /^[a-z0-9-]{1,60}$/.test(name), "Invalid collection name.", 400);
+    return this.protectedMode ? `col-${name}.enc` : `col-${name}.json`;
+  }
+
+  readCollection(name, fallback) {
+    const file = this.collectionFile(name);
+    if (!fs.existsSync(path.join(this.folder, file))) {
+      return typeof fallback === "function" ? fallback() : structuredClone(fallback);
+    }
+    return this.read(file);
+  }
+
+  writeCollection(name, data) {
+    this.write(this.collectionFile(name), data);
+    return data;
+  }
+
+  approvalSecret() {
+    if (this.key) return this.key.toString("hex");
+    const rec = this.readCollection("hmac-secret", null);
+    if (rec?.secret) return rec.secret;
+    const secret = randomBytes(32).toString("hex");
+    this.writeCollection("hmac-secret", { secret });
+    return secret;
   }
 
   projectFile(id) {

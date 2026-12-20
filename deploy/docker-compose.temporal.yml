@@ -1,0 +1,14 @@
+# Quill CLM · Temporal Durable Execution Stack (Temporal Server + Web UI)
+# Usage:
+#   docker compose -f deploy/docker-compose.temporal.yml up -d
+#   npm install @temporalio/client @temporalio/worker @temporalio/workflow
+#   QUILL_WORKFLOW_RUNTIME=temporal TEMPORAL_ADDRESS=localhost:7233 node server.js
+#   Temporal Web UI: http://localhost:8080
+
+services:
+  temporal:
+    image: temporalio/temporal:latest
+    command: ["server", "start-dev", "--ip", "0.0.0.0", "--ui-ip", "0.0.0.0", "--ui-port", "8080"]
+    ports:
+      - "7233:7233"
+      - "8080:8080"
