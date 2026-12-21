@@ -1255,6 +1255,14 @@ async function checkDraftingCanvas(page) {
   await click(page, "Send");
   await visible(page.locator(".dcDiffBar"));
   await visible(page.getByRole("button", { name: /Accept all/ }));
+  await visible(page.getByRole("button", { name: /Reject all/ }));
+  assert.match(await page.locator(".dcAcceptAll").innerText(), /Ctrl\+Enter/);
+  assert.match(await page.locator(".dcRejectAll").innerText(), /Ctrl\+Backspace/);
+  assert.ok(await page.evaluate(() =>
+    [...document.querySelectorAll(".dcDiffBar button")].every((btn) => {
+      const box = btn.getBoundingClientRect();
+      return box.left >= 0 && box.right <= innerWidth && box.width > 0 && btn.scrollWidth <= btn.clientWidth + 1;
+    })), "Desktop diff controls and shortcuts must be fully visible");
   await page.getByLabel("Drafting copilot message").fill("/");
   await visible(page.getByRole("listbox", { name: "Contracts" }));
   await page.getByLabel("Drafting copilot message").fill("@");
@@ -1265,11 +1273,28 @@ async function checkDraftingCanvas(page) {
   await visible(page.locator(".dc"));
   await visible(page.getByText("Currently with Internal"));
   await page.getByRole("tab", { name: "Document" }).click();
+  assert.equal(await page.locator(".dcPaper").evaluate((paper) => paper.scrollTop), 0);
+  assert.ok(await page.evaluate(() => {
+    const paper = document.querySelector(".dcPaper");
+    const first = paper?.querySelector("h2, p");
+    if (!paper || !first) return false;
+    return first.getBoundingClientRect().top >= paper.getBoundingClientRect().top - 1;
+  }), "Phone document must not clip the opening paragraph");
   assert.ok(await page.evaluate(() =>
     [...document.querySelectorAll(".dc button")].filter((btn) => btn.offsetParent).every((btn) => {
       const box = btn.getBoundingClientRect();
       return box.width >= 44 && box.height >= 44;
     })), "Drafting canvas controls must be at least 44px on a phone");
+  assert.ok(await page.evaluate(() =>
+    [".dcReject", ".dcAcceptAll", ".dcRejectAll"].every((sel) => {
+      const box = document.querySelector(sel)?.getBoundingClientRect();
+      return box && box.left >= 0 && box.right <= innerWidth && box.top >= 0 && box.bottom <= innerHeight;
+    })), "Phone Reject, Accept all, and Reject all must be fully visible");
+  await page.getByRole("tab", { name: "Copilot" }).click();
+  assert.ok(await page.evaluate(() => {
+    const box = document.querySelector(".dcReject")?.getBoundingClientRect();
+    return box && box.left >= 0 && box.right <= innerWidth && box.bottom <= innerHeight;
+  }), "Phone copilot must keep Reject fully visible");
   await noOverflow(page);
   await page.setViewportSize({ width: 1440, height: 900 });
   await page.goto(`${origin}/?id=sample`);

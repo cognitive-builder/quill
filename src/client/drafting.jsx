@@ -113,10 +113,23 @@ export default function DraftingCanvas() {
   const aiOn = Boolean(meta?.ai?.enabled);
   const canEdit = role !== "viewer";
 
+  const seenDiff = useRef(null);
   useEffect(() => {
     if (!current) return;
     setSelected(current.clauseId);
-    document.getElementById(`draft-${current.clauseId}`)?.scrollIntoView({ block: "nearest" });
+    if (seenDiff.current == null) {
+      seenDiff.current = current.id;
+      return;
+    }
+    if (seenDiff.current === current.id) return;
+    seenDiff.current = current.id;
+    const paper = document.querySelector(".dcPaper");
+    const node = document.getElementById(`draft-${current.clauseId}`);
+    if (!paper || !node) return;
+    const paperBox = paper.getBoundingClientRect();
+    const nodeBox = node.getBoundingClientRect();
+    if (nodeBox.top < paperBox.top + 8) paper.scrollTop -= paperBox.top + 8 - nodeBox.top;
+    else if (nodeBox.bottom > paperBox.bottom - 8) paper.scrollTop += nodeBox.bottom - (paperBox.bottom - 8);
   }, [current?.id]);
   useEffect(() => {
     log.current?.lastElementChild?.scrollIntoView({ block: "nearest" });
@@ -477,27 +490,27 @@ export default function DraftingCanvas() {
 
       {changes.length > 0 && (
         <div className="dcDiffBar" role="toolbar" aria-label="Diff review">
-          <button type="button" aria-label="Previous diff" onClick={() => setCursor((value) => (value - 1 + changes.length) % changes.length)}>
+          <button type="button" className="dcPrev" aria-label="Previous diff" onClick={() => setCursor((value) => (value - 1 + changes.length) % changes.length)}>
             <ChevronLeft size={18} />
           </button>
           <span>
             Diff {Math.min(cursor, changes.length - 1) + 1} of {changes.length}
             {current ? ` · ${current.status}` : ""}
           </span>
-          <button type="button" aria-label="Next diff" onClick={() => setCursor((value) => (value + 1) % changes.length)}>
+          <button type="button" className="dcNext" aria-label="Next diff" onClick={() => setCursor((value) => (value + 1) % changes.length)}>
             <ChevronRight size={18} />
           </button>
-          <button type="button" className="primary" disabled={!canEdit || busy} onClick={() => current && applyPlan(current, "accept").catch((err) => toast(err.message))}>
+          <button type="button" className="primary dcAccept" disabled={!canEdit || busy} onClick={() => current && applyPlan(current, "accept").catch((err) => toast(err.message))}>
             Accept
           </button>
-          <button type="button" className="outline" disabled={!canEdit || busy} onClick={() => current && applyPlan(current, "reject").catch((err) => toast(err.message))}>
+          <button type="button" className="outline dcReject" disabled={!canEdit || busy} onClick={() => current && applyPlan(current, "reject").catch((err) => toast(err.message))}>
             Reject
           </button>
-          <button type="button" className="primary" disabled={!canEdit || busy} onClick={() => decideAll("accept")}>
-            Accept all <kbd>Ctrl ↵</kbd>
+          <button type="button" className="primary dcAcceptAll" disabled={!canEdit || busy} onClick={() => decideAll("accept")}>
+            Accept all <kbd>Ctrl+Enter</kbd>
           </button>
-          <button type="button" className="outline" disabled={!canEdit || busy} onClick={() => decideAll("reject")}>
-            Reject all <kbd>Ctrl ⌫</kbd>
+          <button type="button" className="outline dcRejectAll" disabled={!canEdit || busy} onClick={() => decideAll("reject")}>
+            Reject all <kbd>Ctrl+Backspace</kbd>
           </button>
         </div>
       )}

@@ -108,6 +108,12 @@
 }
 .dcDiffBar button {
   white-space: nowrap;
+  overflow: visible;
+  flex: 0 0 auto;
+}
+.dcDiffBar .dcAcceptAll,
+.dcDiffBar .dcRejectAll {
+  padding-inline: 14px;
 }
 .dcBody {
   display: grid;
@@ -230,6 +236,7 @@
   padding: 6px 8px;
   border-radius: 8px;
   cursor: pointer;
+  scroll-margin-top: 12px;
 }
 .dcPaper .selected {
   background: var(--wash);
@@ -267,7 +274,8 @@
   font: inherit;
   font-size: 12px;
   color: inherit;
-  opacity: 0.85;
+  opacity: 1;
+  margin-left: 4px;
 }
 .dcDiffBar .primary kbd {
   color: #fff;
@@ -301,11 +309,12 @@
     display: none;
   }
   .dcTop {
-    padding: 8px 12px;
+    padding: 4px 12px;
+    gap: 6px;
   }
   .dcChip {
-    min-height: 40px;
-    padding: 4px 8px;
+    min-height: 36px;
+    padding: 3px 8px;
   }
   .dcPaper {
     padding: 18px 16px 108px;
@@ -326,27 +335,52 @@
     width: 100%;
   }
   .dcDiffBar {
-    display: flex;
-    flex-wrap: nowrap;
-    justify-content: flex-start;
-    overflow-x: auto;
+    display: grid;
+    grid-template-columns: 44px minmax(0, 1fr) 44px 1fr 1fr;
+    justify-content: stretch;
+    overflow: visible;
     gap: 8px;
+    padding: 6px 12px;
   }
   .dcDiffBar span {
-    flex: 0 0 auto;
     white-space: nowrap;
     align-self: center;
+    text-align: center;
+    font-size: 12px;
   }
-  .dcDiffBar .primary,
-  .dcDiffBar .outline,
-  .dcDiffBar button {
-    width: auto;
-    flex: 0 0 auto;
+  .dcDiffBar .dcAccept,
+  .dcDiffBar .dcReject,
+  .dcDiffBar .dcAcceptAll,
+  .dcDiffBar .dcRejectAll {
+    width: 100%;
+    min-width: 0;
+    padding-inline: 8px;
+  }
+  .dcDiffBar .dcAcceptAll {
+    grid-column: 1 / 4;
+  }
+  .dcDiffBar .dcRejectAll {
+    grid-column: 4 / -1;
   }
   .dcCopilot,
   .dcDoc {
-    min-height: 220px;
+    min-height: 0;
+    overflow: hidden;
+  }
+  .dcCopilot {
     overflow: auto;
+    padding: 8px 12px;
+    gap: 8px;
+  }
+  .dcComposer textarea {
+    min-height: 56px;
+  }
+  .dcSwitch {
+    padding: 4px 12px 0;
+  }
+  .dcDocBar {
+    padding: 6px 12px;
+    gap: 8px;
   }
   .dcHint,
   .dcEmpty {
@@ -363,7 +397,7 @@
     grid-column: 1 / -1;
   }
   .dcPaper {
-    padding: 12px 12px 28px;
+    padding: 8px 12px 12px;
   }
   .dcChip {
     flex: 1 1 140px;
