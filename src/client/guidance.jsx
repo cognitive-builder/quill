@@ -144,6 +144,7 @@ function Policy({
   setDraft,
   books,
   setBooks,
+  aiOn,
 }) {
   const { doc, role, send } = useDesk();
   const [policies, setPolicies] = useState(doc.policies || []);
@@ -247,6 +248,9 @@ function Policy({
       const playbook = {
         name: name.trim(),
         kind: draft?.kind || active?.playbook?.kind || "custom",
+        paper: draft?.paper || active?.playbook?.paper || "third_party",
+        visibility: draft?.visibility || active?.playbook?.visibility || "shared",
+        sourceKind: draft?.sourceKind || active?.playbook?.sourceKind,
         rules: (draft?.rules || rules).map((rule, index) => ({
           ...rule,
           name: rule.name.trim() || `Rule ${index + 1}`,
@@ -271,21 +275,48 @@ function Policy({
       });
       setSaved(`Saved ${policy.name} · v${policy.version}`);
     });
+  const importFile = useRef(null);
+  const uploadPlaybook = async (file) => {
+    if (!/\.(txt|docx|json)$/i.test(file.name)) throw Error("Choose a TXT, DOCX, or JSON file.");
+    const txt = /\.(txt|json)$/i.test(file.name);
+    if (file.size > (txt ? 200000 : 20 * 1024 * 1024)) throw Error("Choose a smaller file.");
+    const payload = { name: file.name.replace(/\.(txt|docx|json)$/i, "") };
+    if (/\.json$/i.test(file.name)) payload.json = JSON.parse(await file.text());
+    else if (/\.txt$/i.test(file.name)) payload.text = await file.text();
+    else {
+      const parsed = await readDocx(await file.arrayBuffer(), file.name);
+      payload.text = parsed.clauses.map((c) => c.text).join("\n");
+      payload.clauses = parsed.clauses;
+      payload.comments = parsed.comments;
+    }
+    return payload;
+  };
+  const importPlaybook = async (event) => {
+    const input = event.target.files[0];
+    if (!input) return;
+    event.target.value = "";
+    await perform("Importing playbook", async () => {
+      const next = await response("/api/playbooks/import?id=" + encodeURIComponent(doc.id), {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify(await uploadPlaybook(input)),
+      });
+      setDraft({ ...next, draft: true });
+      setName(next.name || "Imported playbook");
+      setSaved("");
+    });
+  };
   const generate = async (event) => {
     const input = event.target.files[0];
     if (!input) return;
     event.target.value = "";
     await perform("Generating draft", async () => {
-      if (!/\.(txt|docx)$/i.test(input.name)) throw Error("Choose a TXT or DOCX file.");
-      const txt = /\.txt$/i.test(input.name);
-      if (input.size > (txt ? 200000 : 20 * 1024 * 1024)) throw Error("Choose a smaller file.");
-      const text = txt
-        ? await input.text()
-        : (await readDocx(await input.arrayBuffer(), input.name)).clauses.map((c) => c.text).join("\n");
+      if (!aiOn) throw Error("Turn on cited AI to generate a draft playbook.");
+      const payload = await uploadPlaybook(input);
       const next = await response("/api/playbooks/generate?id=" + encodeURIComponent(doc.id), {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ text, name: input.name.replace(/\.(txt|docx)$/i, "") }),
+        body: JSON.stringify({ text: payload.text || JSON.stringify(payload.json || {}), name: payload.name }),
       });
       setDraft({ ...next, draft: true });
       setName(next.name || "Generated playbook");
@@ -358,7 +389,11 @@ function Policy({
         {draft && (
           <div className="guideInset" role="status">
             <b>Unsaved draft</b>
-            <small> Generated or edited rules do not affect reviews until you save a playbook version.</small>
+            <small>
+              {" "}
+              {draft.sourceLabel ? `${draft.sourceLabel} · ` : ""}
+              Imported or edited rules do not affect reviews until you save a playbook version.
+            </small>
           </div>
         )}
         <label>
@@ -566,10 +601,16 @@ function Policy({
         )}
         {role === "owner" && (
           <div className="guideActions">
+            <input hidden type="file" accept=".txt,.docx,.json" ref={importFile} onChange={importPlaybook} />
             <input hidden type="file" accept=".txt,.docx" ref={file} onChange={generate} />
-            <button className="outline" disabled={busy} onClick={() => file.current.click()}>
-              Generate draft from TXT or DOCX
+            <button className="outline" disabled={busy} onClick={() => importFile.current.click()}>
+              Import playbook · TXT, DOCX, or JSON
             </button>
+            {aiOn && (
+              <button className="outline" disabled={busy} onClick={() => file.current.click()}>
+                Generate draft from TXT or DOCX
+              </button>
+            )}
             <button
               className="outline"
               disabled={busy}
@@ -1111,6 +1152,7 @@ export function Settings() {
               setDraft={setDraft}
               books={books}
               setBooks={setBooks}
+              aiOn={ai.enabled}
               onSave={(next) => {
                 // Saving a policy increments the revision without editing text.
                 if (valid && next.revision === doc.revision + 1)

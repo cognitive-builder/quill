@@ -42,7 +42,7 @@ import Portfolio from "./portfolio.jsx";
 import Operations from "./operations.jsx";
 import Governance from "./governance.jsx";
 import Intake from "./intake.jsx";
-import { approverLabel, LADDER_RUNGS } from "../domain/playbook.js";
+import { Playbooks } from "./playbook-library.jsx";
 
 const groups = [
   [
@@ -482,101 +482,6 @@ function Home() {
         </Section>
       </div>
     </>
-  );
-}
-
-function Playbooks() {
-  const { route, doc, show, navigate, setPlaybookDraft, lastReviewId } = useDesk();
-  const deskId = reviewMatter(route, lastReviewId);
-  const [data, waiting] = useResources("/api/playbooks");
-  if (!data) return waiting;
-  const [books] = data;
-  const book = books.find((b) => b.id === (route.book || doc.settings.playbookId)) || books[0];
-  return (
-    <div className="wsBooks">
-      <section className="wsCard">
-        {books.map((b) => (
-          <button
-            key={b.id}
-            className="wsRow"
-            aria-pressed={b === book}
-            onClick={() => navigate("playbooks", { book: b.id })}
-          >
-            <BookOpen />
-            <span className="wsText">
-              <b>{b.name}</b>
-              <small>
-                v{b.version} · {b.playbook.rules.length} rules
-              </small>
-            </span>
-            <ChevronRight />
-          </button>
-        ))}
-      </section>
-      <section className="wsCard">
-        <div className="wsCardHead">
-          <h2>{book.name}</h2>
-          <button
-            onClick={() => {
-              setPlaybookDraft(null);
-              navigate("review", deskId ? { id: deskId } : {});
-              show({ type: "settings", book });
-            }}
-          >
-            Use in Review Desk <ArrowRight />
-          </button>
-        </div>
-        <p className="wsEmpty">{deskId && doc.id === deskId ? `Current contract: ${doc.title}` : "Choose a contract in Review Desk to apply this playbook."}</p>
-        {book.playbook.rules.map((rule) => {
-          const history = book.history?.rules?.[rule.id];
-          return (
-            <details className="wsRule" key={rule.id}>
-              <summary>
-                {rule.name}
-                <small>{rule.priority}</small>
-              </summary>
-              <p>{rule.instruction}</p>
-              <ol className="wsLadder" aria-label={`${rule.name} fallback ladder`}>
-                {LADDER_RUNGS.map((key) => {
-                  const rung = rule.ladder?.[key];
-                  if (!rung) return null;
-                  return (
-                    <li key={key} className={`wsRung wsRung-${key}`}>
-                      <b>{rung.label}</b>
-                      <span>{rung.guidance}</span>
-                      {rung.modelWording ? <small>Approved wording: {rung.modelWording}</small> : null}
-                      <small>
-                        Approver: {approverLabel(rung.approverRole, rung.approverName)}
-                      </small>
-                      {rung.extraApprover && (
-                        <small>
-                          Extra approver: {approverLabel(rung.extraApprover.approverRole)} · {rung.extraApprover.reason}
-                        </small>
-                      )}
-                    </li>
-                  );
-                })}
-              </ol>
-              {(rule.conditionalApprovers || []).length > 0 && (
-                <ul className="wsApprovers">
-                  {rule.conditionalApprovers.map((item) => (
-                    <li key={`${item.approverRole}:${item.when}`}>
-                      Extra approver: {approverLabel(item.approverRole)} · {item.reason}
-                    </li>
-                  ))}
-                </ul>
-              )}
-              <p className="wsHistory">
-                {history?.hasHistory
-                  ? `Off standard in ${history.offStandard} of ${history.papersReviewed} papers (${history.offStandardPct}%). Last ${book.history.windowDays} days: Standard ${history.landing90.standard} · Fallback 1 ${history.landing90.fallback_1} · Fallback 2 ${history.landing90.fallback_2} · Walk-away ${history.landing90.walk_away}. Open papers with this issue: ${history.openPapers}.`
-                  : "No workspace history yet."}
-              </p>
-              {rule.escalation && <small>{rule.escalation}</small>}
-            </details>
-          );
-        })}
-      </section>
-    </div>
   );
 }
 
