@@ -27,11 +27,17 @@ Use **Workspace access** in the document menu or select the role badge. Under **
 
 | Role     | Access                                                                                                                                         |
 | -------- | ---------------------------------------------------------------------------------------------------------------------------------------------- |
-| Viewer   | Read accessible matters, internal threads, versions and saved policies. No document writes.                                                 |
-| Reviewer | Also review, edit and decide document changes, sync Word, import, create samples, manage rounds and act on assigned work. |
-| Owner    | Also approve escalated edits, assign work, save policies, rename matters and manage accounts, retention, activity, cited AI, and workspace policy toggles. |
+| Viewer   | Read accessible matters, internal threads, versions, shared playbooks, and matrices that include the viewer. No document writes. |
+| Reviewer | Also review, edit and decide document changes, sync Word, import, create samples, manage rounds, create matrices, and act on assigned work. |
+| Owner    | Also approve escalated edits, assign work, save playbooks, set private or shared access, rename matters, and manage accounts, retention, activity, matter grants, cited AI, and workspace policy toggles. |
 
-Everyone is internal to this workspace. “Private” means internal to the matter, not hidden from other workspace accounts. Internal notes are not meant for export. Read access does not prevent copying. Imported files and Word can supply their own revision or comment labels; these are not verified identities. Live workspace actions and presence use the signed-in account.
+Everyone is internal to this workspace. Matter restrictions, private playbooks, and private matrices hide records from other accounts. Internal notes are not meant for a counterparty copy. Read access does not prevent copying. Imported files and Word can supply their own revision or comment labels; these are not verified identities. Live workspace actions and presence use the signed-in account.
+
+**Playbooks.** Starter templates stay shared. A saved playbook is shared with the workspace unless an owner marks it private. A private playbook is visible to its saving account, recorded by username, and to workspace owners. Display names are not identities. A matter that already applied a playbook keeps that snapshot for review. Changing visibility does not invent an author for an older record that has no username.
+
+**Matrices.** A matrix is workspace-wide, private to its creator and owners, or shared with named accounts. Sharing lists only accounts that exist in this workspace. A matrix that includes a restricted matter stays hidden from anyone who cannot open every member.
+
+**Internal exports.** Internal DOCX copies, playbook JSON and DOCX, matrix CSV and XLSX, portfolio CSV, and provenance JSON, PDF, and Markdown include the privilege header: “PRIVILEGED AND CONFIDENTIAL — Attorney-client communication and attorney work product. Internal use only. Do not forward.” Counterparty redlines do not. The header is a label on the file, not a legal determination.
 
 In **Administration**, an owner can restrict a matter to owners and selected accounts. Restrictions do not grant editing rights. Existing and newly created matters start shared; the starter sample always remains shared. Restricting a matter retires outstanding email approval links and requires signed-in decisions. Re-sharing does not revive the old links. When a project, family or matrix spans restricted contracts, a user missing access to any member cannot view the mixed record. Workspace-wide memory, runtime, provenance, webhook and MCP views are unavailable to accounts with a partial view. Already displayed or exported material cannot be recalled.
 

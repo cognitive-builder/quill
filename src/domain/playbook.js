@@ -750,6 +750,26 @@ export function previewReview(doc, settings = {}, ruleId) {
   return [...regex, ...authored.filter(inScope)];
 }
 
+export function playbookVisibility(book) {
+  return (book?.playbook?.visibility || book?.visibility) === "private" ? "private" : "shared";
+}
+
+export function playbookAuthorUsername(book) {
+  const username = book?.authorUsername || book?.playbook?.authorUsername;
+  return typeof username === "string" && username.trim() ? username.trim() : null;
+}
+
+// Demo mode has no account identity. Protected private playbooks stay with the
+// recorded author username and workspace owners. Display names are not identities.
+export function playbookVisibleTo(book, actor) {
+  if (!actor?.protectedMode) return true;
+  if (book?.starter) return true;
+  if (playbookVisibility(book) !== "private") return true;
+  if (actor.role === "owner") return true;
+  const username = actor.username;
+  return Boolean(username && playbookAuthorUsername(book) === username);
+}
+
 export function resolvePlaybook(settings = {}, saved = []) {
   const id = settings.playbookId;
   const released = saved.find((item) => item.id === (id || "starter:msa") && item.playbook);
@@ -761,6 +781,11 @@ export function resolvePlaybook(settings = {}, saved = []) {
   if (starter) return starter;
   const match = saved.find((item) => item.id === id);
   if (match?.playbook) return validatePlaybook({ ...match.playbook, id: match.id, name: match.name, version: match.version });
+  // A matter that already applied a playbook keeps that snapshot even when the
+  // catalog entry is private to another account.
+  if (settings.playbook?.rules && (!id || settings.playbook.id === id || settings.playbookId === id)) {
+    return validatePlaybook({ ...settings.playbook, id: settings.playbook.id || id, name: settings.playbook.name });
+  }
   fail("Save this playbook before running it.");
 }
 
@@ -794,6 +819,7 @@ export function playbookList(saved = []) {
         starter: false,
         paper: playbook.paper || "third_party",
         visibility: playbook.visibility || "shared",
+        authorUsername: item.authorUsername || playbook.authorUsername || null,
       };
     });
   return [...starters, ...custom];

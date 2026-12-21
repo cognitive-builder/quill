@@ -105,6 +105,9 @@ export function ProvenanceLog({ doc, reveal }) {
               <Download size={14} /> Export PDF
             </a>
           </div>
+          <p className="provenancePrivilege" role="note">
+            Internal provenance exports carry a privilege header.
+          </p>
         </div>
       )}
     </section>

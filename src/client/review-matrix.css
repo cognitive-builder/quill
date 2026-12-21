@@ -68,6 +68,27 @@
   display: flex;
   gap: 8px;
   align-items: center;
+  min-height: 44px;
+}
+.mxShareList input[type="checkbox"] {
+  width: 20px;
+  height: 20px;
+}
+.mxWrap .clmInlineRow button,
+.mxWrap .clmInlineRow input,
+.mxWrap .clmInlineRow select,
+.mxWrap .clmInlineRow .btn,
+.mxActions button,
+.mxPopoverHead button {
+  min-height: 44px;
+}
+.mxPrivilege,
+.wsPrivilege {
+  margin: 8px 0 0;
+  color: #7a4207;
+  font-size: 12px;
+  line-height: 1.45;
+  overflow-wrap: anywhere;
 }
 .mxScrim {
   position: fixed;
@@ -125,6 +146,7 @@
     min-width: 0;
   }
   .mxCell {
-    padding: 4px 0;
+    min-height: 44px;
+    padding: 8px 4px;
   }
 }

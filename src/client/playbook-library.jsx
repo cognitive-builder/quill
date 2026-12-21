@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState } from "react";
 import { ArrowRight, BookOpen, ChevronRight, Download, FileUp } from "lucide-react";
 import { response, useDesk } from "./ui.jsx";
+import { PRIVILEGE_HEADER } from "../domain/privilege.js";
 import { reviewMatter } from "./navigation.js";
 import { defaults } from "../domain/review.js";
 import { approverLabel, LADDER_RUNGS } from "../domain/playbook.js";
@@ -66,6 +67,7 @@ export function PlaybookBadges({ book }) {
       <span className="wsBadge">{book.paperLabel || PAPER_LABELS[book.paper] || PAPER_LABELS.third_party}</span>
       <span className="wsBadge">{book.kindLabel || KIND_LABELS[book.kind] || "Custom"}</span>
       <span className="wsBadge">{book.owner || book.author || "Workspace"}</span>
+      <span className="wsBadge">{(book.visibility || book.playbook?.visibility) === "private" ? "Private" : "Shared"}</span>
       <span className="wsBadge">Approved {approvedLabel(book)}</span>
       {book.sourceKind && book.sourceKind !== "authored" ? (
         <span className="wsBadge">{SOURCE_KIND_LABELS[book.sourceKind] || book.sourceKind}</span>
@@ -75,7 +77,7 @@ export function PlaybookBadges({ book }) {
 }
 
 export function Playbooks() {
-  const { route, doc, show, navigate, setPlaybookDraft, lastReviewId, role, name } = useDesk();
+  const { route, doc, show, navigate, setPlaybookDraft, lastReviewId, role, name, username } = useDesk();
   const deskId = reviewMatter(route, lastReviewId);
   const file = useRef(null);
   const [scope, setScope] = useState("all");
@@ -108,8 +110,13 @@ export function Playbooks() {
       <p role="status">Loading workspace…</p>
     );
   }
-  const visible = books.filter((book) => playbookVisibleInScope(book, scope, name));
-  const book = visible.find((item) => item.id === (route.book || doc.settings.playbookId)) || visible[0] || books[0];
+  const visible = books.filter((book) => playbookVisibleInScope(book, scope, name, username));
+  const starters = books.filter((item) => item.starter);
+  const book =
+    visible.find((item) => item.id === (route.book || doc.settings.playbookId)) ||
+    (scope === "private" ? starters.find((item) => item.id === route.book) : null) ||
+    visible[0] ||
+    null;
   const importFile = async (event) => {
     const input = event.target.files[0];
     if (!input) return;
@@ -286,6 +293,31 @@ export function Playbooks() {
             </button>
           ))}
           {!visible.length && <p className="wsEmpty">No playbooks in this library view.</p>}
+          {scope === "private" && (
+            <div className="wsStarterKeep" aria-label="Starter templates">
+              <b>Starter templates</b>
+              <p className="wsEmpty">Starter templates stay shared.</p>
+              {starters.map((item) => (
+                <button
+                  key={item.id}
+                  className="wsRow"
+                  aria-pressed={item === book}
+                  onClick={() => navigate("playbooks", { book: item.id })}
+                >
+                  <BookOpen />
+                  <span className="wsText">
+                    <b>{item.name}</b>
+                    <small>
+                      v{item.version} · {item.playbook.rules.length} rules
+                    </small>
+                    <PlaybookBadges book={item} />
+                  </span>
+                  <ChevronRight />
+                </button>
+              ))}
+              {!starters.length && <p className="wsEmpty">No starter templates in this workspace.</p>}
+            </div>
+          )}
         </section>
         {book && (
           <section className="wsCard">
@@ -310,6 +342,38 @@ export function Playbooks() {
                 <Download /> Export DOCX
               </button>
             </div>
+            <p className="wsPrivilege" role="note">
+              {PRIVILEGE_HEADER}
+            </p>
+            {role === "owner" && !book.starter && (
+              <label className="wsVisibility">
+                Library
+                <select
+                  aria-label="Saved playbook visibility"
+                  value={book.visibility || "shared"}
+                  disabled={!!busy}
+                  onChange={async (event) => {
+                    setBusy("Updating playbook access");
+                    setError("");
+                    try {
+                      await response("/api/playbooks", {
+                        method: "POST",
+                        headers: { "Content-Type": "application/json" },
+                        body: JSON.stringify({ id: book.id, visibility: event.target.value }),
+                      });
+                      await load();
+                    } catch (err) {
+                      setError(err.message);
+                    } finally {
+                      setBusy("");
+                    }
+                  }}
+                >
+                  <option value="shared">Shared</option>
+                  <option value="private">Private</option>
+                </select>
+              </label>
+            )}
             <p className="wsEmpty">
               {deskId && doc.id === deskId ? `Current contract: ${doc.title}` : "Choose a contract in Review Desk to apply this playbook."}
             </p>

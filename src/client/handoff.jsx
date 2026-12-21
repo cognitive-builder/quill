@@ -3,6 +3,7 @@ import { Download, FileWarning, ShieldCheck } from "lucide-react";
 import { Choice, Modal, response, useDesk } from "./ui.jsx";
 import { exportWarnings } from "../domain/docx.js";
 import { composeCoverEmail, coverEmailClipboard, prepareHandoff } from "../domain/handoff.js";
+import { PRIVILEGE_HEADER } from "../domain/privilege.js";
 import "./handoff.css";
 
 const formats = {
@@ -308,6 +309,7 @@ function ReviewCopy() {
             (internal ? (
               <div className="ho-private">
                 <b>For internal review only</b>
+                <small className="ho-privilege">{PRIVILEGE_HEADER}</small>
                 <label className="row">
                   <input
                     type="checkbox"
@@ -403,7 +405,10 @@ function ReviewCopy() {
       )}
       <div className="line ho-release">
         {internal ? (
-          <b>Internal copy · Do not forward</b>
+          <>
+            <b>Internal copy · Do not forward</b>
+            <small className="ho-privilege">{PRIVILEGE_HEADER}</small>
+          </>
         ) : (
           <div className="row">
             <label className="row">

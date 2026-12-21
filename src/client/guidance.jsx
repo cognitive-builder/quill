@@ -679,9 +679,20 @@ function Policy({
                 onChange={(e) => setName(e.target.value)}
               />
               <small>
-                Shares rules and settings workspace-wide. Names, selection and attachments stay with this
-                document. Reuse a name to append a version.
+                Shared playbooks are visible to the workspace. Private playbooks stay with the saving owner.
+                Names, selection and attachments stay with this document. Reuse a name to append a version.
               </small>
+            </label>
+            <label>
+              Library
+              <select
+                aria-label="Playbook visibility"
+                value={draft?.visibility || active?.playbook?.visibility || "shared"}
+                onChange={(e) => editDraft({ ...(draft || active?.playbook || {}), visibility: e.target.value })}
+              >
+                <option value="shared">Shared</option>
+                <option value="private">Private</option>
+              </select>
             </label>
             <button className="outline" disabled={!name.trim() || busy} onClick={save}>
               Save playbook version

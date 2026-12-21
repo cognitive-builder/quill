@@ -301,7 +301,7 @@ export async function handleV1Api({
   aiEnabled = false,
 }) {
   const playbookFor = (doc) =>
-    (typeof resolvePlaybookFor === "function" ? resolvePlaybookFor(doc) : null) ||
+    (typeof resolvePlaybookFor === "function" ? resolvePlaybookFor(doc, actor) : null) ||
     doc.settings?.playbook ||
     starterMsa();
 

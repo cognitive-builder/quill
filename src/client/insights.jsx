@@ -7,6 +7,7 @@ import {
   ShieldAlert, SlidersHorizontal, Upload, X,
 } from "lucide-react";
 import { useDesk } from "./ui.jsx";
+import { csvWithPrivilege } from "../domain/privilege.js";
 import { taskRoute } from "./navigation.js";
 import {
   assignedTo, bands, focusLabels, label, matches, matchesApproval, matchesRenewal,
@@ -434,7 +435,7 @@ function exportCsv(docs) {
     const text = String(value ?? "").replaceAll('"', '""');
     return `"${/^\s*[=+\-@]/.test(text) ? "'" : ""}${text}"`;
   }
-  const csv = cells.map((row) => row.map(quote).join(",")).join("\r\n");
+  const csv = csvWithPrivilege(cells.map((row) => row.map(quote).join(",")).join("\r\n"));
   const link = document.createElement("a");
   link.href = URL.createObjectURL(new Blob(["\uFEFF", csv], { type: "text/csv;charset=utf-8" }));
   link.download = "quill-contracts.csv";

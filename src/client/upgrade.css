@@ -1038,6 +1038,13 @@
   display: inline-flex;
   align-items: center;
   gap: 6px;
+  min-height: 44px;
+}
+.provenancePrivilege {
+  margin: 8px 0 0;
+  color: #7a4207;
+  font-size: 12px;
+  overflow-wrap: anywhere;
 }
 .firstPassTrace {
   margin: 0 0 10px;

@@ -6,6 +6,7 @@
 // metadata so existing chain verification stays intact.
 
 import { createHash, randomUUID } from "node:crypto";
+import { privilegeBanner, privilegeMeta } from "./privilege.js";
 
 export const GENESIS_HASH = "0".repeat(64);
 
@@ -341,6 +342,8 @@ export function exportProvenanceMarkdown(ledger, { docId = null } = {}) {
   const verification = verifyProvenanceChain(ledger);
   const entries = matterEntries(ledger, docId);
   const lines = [
+    privilegeBanner(),
+    "",
     `# Quill Provenance Audit Ledger${docId ? ` — ${docId}` : ""}`,
     "",
     `- Chain integrity: **${verification.valid ? "VERIFIED" : "TAMPERED"}** (${verification.checkedCount}/${verification.totalCount} entries checked)`,
@@ -363,6 +366,7 @@ export function exportProvenanceJson(ledger, { docId = null, exportedAt = new Da
   return {
     format: "quill-provenance-audit",
     version: 1,
+    privilege: privilegeMeta(),
     exportedAt,
     purpose: "SOC 2, SOX, and legal discovery audit trail",
     docId: docId || null,
@@ -403,6 +407,7 @@ function wrapPdfLine(text, width = 92) {
 export function exportProvenancePdf(ledger, { docId = null, exportedAt = new Date().toISOString() } = {}) {
   const bundle = exportProvenanceJson(ledger, { docId, exportedAt });
   const lines = [
+    privilegeBanner(),
     "Quill governed AI provenance audit",
     bundle.label,
     `Matter: ${bundle.docId || "workspace"}`,

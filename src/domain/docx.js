@@ -1,6 +1,7 @@
 import JSZip from "jszip";
 import { DOMParser } from "@xmldom/xmldom";
 import { diffWords, diffWordsWithSpace } from "diff";
+import { PRIVILEGE_HEADER } from "./privilege.js";
 
 const W = "http://schemas.openxmlformats.org/wordprocessingml/2006/main";
 const STRICT = "http://purl.oclc.org/ooxml/wordprocessingml/main";
@@ -411,12 +412,19 @@ export async function readDocx(arrayBuffer, filename = "") {
   const stories = part.names.filter((n) => /^word\/(header|footer).*\.xml$/i.test(n));
   const section = child(body, "sectPr");
   const quillFooter =
-    stories.length === 1 &&
-    stories[0] === "word/footer1.xml" &&
-    (await part(stories[0], true)) === XML + footerXml;
+    stories.includes("word/footer1.xml") && (await part("word/footer1.xml", true)) === XML + footerXml;
+  const quillHeader =
+    stories.includes("word/header1.xml") && (await part("word/header1.xml", true)) === XML + privilegeHeaderXml;
+  const quillStories =
+    (stories.length === 1 && stories[0] === "word/footer1.xml" && quillFooter) ||
+    (stories.length === 2 &&
+      stories.includes("word/footer1.xml") &&
+      stories.includes("word/header1.xml") &&
+      quillFooter &&
+      quillHeader);
   if (
-    child(section, "headerReference") ||
-    ((stories.length || child(section, "footerReference")) && !quillFooter)
+    (child(section, "headerReference") && !quillHeader) ||
+    ((stories.length || child(section, "footerReference")) && !quillStories)
   ) {
     warnings.add("Headers or footers require the original file in Word.");
   }
@@ -619,6 +627,12 @@ const footerXml = `<w:ftr xmlns:w="${W}"><w:p><w:pPr>
   <w:fldSimple w:instr="PAGE"><w:r><w:rPr><w:sz w:val="18"/></w:rPr><w:t>1</w:t></w:r></w:fldSimple>
 </w:p></w:ftr>`;
 
+const privilegeHeaderXml = `<w:hdr xmlns:w="${W}"><w:p><w:pPr>
+  <w:pBdr><w:bottom w:val="single" w:sz="4" w:space="8" w:color="CED8D4"/></w:pBdr>
+  <w:spacing w:after="0"/></w:pPr>
+  <w:r><w:rPr><w:b/><w:color w:val="193E38"/><w:sz w:val="16"/></w:rPr><w:t>${esc(PRIVILEGE_HEADER)}</w:t></w:r>
+</w:p></w:hdr>`;
+
 export function exportWarnings(doc) {
   if (doc.warnings?.length) return doc.warnings;
   if (doc.changes?.some((change) => change.nativeOnly) || doc.clauses?.some((clause) => clause.nativeOnly))
@@ -749,12 +763,15 @@ export function packageParts(title, redline, body, comments, extended, internal)
     "word/document.xml",
     mime + "document.main",
     `<w:document xmlns:w="${W}" xmlns:r="${REL}"><w:body>${body}
-    <w:sectPr>${internal ? '<w:footerReference w:type="default" r:id="footer1"/>' : ""}<w:pgSz w:w="12240" w:h="15840"/>
+    <w:sectPr>${internal ? '<w:headerReference w:type="default" r:id="header1"/><w:footerReference w:type="default" r:id="footer1"/>' : ""}<w:pgSz w:w="12240" w:h="15840"/>
     <w:pgMar w:top="1440" w:right="1620" w:bottom="1440" w:left="1620" w:header="720" w:footer="720" w:gutter="0"/></w:sectPr>
     </w:body></w:document>`,
   );
   wordPart("styles", mime + "styles", stylesXml);
-  if (internal) wordPart("footer1", mime + "footer", footerXml, `${REL}/footer`);
+  if (internal) {
+    wordPart("header1", mime + "header", privilegeHeaderXml, `${REL}/header`);
+    wordPart("footer1", mime + "footer", footerXml, `${REL}/footer`);
+  }
   // Use modern Word layout/feature mode (including replies and resolved threads).
   wordPart(
     "settings",
