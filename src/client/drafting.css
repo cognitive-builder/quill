@@ -1,0 +1,405 @@
+.dc {
+  display: flex;
+  flex-direction: column;
+  height: 100%;
+  min-height: 0;
+  background: #f6f7fb;
+  color: var(--text);
+}
+.dcTop,
+.dcDocBar,
+.dcCopilotHead,
+.dcQuick,
+.dcEditActions,
+.dcDiffBar,
+.dcSwitch,
+.dcChips,
+.dcTitle {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+}
+.dcTop {
+  flex-wrap: wrap;
+  padding: 12px 16px;
+  background: #fff;
+  border-bottom: 1px solid var(--line);
+}
+.dcTitle {
+  min-width: 0;
+  margin-right: auto;
+}
+.dcTitle > div {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+}
+.dcTitle b,
+.dcTitle small {
+  display: block;
+}
+.dcTitle b,
+.dcChip b,
+.dcTurn p,
+.dcPaper p,
+.dcPaper h2 {
+  overflow-wrap: anywhere;
+}
+.dcTitle small,
+.dcCopilotHead small,
+.dcHint,
+.dcEmpty,
+.dcTurn small,
+.dcChip small {
+  color: var(--muted);
+}
+.dcChips {
+  flex-wrap: wrap;
+}
+.dcLifecycle {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 6px;
+  min-width: 0;
+}
+.dc .lifecyclePill,
+.dc .dcWith {
+  min-height: 44px;
+  display: inline-flex;
+  align-items: center;
+}
+.dcChip {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  min-height: 44px;
+  padding: 6px 10px;
+  border: 1px solid var(--line);
+  border-radius: 10px;
+  background: var(--wash);
+}
+.dcChip small {
+  font-size: 11px;
+  letter-spacing: 0.02em;
+  text-transform: uppercase;
+}
+.dcChip b {
+  font-size: 13px;
+  font-weight: 600;
+}
+.dcSwitch {
+  display: none;
+  padding: 8px 12px 0;
+}
+.dcSwitch button,
+.dcQuick button,
+.dcDocBar button,
+.dcDiffBar button,
+.dcTop button,
+.dcMentions button,
+.dcAskFloat button,
+.dcComposer button,
+.dcEditActions button {
+  min-height: 44px;
+  min-width: 44px;
+  padding: 8px 12px;
+  border-radius: 8px;
+}
+.dcDiffBar button {
+  white-space: nowrap;
+  overflow: visible;
+  flex: 0 0 auto;
+}
+.dcDiffBar .dcAcceptAll,
+.dcDiffBar .dcRejectAll {
+  padding-inline: 14px;
+}
+.dcBody {
+  display: grid;
+  grid-template-columns: minmax(280px, 34%) minmax(0, 1fr);
+  min-height: 0;
+  flex: 1;
+}
+.dcCopilot,
+.dcDoc {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+  min-height: 0;
+  overflow: hidden;
+  background: #fff;
+}
+.dcCopilot {
+  border-right: 1px solid var(--line);
+  padding: 14px;
+  gap: 10px;
+}
+.dcHint,
+.dcEmpty {
+  margin: 0;
+  line-height: 1.45;
+}
+.dcTurns {
+  flex: 1;
+  overflow: auto;
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+.dcTurn {
+  padding: 10px 12px;
+  border-radius: 10px;
+  background: var(--hover);
+}
+.dcTurn.counsel {
+  background: var(--wash);
+}
+.dcTurn p,
+.dcTurn blockquote {
+  margin: 6px 0 0;
+  white-space: pre-wrap;
+}
+.dcTurn blockquote {
+  padding-left: 10px;
+  border-left: 3px solid var(--blue);
+  font-family: var(--serif);
+}
+.dcQuick {
+  flex-wrap: wrap;
+}
+.dcQuick button,
+.dcDocBar .outline,
+.dcDiffBar .outline {
+  border: 1px solid var(--line);
+  background: #fff;
+}
+.dcComposer {
+  position: sticky;
+  bottom: 0;
+  display: grid;
+  gap: 8px;
+  background: #fff;
+  padding-top: 4px;
+}
+.dcComposer textarea,
+.dcEdit textarea {
+  width: 100%;
+  resize: vertical;
+  min-height: 72px;
+  padding: 10px;
+  border: 1px solid var(--line);
+  border-radius: 8px;
+}
+.dcMentions {
+  position: absolute;
+  left: 0;
+  right: 0;
+  bottom: calc(100% + 6px);
+  margin: 0;
+  padding: 6px;
+  list-style: none;
+  background: #fff;
+  border: 1px solid var(--line);
+  border-radius: 10px;
+  box-shadow: 0 8px 24px #17203614;
+  max-height: 220px;
+  overflow: auto;
+  z-index: 3;
+}
+.dcMentions button {
+  width: 100%;
+  display: flex;
+  justify-content: space-between;
+  gap: 8px;
+  text-align: left;
+}
+.dcDocBar {
+  flex-wrap: wrap;
+  padding: 10px 14px;
+  border-bottom: 1px solid var(--line);
+}
+.dcPaper {
+  flex: 1;
+  overflow: auto;
+  padding: 28px 32px 96px;
+  font-family: var(--serif);
+  font-size: 17px;
+  line-height: 1.65;
+}
+.dcPaper h2 {
+  font-size: 18px;
+  margin: 18px 0 8px;
+}
+.dcPaper p,
+.dcPaper h2 {
+  padding: 6px 8px;
+  border-radius: 8px;
+  cursor: pointer;
+  scroll-margin-top: 12px;
+}
+.dcPaper .selected {
+  background: var(--wash);
+  outline: 2px solid #c9d6fb;
+}
+.dcPaper .diff {
+  background: #fff8e8;
+}
+.dcEdit,
+.dcAskFloat {
+  margin: 0 14px 14px;
+  padding: 12px;
+  border: 1px solid var(--line);
+  border-radius: 10px;
+  background: #fff;
+}
+.dcAskFloat {
+  position: sticky;
+  bottom: 12px;
+  display: flex;
+  justify-content: flex-end;
+  gap: 8px;
+}
+.dcDiffBar {
+  position: sticky;
+  bottom: 0;
+  flex-wrap: wrap;
+  justify-content: center;
+  padding: 10px 12px;
+  background: #fff;
+  border-top: 1px solid var(--line);
+  box-shadow: 0 -8px 20px #17203610;
+}
+.dcDiffBar kbd {
+  font: inherit;
+  font-size: 12px;
+  color: inherit;
+  opacity: 1;
+  margin-left: 4px;
+}
+.dcDiffBar .primary kbd {
+  color: #fff;
+}
+.ws:has(.dc) .wsBody,
+.ws:has(.dc) .wsScroll,
+.ws:has(.dc) .wsContent {
+  min-height: 0;
+  height: 100%;
+}
+.ws:has(.dc) .wsContent {
+  padding: 0;
+  max-width: none;
+}
+.ws:has(.dc) .wsScroll {
+  overflow: hidden;
+}
+.ws:has(.dc) h1 {
+  display: none;
+}
+@media (max-width: 940px) {
+  .dcBody {
+    grid-template-columns: 1fr;
+  }
+  .dcSwitch {
+    display: flex;
+  }
+  .dc-copilot .dcDoc,
+  .dc-document .dcCopilot,
+  .dc:not(.dc-copilot):not(.dc-document) .dcCopilot {
+    display: none;
+  }
+  .dcTop {
+    padding: 4px 12px;
+    gap: 6px;
+  }
+  .dcChip {
+    min-height: 36px;
+    padding: 3px 8px;
+  }
+  .dcPaper {
+    padding: 18px 16px 108px;
+  }
+}
+@media (max-width: 720px) {
+  .dcTop,
+  .dcDocBar,
+  .dcDiffBar,
+  .dcQuick {
+    align-items: stretch;
+  }
+  .dcTop .outline,
+  .dcDocBar button,
+  .dcQuick button,
+  .dcComposer .primary,
+  .dcSwitch button {
+    width: 100%;
+  }
+  .dcDiffBar {
+    display: grid;
+    grid-template-columns: 44px minmax(0, 1fr) 44px 1fr 1fr;
+    justify-content: stretch;
+    overflow: visible;
+    gap: 8px;
+    padding: 6px 12px;
+  }
+  .dcDiffBar span {
+    white-space: nowrap;
+    align-self: center;
+    text-align: center;
+    font-size: 12px;
+  }
+  .dcDiffBar .dcAccept,
+  .dcDiffBar .dcReject,
+  .dcDiffBar .dcAcceptAll,
+  .dcDiffBar .dcRejectAll {
+    width: 100%;
+    min-width: 0;
+    padding-inline: 8px;
+  }
+  .dcDiffBar .dcAcceptAll {
+    grid-column: 1 / 4;
+  }
+  .dcDiffBar .dcRejectAll {
+    grid-column: 4 / -1;
+  }
+  .dcCopilot,
+  .dcDoc {
+    min-height: 0;
+    overflow: hidden;
+  }
+  .dcCopilot {
+    overflow: auto;
+    padding: 8px 12px;
+    gap: 8px;
+  }
+  .dcComposer textarea {
+    min-height: 56px;
+  }
+  .dcSwitch {
+    padding: 4px 12px 0;
+  }
+  .dcDocBar {
+    padding: 6px 12px;
+    gap: 8px;
+  }
+  .dcHint,
+  .dcEmpty {
+    display: none;
+  }
+  .dcComposer {
+    position: static;
+  }
+  .dcDocBar {
+    display: grid;
+    grid-template-columns: 1fr 1fr;
+  }
+  .dcDocBar .choice {
+    grid-column: 1 / -1;
+  }
+  .dcPaper {
+    padding: 8px 12px 12px;
+  }
+  .dcChip {
+    flex: 1 1 140px;
+  }
+}

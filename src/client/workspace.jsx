@@ -25,6 +25,7 @@ import {
   PanelRightOpen,
   PenLine,
   Plus,
+  NotebookPen,
   Search,
   Settings2,
   Sparkles,
@@ -33,7 +34,7 @@ import {
   X,
 } from "lucide-react";
 import { Avatar, Icon, response, useDesk } from "./ui.jsx";
-import { assistantMatter, locationFor, pageParams, reviewMatter, taskRoute } from "./navigation.js";
+import { assistantMatter, draftingMatter, locationFor, pageParams, reviewMatter, taskRoute } from "./navigation.js";
 import { accountLabel, homePriorities, matterReference, records, workItems } from "./insights-data.js";
 import { Contracts, Dashboard, MyWork } from "./insights.jsx";
 import Assistant from "./assistant.jsx";
@@ -46,6 +47,7 @@ import Intake from "./intake.jsx";
 import { Playbooks } from "./playbook-library.jsx";
 import Handbook from "./handbook.jsx";
 import PolicyToggles from "./policy-toggles.jsx";
+import DraftingCanvas from "./drafting.jsx";
 
 const groups = [
   [
@@ -63,6 +65,7 @@ const groups = [
     [
       ["contracts", "Contracts", Files, Contracts],
       ["review", "Review Desk", PenLine],
+      ["draft", "Drafting Canvas", NotebookPen, DraftingCanvas],
       ["intake", "Intake", FileInput, Intake],
       ["approvals", "Approvals", CheckCheck, Governance],
       ["vendors", "Vendors", Building2, Governance],
@@ -98,6 +101,7 @@ export function Sidebar({ compact = false }) {
     const deskId = reviewMatter(route, lastReviewId);
     const params = key === "assistant" ? { id: assistantMatter(route) }
       : key === "review" ? { id: deskId }
+      : key === "draft" ? { id: draftingMatter(route, lastReviewId) }
       : pageParams(key, route.id);
     return (
       <a
@@ -143,7 +147,7 @@ export function Sidebar({ compact = false }) {
             <Icon label="Workspace navigation" icon={PanelLeft} onClick={() => setNavOpen(true)} />
             {pages
               .filter(([key]) =>
-                ["home", "contracts", "review", "approvals", "playbooks", "portfolio", "handbook"].includes(key),
+                ["home", "contracts", "review", "draft", "approvals", "playbooks", "portfolio", "handbook"].includes(key),
               )
               .map(item)}
             <Icon

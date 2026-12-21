@@ -51,6 +51,7 @@ import {
   validateWorkspacePolicy,
 } from "../domain/workspace-policy.js";
 import { checkActivationGate, isOpenApproval, normalizeLifecycle, transitionLifecycle } from "../domain/lifecycle.js";
+import { draftingPayload, draftingPeople } from "../domain/drafting.js";
 import {
   applyApprovalDecision,
   buildApproverBoard,
@@ -202,7 +203,7 @@ const types = {
 };
 const documentReads = new Set([
   "/api/events", "/api/doc", "/api/version", "/api/consistency", "/api/hygiene",
-  "/api/risk", "/api/lifecycle", "/api/approvals", "/api/provenance",
+  "/api/risk", "/api/lifecycle", "/api/approvals", "/api/provenance", "/api/drafting",
 ]);
 
 // Receive and validate the complete request before checking out a database
@@ -1251,6 +1252,26 @@ export function createHandler(options) {
             dealMetrics: extractDealMetrics(doc),
             tags: normalizeMatterTags(doc.tags),
           });
+        }
+        if (route === "/api/drafting") {
+          const playbook = resolvePlaybook(doc.settings || {}, savedPlaybooks(doc.settings));
+          const contracts = [...store.reviewIndex()];
+          const owners = contracts.map((row) => row.owner).filter(Boolean);
+          const accounts = store.protectedMode ? assignableAccounts(store, doc.id) : [];
+          return json(draftingPayload(doc, {
+            playbook,
+            contracts,
+            people: draftingPeople({
+              actor: actor?.name,
+              owner: doc.owner,
+              owners,
+              accounts,
+            }),
+            ai: {
+              enabled: store.aiEnabled() && Boolean(provider),
+              provider: providerLabel(provider),
+            },
+          }));
         }
         if (route === "/api/approvals") {
           const workflowRuntime = await runtime();

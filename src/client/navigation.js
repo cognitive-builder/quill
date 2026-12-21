@@ -36,8 +36,12 @@ export function reviewMatter(route, lastReviewId) {
   return route.id || lastReviewId || undefined;
 }
 
+export function draftingMatter(route, lastReviewId) {
+  return route.id || lastReviewId || undefined;
+}
+
 export function pageParams(view, docId, params = {}) {
-  const scoped = ["review", "approvals", "portfolio", "playbooks", "obligations"].includes(view);
+  const scoped = ["review", "draft", "approvals", "portfolio", "playbooks", "obligations"].includes(view);
   return { ...(scoped && { id: docId }), ...params };
 }
 

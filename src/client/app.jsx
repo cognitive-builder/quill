@@ -117,6 +117,7 @@ function App({ role = "owner", protectedMode = false, name: login, username, man
   const [assistantAnchor, setAssistantAnchor] = useState(null);
   const [assistantTransfer, setAssistantTransfer] = useState(null);
   const reviewing = !word && route.view === "review";
+  const drafting = !word && route.view === "draft";
   const boundId = word ? id : route.id;
   const requestedId = boundId || id;
   function close() {
@@ -261,8 +262,8 @@ function App({ role = "owner", protectedMode = false, name: login, username, man
     if (!reviewing) setAssistantOpen(false);
   }, [route.view]);
   useEffect(() => {
-    if (reviewing && route.id) setLastReviewId(route.id);
-  }, [reviewing, route.id]);
+    if ((reviewing || drafting) && route.id) setLastReviewId(route.id);
+  }, [reviewing, drafting, route.id]);
   useEffect(() => {
     if (word || !route.id || current.current?.id === requestedId) return;
     const controller = new AbortController();
@@ -317,7 +318,7 @@ function App({ role = "owner", protectedMode = false, name: login, username, man
     sessionStorage.setItem(key, name);
     if (id !== requestedId) return;
     if (word || !route.id || current.current?.id === id) refresh(id).catch((e) => setError(e.message));
-    if (!word && !reviewing) return;
+    if (!word && !reviewing && !drafting) return;
     const stream = new EventSource("/api/events" + url(id) + "&name=" + encodeURIComponent(name));
     stream.onopen = () => setOnline(true);
     stream.onerror = () => setOnline(false);
@@ -342,7 +343,7 @@ function App({ role = "owner", protectedMode = false, name: login, username, man
       });
     });
     return () => stream.close();
-  }, [id, name, requestedId, reviewing]);
+  }, [id, name, requestedId, reviewing, drafting]);
   async function send(action) {
     const doc = current.current;
     try {
@@ -791,6 +792,10 @@ function Header() {
         <button onClick={() => navigate("approvals", { tab: "lifecycle" })}>
           <ShieldCheck />
           Governance &amp; Approvals
+        </button>
+        <button onClick={() => navigate("draft", { id: doc.id })}>
+          <PenLine />
+          Drafting canvas
         </button>
         <button onClick={() => navigate("intake")}>
           <FileUp />
