@@ -782,10 +782,10 @@ async function checkRenewalEvidence() {
   await visible(insights.locator('button[aria-current="true"]'));
   await page.goBack();
   await visible(insights.getByText(/Not accepted/));
-  const negative = button(page, /^No auto-renewal\s*9$/);
+  const negative = button(page, /^No auto-renewal\s*12$/);
   await negative.press("Enter");
   assert.equal(await negative.getAttribute("aria-pressed"), "true");
-  assert.equal(await rows.count(), 9);
+  assert.equal(await rows.count(), 12);
   assert.ok((await rows.locator(".aqQuote").allTextContents()).every((text) => /shall not automatically renew/.test(text)));
   const workbook = rows.filter({ hasText: "Practice Workbook Order Form" });
   const contrary = await workbook.locator(".aqQuote").innerText();
@@ -811,8 +811,8 @@ async function checkRenewalEvidence() {
     const form = page.locator("form").filter({ has: page.getByLabel(label) });
     await form.getByLabel(label).fill("Which contracts do not renew automatically?");
     await click(form, submit);
-    await visible(button(form, /^No auto-renewal\s*9$/));
-    assert.equal(await form.locator(".clmFeedRow").count(), 9);
+    await visible(button(form, /^No auto-renewal\s*12$/));
+    assert.equal(await form.locator(".clmFeedRow").count(), 12);
     await click(form, /^Auto-renewal\s*13$/);
     assert.equal(await form.locator(".clmFeedRow").count(), 13);
     assert.equal(await form.locator(".pendingEdit").count(), 2);
@@ -923,6 +923,44 @@ async function checkReviewMatrix(page, docId) {
   await page.goto(`${origin}/?id=${docId}`);
   await visible(page.locator(".desk .stage"));
   console.log("Tabular review matrix popover with Re-run, Lock, Flag, and Approve ✓");
+}
+
+async function checkContractHierarchy(page) {
+  await page.goto(`${origin}/?view=portfolio&tab=families`);
+  await visible(page.getByRole("tab", { name: /Contract Families/ }));
+  const families = page.locator(".famWrap");
+  const tree = families.getByRole("article");
+  await visible(tree.getByText("Northstar Cloud · Exam Hosting", { exact: true }));
+  await visible(tree.getByRole("button", { name: /MSA/ }).first());
+  await visible(tree.getByRole("button", { name: /Exam Hosting DPA/ }));
+  await visible(tree.getByRole("button", { name: /Exam Hosting SOW #1/ }));
+  await visible(tree.getByRole("button", { name: /Amendment #1 to Exam Hosting SOW/ }));
+  const treeText = await tree.innerText();
+  assert.doesNotMatch(treeText, /market standard|off standard in \d+%/i);
+  await tree.getByRole("button", { name: /Exam Hosting SOW #1/ }).click();
+  await page.waitForURL((url) => url.searchParams.get("id") === "demo-exam-hosting-sow");
+  const family = page.getByLabel("Contract family hierarchy");
+  await visible(family);
+  await visible(family.getByText(/unintended override/i));
+  await family.locator("details.famGoverning").evaluate((el) => {
+    el.open = true;
+  });
+  await visible(family.getByText(/Limitation of liability/).first());
+  await visible(family.getByText(/Governing law/).first());
+  const reviewText = await family.innerText();
+  assert.match(reviewText, /California|New York|liability/i);
+  assert.match(reviewText, /preceding (?:six \(6\)|6) months|three \(3\) months/i);
+  assert.doesNotMatch(reviewText, /market standard|off standard in \d+%/i);
+  await page.goto(`${origin}/?id=demo-exam-hosting-amd`);
+  const amendment = page.getByLabel("Contract family hierarchy");
+  await visible(amendment);
+  await visible(amendment.getByText(/Parent terms loaded/));
+  await visible(amendment.getByText(/explicit override/i));
+  assert.equal(await amendment.getByText(/unintended override/i).count(), 0);
+  await page.goto(`${origin}/?id=sample`);
+  await visible(page.locator(".desk .stage"));
+  assert.equal(await page.getByLabel("Contract family hierarchy").count(), 0);
+  console.log("Contract family tree, parent clauses, and SOW override flags ✓");
 }
 
 async function checkProvenance(page) {
@@ -1138,7 +1176,7 @@ try {
     await visible(a.getByText("No active reminders."));
     await click(a, "Close notifications");
   }
-  if (riskMap.totalContracts === 22 && riskMap.points.some((p) => p.docId === "demo-voice"))
+  if (riskMap.points.some((p) => p.docId === "demo-voice"))
     await checkRenewalEvidence();
   const vanguard = riskMap.points.find((doc) => doc.docId === "demo-item-bank");
   if (vanguard) {
@@ -1634,6 +1672,7 @@ try {
   await checkPlaybookLadders(a);
   await checkPlaybookImport(a);
   await checkInspector(a);
+  await checkContractHierarchy(a);
   await checkProvenance(a);
   await checkNegotiationPosture(a);
   await checkDealRiskScoring(a);

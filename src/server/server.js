@@ -77,8 +77,11 @@ import {
 import {
   buildFamilyTree,
   createFamily,
+  inferDocType,
   linkFamilyMember,
   resolveFamilyPrecedence,
+  reviewFamilyContext,
+  unlinkFamilyMember,
 } from "../domain/families.js";
 import {
   answerPortfolioQuestion,
@@ -1450,11 +1453,15 @@ export function createHandler(options) {
         const trees = families.map((f) => buildFamilyTree(f, docsById));
         const reviewId = url.searchParams.get("id");
         let precedence = null;
+        let context = null;
         if (reviewId && docsById.has(reviewId)) {
           const fam = families.find((f) => (f.members || []).some((m) => m.docId === reviewId));
-          if (fam) precedence = resolveFamilyPrecedence(docsById.get(reviewId), fam, docsById, url.searchParams.get("topic"));
+          if (fam) {
+            precedence = resolveFamilyPrecedence(docsById.get(reviewId), fam, docsById, url.searchParams.get("topic"));
+            context = reviewFamilyContext(docsById.get(reviewId), fam, docsById);
+          }
         }
-        return json({ families: trees, rawFamilies: families, precedence });
+        return json({ families: trees, rawFamilies: families, precedence, context });
       }
       if (post && route === "/api/families") {
         const user = store.require(req);
@@ -1464,12 +1471,14 @@ export function createHandler(options) {
         let families = getFamilies();
 
         if (body.type === "create" || !body.type) {
+          const members = Array.isArray(body.members) ? body.members : [];
+          for (const member of members) check(store.has(member.docId), "Document not found", 404);
           const fam = createFamily({
             name: body.name,
             counterparty: body.counterparty,
             vendorId: body.vendorId || null,
             buId: body.buId || null,
-            members: Array.isArray(body.members) ? body.members : [],
+            members,
           });
           families = [fam, ...families];
           store.writeCollection("families", families);
@@ -1480,9 +1489,11 @@ export function createHandler(options) {
           const idx = families.findIndex((f) => f.id === body.familyId);
           check(idx >= 0, "Contract family not found", 404);
           check(store.has(body.docId), "Document not found", 404);
+          if (body.parentDocId) check(store.has(body.parentDocId), "Parent document not found", 404);
+          const linkedDoc = docsById.get(body.docId);
           const updated = linkFamilyMember(families[idx], {
             docId: body.docId,
-            docType: body.docType,
+            docType: body.docType || inferDocType(linkedDoc?.title),
             parentDocId: body.parentDocId || null,
             effectiveDate: body.effectiveDate || null,
             precedenceNote: body.precedenceNote || "",
@@ -1492,6 +1503,15 @@ export function createHandler(options) {
           const precedence = resolveFamilyPrecedence(docsById.get(body.docId), updated, docsById);
           store.log(user, `Linked ${body.docType || "doc"} to family ${updated.name}`, body.docId);
           return json({ family: buildFamilyTree(updated, docsById), precedence });
+        }
+        if (body.type === "unlink") {
+          const idx = families.findIndex((f) => f.id === body.familyId);
+          check(idx >= 0, "Contract family not found", 404);
+          const updated = unlinkFamilyMember(families[idx], body.docId);
+          families = families.map((f, i) => (i === idx ? updated : f));
+          store.writeCollection("families", families);
+          store.log(user, `Unlinked document from family ${updated.name}`, body.docId);
+          return json({ family: buildFamilyTree(updated, docsById) });
         }
         check(false, "Unknown family action.");
       }

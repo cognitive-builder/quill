@@ -1,0 +1,113 @@
+.famWrap {
+  display: grid;
+  gap: 12px;
+}
+.famTree {
+  display: grid;
+  gap: 4px;
+  margin: 8px 0 0;
+  padding: 0;
+  list-style: none;
+}
+.famNode {
+  display: grid;
+  gap: 4px;
+}
+.famNodeBtn {
+  display: grid;
+  grid-template-columns: auto 1fr auto;
+  gap: 8px;
+  align-items: center;
+  width: 100%;
+  padding: 8px 10px;
+  border: 1px solid var(--line);
+  border-radius: 10px;
+  background: #fff;
+  text-align: left;
+  color: inherit;
+}
+.famNodeBtn[aria-current="true"] {
+  border-color: #315bdb;
+  background: #f4f7ff;
+}
+.famNodeBtn span:nth-child(2) {
+  min-width: 0;
+}
+.famNodeBtn strong,
+.famNodeBtn .clmSub {
+  display: block;
+  overflow-wrap: anywhere;
+  white-space: normal;
+}
+.famChildren {
+  margin: 0 0 0 18px;
+  padding: 0 0 0 12px;
+  border-left: 2px solid #d7e0f2;
+  list-style: none;
+  display: grid;
+  gap: 4px;
+}
+.famPath {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  align-items: center;
+  font-weight: 600;
+}
+.famPath span,
+.famPath button {
+  font-size: 12px;
+}
+.famQuote {
+  margin: 4px 0 0;
+  color: var(--muted);
+  font-size: 12.5px;
+  overflow-wrap: anywhere;
+}
+.famReview {
+  display: grid;
+  gap: 8px;
+  margin: 0 0 12px;
+  padding: 10px 12px;
+  border: 1px solid var(--line);
+  border-radius: 12px;
+  background: #f8faff;
+}
+.famReview h3 {
+  margin: 0;
+  font-size: 13px;
+}
+.famGoverning {
+  display: grid;
+  gap: 4px;
+}
+.famGoverning summary {
+  cursor: pointer;
+  font-weight: 600;
+  font-size: 12.5px;
+}
+.famConflict {
+  display: grid;
+  gap: 4px;
+  padding: 8px 0;
+  border-top: 1px solid var(--line);
+}
+.famLinkRow {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+.famLinkRow select,
+.famLinkRow input {
+  min-width: 0;
+  flex: 1 1 160px;
+}
+@media (max-width: 720px) {
+  .famNodeBtn {
+    grid-template-columns: auto 1fr;
+  }
+  .famNodeBtn .clmPill:last-child {
+    grid-column: 2;
+    justify-self: start;
+  }
+}

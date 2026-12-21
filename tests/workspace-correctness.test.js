@@ -115,7 +115,7 @@ test("the board, lifecycle and BU SLA agree for every routed demo step; re-extra
   assert.equal(roi.playbookAdherence.withinPlaybookClauses, dashboard.within);
 });
 
-test("Ask Quill, Portfolio and Deal Desk find exactly the same 13 renewals out of 22", async (t) => {
+test("Ask Quill, Portfolio and Deal Desk find exactly the same 13 renewals out of 25", async (t) => {
   const call = await setup(t);
   const question = "Which contracts renew automatically?";
   const docId = "demo-insights";
@@ -147,7 +147,7 @@ test("Ask Quill, Portfolio and Deal Desk find exactly the same 13 renewals out o
   assert.deepEqual(nearby.evidence.map((item) => item.docId).sort(), expected);
   assert.equal(nearby.evidence.some((item) => /shall not automatically renew/i.test(item.quote)), false);
   const nearbyNo = await ask("portfolio", "Which contracts do not renew?");
-  assert.equal(nearbyNo.coverage.matchedDocs, 9);
+  assert.equal(nearbyNo.coverage.matchedDocs, 12);
   assert.equal(nearbyNo.evidence.some((item) => expected.includes(item.docId)), false);
   const voiceRenewal = await ask("document", "Is renewal automatic?");
   assert.match(voiceRenewal.message, /automatic renewal/);
@@ -155,16 +155,17 @@ test("Ask Quill, Portfolio and Deal Desk find exactly the same 13 renewals out o
   assert.match(voiceRenewal.evidence[0].quote, /ninety \(90\) days/);
   assert.doesNotMatch(voiceRenewal.evidence[0].quote, /thirty \(30\)/);
   const others = await ask("portfolio", "Which contracts do not auto-renew?");
-  assert.equal(others.coverage.matchedDocs, 9);
+  assert.equal(others.coverage.matchedDocs, 12);
   assert.equal(others.evidence.some((e) => expected.includes(e.docId)), false);
   assert.deepEqual(others.coverage.oppositeCitations, assistant.evidence);
   assert.deepEqual(assistant.coverage.oppositeCitations, others.evidence);
   const contrary = [
     "demo-accessibility", "demo-annotation", "demo-benefits", "demo-captions", "demo-controls",
+    "demo-exam-hosting-amd", "demo-exam-hosting-dpa", "demo-exam-hosting-sow",
     "demo-illustrations", "demo-pilot", "demo-print-run", "demo-workbooks",
   ];
   for (const group of [portfolio, assistant.coverage, copilot.exceptions]) {
-    assert.equal(group.oppositeDocs, 9);
+    assert.equal(group.oppositeDocs, 12);
     assert.deepEqual(group.oppositeCitations.map((row) => row.docId).sort(), contrary);
     for (const item of group.oppositeCitations) {
       const { clauses } = await call(`doc?id=${item.docId}`);
@@ -174,11 +175,11 @@ test("Ask Quill, Portfolio and Deal Desk find exactly the same 13 renewals out o
   }
   const page = await call("portfolio/qa", { question, limit: 3 });
   assert.equal(page.matchedDocs, 13);
-  assert.equal(page.scannedDocs, 22);
+  assert.equal(page.scannedDocs, 25);
   assert.equal(page.citations.length, 3);
   assert.match(page.answer, /Showing 3 of 13/);
   assert.equal(page.oppositeCitations.length, 3);
-  assert.match(page.answer, /Showing 3 of 9/);
+  assert.match(page.answer, /Showing 3 of 12/);
   const value = await ask("document", "What is the total contract value?");
   assert.match(value.message, /USD 2,400,000/);
   assert.match(value.evidence[0].quote, /Fees for the initial term total USD 2,400,000/);

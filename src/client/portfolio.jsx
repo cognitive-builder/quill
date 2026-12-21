@@ -15,6 +15,7 @@ import { accountLabel, matterReference, riskBand, valueSourceLabel } from "./ins
 import { riskLayout } from "./risk-layout.js";
 import EvidenceGroups from "./review-exceptions.jsx";
 import ReviewMatrix from "./review-matrix.jsx";
+import ContractFamilies from "./contract-family.jsx";
 import "./portfolio.css";
 
 const QUADRANT_META = {
@@ -529,67 +530,20 @@ export default function PortfolioPage() {
         )}
 
         {tab === "families" && families && (
-          <div style={{ display: "grid", gap: 12 }}>
-            <form onSubmit={createNewFamily} className="clmCard tinted">
-              <div className="clmCardHead">
-                <strong>Link Contract Family Hierarchy (MSA → DPA → SOW → Amendment)</strong>
-              </div>
-              <div className="clmInlineRow">
-                <input
-                  value={familyName}
-                  onChange={(e) => setFamilyName(e.target.value)}
-                  placeholder="Family name (e.g. Northstar Cloud Master Family)"
-                />
-                <input
-                  value={familyParty}
-                  onChange={(e) => setFamilyParty(e.target.value)}
-                  placeholder="Counterparty"
-                  style={{ flex: "0 1 220px" }}
-                />
-                <button className="primary" disabled={busy || role === "viewer" || !doc || !familyName.trim()}>
-                  Create Family with Current Doc
-                </button>
-              </div>
-            </form>
-            {precedence && (
-              <div className="clmCard">
-                <div className="clmCardHead">
-                  <strong>Current Doc Precedence · {precedence.familyName}</strong>
-                  <span className={`clmPill ${precedence.conflicts.length ? "high" : "ok"}`}>
-                    {precedence.conflicts.length} conflict(s)
-                  </span>
-                </div>
-                <p className="clmSub" style={{ margin: 0 }}>
-                  Document type: <code className="hashChip">{precedence.docType}</code> · Ancestors:{" "}
-                  {precedence.ancestors.length}
-                </p>
-                {precedence.conflicts.map((c, idx) => (
-                  <div className="clmFeedRow" key={idx}>
-                    <span className="clmPill high">{c.severity.toUpperCase()}</span>
-                    <span style={{ flex: 1 }}>{c.summary}</span>
-                  </div>
-                ))}
-              </div>
-            )}
-            {families.length === 0 ? (
-              <div className="clmCard">
-                <p className="clmSub" style={{ margin: 0 }}>
-                  No contract families created yet. Link an MSA with its child SOWs, DPAs, and Amendments to detect
-                  cross-document precedence conflicts automatically.
-                </p>
-              </div>
-            ) : (
-              families.map((f) => (
-                <div className="clmCard" key={f.id}>
-                  <div className="clmCardHead">
-                    <strong>{f.name}</strong>
-                    <span className="clmPill info">{f.memberCount} document(s)</span>
-                  </div>
-                  <div className="clmSub">Counterparty: {f.counterparty || "—"}</div>
-                </div>
-              ))
-            )}
-          </div>
+          <ContractFamilies
+            families={families}
+            precedence={precedence}
+            role={role}
+            busy={busy}
+            setBusy={setBusy}
+            toast={toast}
+            familyName={familyName}
+            setFamilyName={setFamilyName}
+            familyParty={familyParty}
+            setFamilyParty={setFamilyParty}
+            createNewFamily={createNewFamily}
+            refreshAll={refreshAll}
+          />
         )}
 
         {tab === "memory" && memoryData && (
