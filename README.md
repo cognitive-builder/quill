@@ -183,6 +183,7 @@ Verified on Linux for two-browser collaboration, scoped rules, conflict and role
 
 ## Documentation
 
+- [docs/quill-platform-handbook.md](docs/quill-platform-handbook.md) — glossary, step-by-step capabilities, and demo-portfolio walkthroughs
 - [docs/architecture/README.md](docs/architecture/README.md) — 6-layer AI-native CLM reference architecture, unified domain model, implementation plan, and ADRs
 - [docs/WORD.md](docs/WORD.md) — Word add-in runbook
 - [docs/ACCESS.md](docs/ACCESS.md) — Local workspace access, roles, encryption, retention

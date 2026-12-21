@@ -1,0 +1,470 @@
+# Quill platform handbook
+
+Quill is a contract-review web app and Microsoft Word add-in. This handbook is for in-house legal readers and for anyone using Quill as a public reference.
+
+**Build walked:** `5cef933bf17084f1eaea090ea0d680308b79ed62`  
+**Commit subject:** Add workspace memories, counterparty profiles, and weekly playbook gap reports (#52)  
+**Walk date:** Sunday, December 20, 2026  
+**Walk mode:** local unprotected demo, file-backed, `QUILL_AI_KEY` unset  
+
+Counts, dates, and dollar amounts below are the labels this walk saw on that seed. A later seed, a later calendar day, or a workspace that already has extra reviews can show different numbers. Read the live screen.
+
+Quill quotes recorded workspace text. It does not invent market statistics, dispute history, or business ROI.
+
+---
+
+## 1. Start a fresh demo
+
+Requires Node.js 22 or newer. From the repository root:
+
+```sh
+npm ci
+unset QUILL_AI_KEY QUILL_AI_ENDPOINT OPENAI_API_KEY QUILL_AI_PROVIDER QUILL_DATABASE_URL
+QUILL_DATA="$(mktemp -d)" QUILL_DEMO=1 PORT=4180 node server.js
+```
+
+Open **http://localhost:4180**. The default port is 4173; set `PORT` when that port is already in use. Never open the HTML files as `file://`.
+
+The empty local demo folder loads the synthetic portfolio. Existing data is never reset on startup. For a walkthrough that matches this handbook, point `QUILL_DATA` at a new folder as above.
+
+Home on this walk showed:
+
+- **Sunday, December 20, 2026**
+- **Good evening, Alex**
+- Daily brief: **15** Urgent items · **9** Pending approvals · **1** With counterparties · **7** Open renewals
+- Signed in as **Alex Morgan** · **Local demo**
+
+Protected workspaces, encryption, and account roles are in [ACCESS.md](ACCESS.md). Word sideload is in [WORD.md](WORD.md). Database mode is in [POSTGRES.md](POSTGRES.md).
+
+---
+
+## 2. What works when `QUILL_AI_KEY` is unset
+
+This walk left `QUILL_AI_KEY`, `QUILL_AI_ENDPOINT`, `OPENAI_API_KEY`, and `QUILL_AI_PROVIDER` unset. `/api/ai` reported `enabled: false` and `provider: none`. Administration showed **Ask Quill · Local citations · no provider configured**. Ask Quill showed **Local mode**.
+
+These paths ran with AI unset:
+
+| Capability | What the walk saw |
+| --- | --- |
+| Home, Dashboard, My Work, Contracts | Recorded matter fields and queues |
+| `Cmd+K` / Search repository | Faceted hits from recorded workspace data |
+| Portfolio morning brief, risk map, families | Recorded dates, values, and parent quotes |
+| Sample MSA Review Desk | Ranked issues, Why it matters, scope disclosure |
+| Review document and first-pass trace | Six deterministic stages |
+| Send the redline | Pre-flight proof, dated file name, cover-email draft |
+| Hidden/Untracked Redline Alert | Returned draft comparison |
+| Memory & Playbook Gaps | Gap counts, past decisions, counterparty profiles |
+| Ask Quill | Local citations; market questions abstain |
+| Playbook library and Word/TXT/JSON import | Starter MSA / NDA / DPA; import works with AI off |
+| Tabular matrix | Deterministic extraction and cited cells |
+| Deal Desk Copilot | Deterministic five-step trace after the intended matter is open |
+| Intake, Approvals, Vendors, Workflows, Obligations | Workspace records |
+| `/word.html` pane | Same review inspector; Word itself was not connected |
+
+These paths need a configured provider and owner opt-in:
+
+- Model-assisted Ask Quill evidence selection
+- **Generate draft from TXT or DOCX** (the control appears only when cited AI is on; with AI off the server returns “Turn on cited AI to generate a draft playbook.”)
+- Optional AI findings on a first-pass review
+
+Without credentials or consent, local retrieval remains available. Turning cited AI on is an owner action. This handbook stays on the AI-unset path.
+
+---
+
+## 3. Glossary
+
+Terms below are labels or concepts the product uses on this commit.
+
+| Term | Meaning in Quill |
+| --- | --- |
+| **Matter** | One contract review in the workspace. Demo ids look like `demo-exam-hosting` or `sample`. |
+| **Review Desk** | The document editor: outline, ranked issues, markup, and the TASKS / PLAYBOOK / PRECEDENT inspector. |
+| **Playbook** | Saved review rules. Starters on this walk: **MSA starter** v1 · 9 rules, **NDA starter** v1 · 8 rules, **DPA starter** v1 · 9 rules. |
+| **Four-rung ladder** | Standard, Fallback 1, Fallback 2, Walk-away. Fallback 1 wording is marked Accept? and is not auto-redlined. |
+| **Posture** | **Light**, **Balanced**, or **Aggressive**. Balanced on the sample MSA: “Redline misses against the playbook. Accept Fallback 1 wording.” |
+| **Party** | Which side you represent. The sample MSA offers **Client · Northstar Labs, Inc.** and **Provider · Meridian Studio LLC**. |
+| **Ranked issues** | Clause findings scored 0–100 in the outline rail. |
+| **Why it matters** | Exposure text built from stated term, stated liability, and recorded contract value. The SOW walk showed “Dollar exposure from stated figures: $240,000”. |
+| **Scope disclosure** | Deterministic list of clauses and exhibits read, missing referenced schedules, and evidence spans. Sample MSA: “Inspected 24 of 24 paragraphs · Mode: entire · Deterministic review”. |
+| **First-pass trace** | Timed stages: Paper intake, Clause matcher, Deviation scorer, Redline drafter, Consistency checker, Approval router. |
+| **Track edit** | Turns a proposal into a tracked change. One active revision per paragraph. |
+| **Review scope** | **Review Entire Document**, **Review Tracked Changes**, or **Review Changes Since Version**. |
+| **Send the redline** | Counterparty export with pre-flight proof, dated DOCX name, and a cover-email draft. Quill does not send the email. |
+| **Sent round** | Snapshot of a draft marked as sent. **Save as sent round** is optional on export. |
+| **Hidden/Untracked Redline Alert** | Counterparty text changed outside Word Track Changes. |
+| **Contract family** | Linked tree **MSA → DPA → SOW → Amendment**. Child review loads parent liability, governing law, and order-of-precedence clauses. |
+| **Unintended override** | Child wording that conflicts with a parent clause without an explicit precedence override. |
+| **Escalate early** | Risk-map zone: risk 75+ and contract value over $1M. |
+| **Waiting on** | Queue assignee on the risk map, including Internal, Approvers, Counterparty, Signatories, and Agents. |
+| **Workspace precedent** | Accepted wording from other matters in this workspace. Results are labeled workspace precedent. |
+| **Workspace memory** | Recorded negotiation positions for a counterparty, shown on issues and on Memory & Playbook Gaps. |
+| **Weekly Playbook Gap Report** | Blind spots and stale positions counted from completed reviews. Playbook changes stay human-approved. |
+| **Blind spot** | Clause family with no playbook position in completed reviews. |
+| **Stale position** | Fallback wording that landed often enough for the report to suggest promoting it. |
+| **Counterparty profile** | Positions built only from recorded workspace history. |
+| **Tabular matrix** | Portfolio table of typed columns extracted across contracts. Cells can be Re-run, Locked, Flagged, or Approved. |
+| **Ask Quill** | Cited Q&A. Scopes: Document, Clause, Portfolio, Attachment. Local mode quotes recorded passages. |
+| **Deal Desk Copilot** | Read-only verified trace: hygiene, risk, family, vendor, memory. |
+| **Accept?** | Fallback 1 badge. The reviewer decides; Quill does not auto-redline that rung. |
+| **Provenance** | Per-matter `Provenance · N governed actions` hash-chained log. Export JSON or PDF. |
+| **Local demo** | Unprotected workspace, no sign-in. Display names are labels. Use fictional data only. |
+| **Cited AI** | Optional provider answers. Off until an owner opts in. Keys stay on the server. |
+
+---
+
+## 4. Workspace map
+
+Main navigation on this walk:
+
+**Workspace:** Home · Dashboard · Ask Quill · My Work  
+**Contracts:** Contracts · Review Desk · Intake · Approvals · Vendors  
+**Operations:** Playbooks · Workflows · Portfolio · Obligations · Reports · Administration  
+
+Header: **Search contracts** (`⌘ K`), **Ask Quill**, notifications.
+
+Portfolio tabs: **Horizon & Risk Map** · **Tabular Matrix** · **Contract Families** · **Memory & Playbook Gaps** · **Search & Copilot**.
+
+Review Desk compact navigation keeps Home, Contracts, Review Desk, Approvals, Playbooks, and Portfolio. Reload and browser Back/Forward keep the page and URL filters. `/?id=…` still opens a matter. `/word.html` opens the Word pane UI.
+
+Keyboard on Review Desk: `Alt`+`↑`/`↓` traverses issues; `Alt`+`H` jumps to high priority; `Alt`+`E` edits.
+
+---
+
+## 5. Step-by-step capabilities
+
+Each procedure uses labels from the running app. Confirm the live numbers.
+
+### 5.1 Home
+
+1. Open the demo URL and wait until **Loading workspace…** is gone.
+2. Read the date and greeting.
+3. Use the Daily brief chips to open Urgent items, Pending approvals, With counterparties, or Open renewals.
+4. Open a row under **Today’s priorities**, **Renewal deadlines**, **Recent contracts**, or **Returned drafts**.
+5. **Show all 11 priorities** expands the Home list on this seed.
+6. **Upload** and **New contract** start a new matter. PDF and image intake shows an extraction preview; confirm the text before it becomes the matter.
+
+This walk’s Home priorities included Aster Grove · Voice Recognition API License (**Returned**, Check hidden redlines), Pineglass Studio · Exam Accessibility SOW (**Returned**), Halvorsen Analytics · Candidate Analytics MSA (**Overdue**), and Northstar Cloud · Exam Hosting SOW #1 (**Overdue**). Renewals: Dec 24 Exam Hosting MSA, Dec 29 Test Kit Fulfillment Agreement, Jan 5 Recruiting Portal Subscription, Jan 14 Research Archive License.
+
+### 5.2 Repository search
+
+1. Press `Cmd+K` or click **Search contracts**. The dialog title is **Search repository**.
+2. Leave the facet on **All**, or choose Matters, Templates, Counterparties, or Owners.
+3. Optional: **Expiry urgency**, custom tags (`amendment`, `auto-renew`, `dpa`, `license`, `our-paper`, `regulated-data`, `saas`, `sow`), or **Save view**.
+4. Type a query. Open a hit to jump to the matter, template, counterparty, or owner.
+
+Empty query on this walk: **54 results · 2026-12-20 · recorded workspace data only** · Matters 25 · Templates 10 · Counterparties 13 · Owners 6.  
+Query `Northstar`: **11 results** · Matters 6 · Templates 0 · Counterparties 2 · Owners 3. Hits included Exam Hosting SOW #1, the sample Master Services Agreement, Exam Hosting DPA, Exam Hosting MSA, Amendment #1, and Research Compute Subscription.
+
+The same faceted search is on Portfolio → **Search & Copilot**. Cross-contract Q&A on that tab is **Multi-Document Cited Q&A** with **Ask Portfolio**.
+
+### 5.3 Dashboard and My Work
+
+**Dashboard** is the portfolio overview. This walk: **25** Total contracts · **11 of 25 active** · Portfolio value **$10.2M** · High risk **9** · Pending approval **4**. Playbook alignment on that screen was **48%** · **14 of 29 clauses within policy**. Treat those as workspace counts from scored clauses.
+
+**My Work** is the task queue, prioritized by deadlines, review flags, and contract risk. Tabs: **Assigned to me** and **All work**. This walk, Assigned to me: **4** Open items · **1** Overdue · **1** Due soon · **2** High risk.
+
+### 5.4 Contracts list
+
+1. Open **Contracts**.
+2. This walk: **25 contracts in your repository**.
+3. Filter by stage or business unit. **Export CSV** downloads the list.
+4. **Fresh sample** restores the sample MSA. **Upload contract** imports a file.
+
+### 5.5 Review Desk
+
+1. Open a matter from Home, Contracts, search, or `/?id=sample`.
+2. Use **Outline** and **RANKED ISSUES** to move through the draft.
+3. Switch views with **All markup**. **Suggest edit**, **Rewrite**, and comments stay on the current paragraph.
+4. The right inspector has **TASKS**, **PLAYBOOK**, and **PRECEDENT**. TASKS lists Suggestions, Changes, Comments, and Checks.
+5. Open an issue. Read **WHY IT MATTERS**, **Rule & evidence**, then **Track edit** or **Dismiss**. **Show** jumps to the clause.
+6. Read **Scope disclosure** before relying on the pass.
+7. **Provenance · N governed actions** opens the matter log.
+
+Sample MSA on this walk, before any extra decision: Client · Balanced · Review Entire Document. Scorecard **6 flagged · 1 pending · 2 passed**. TASKS 9. Suggestions 6 · Changes 1 · Comments 2 · Checks 0. Ranked issues: Revise the liability cap 100, Clarify deliverable ownership 94, Make indemnity mutual 86, Extend payment terms 78, Extend confidentiality period 72, Adjust renewal notice 64, Adjust the cure period 32. Why it matters on payment: “Stated term is 12 months. Liability is limited to fees paid in the prior 3 months.” Payment text showed fifteen (15) proposed to thirty (30).
+
+### 5.6 Run Review document
+
+1. On Review Desk, open **Settings**. The dialog title is **Review document**.
+2. Choose **Review draft**, **Review returned changes**, or **Check selection**.
+3. Choose the party. Check **I confirm I represent …**.
+4. Set **Negotiation posture** and **Governing law**.
+5. Optional: matter project instructions, **Attach context · TXT or DOCX**, playbook, and **Rules to run**.
+6. Click **Run review**. **Run review** stays disabled until the party is confirmed.
+
+The first-pass trace then shows **Six stages complete**: Paper intake, Clause matcher, Deviation scorer, Redline drafter, Consistency checker, Approval router. This walk toasted **6 playbook suggestions**. The sample matter version moved from v1 to v2.
+
+Playbook rules run first. Optional AI findings appear only when cited AI is on, and only with verified spans.
+
+### 5.7 Playbooks
+
+1. Open **Playbooks**.
+2. Filter **All**, **My Playbooks**, **Shared**, or **Starter Templates**.
+3. Select **MSA starter**. The walk showed Third-Party Paper · MSA · Approved Starter template, with rules Payment terms, Renewal notice, Confidentiality period, Deliverable ownership, Liability cap, Indemnity, Cure period, Governing law, Written amendments.
+4. **Export JSON** or **Export DOCX**.
+5. **Import playbook** accepts a Word playbook, annotated template, gold-standard agreement, TXT, or JSON. The library text: “Extraction is deterministic and works with AI off. Review the ladder rules before saving. Off-standard percentages come only from workspace history.”
+6. **Use in Review Desk** applies the selected playbook to the open matter.
+7. Owners save playbooks. Reviewers can run a saved playbook. Extracted ladder rules stay inert until an owner reviews and saves.
+
+**Generate draft from TXT or DOCX** is available only when cited AI is on.
+
+### 5.8 Send the redline
+
+1. On Review Desk, click **Export**. The dialog title is **Send the redline**.
+2. Leave **Recipient** on **Counterparty**. **Word document**: With redlines, Clean · tracked applied, or Accepted text only.
+3. Read the pre-flight proof, the dated file name, and the internal-comment count.
+4. Read the **Cover email draft**. Copy it if needed. The dialog states: “Draft only. Quill does not send email. Review the wording before you share it.”
+5. Leave **Save as sent round** unchecked unless you intend to snapshot the round.
+6. **Download DOCX**.
+
+Sample MSA on this walk: “1 tracked change · internal comments removed · Word author/revision metadata cleaned”. File `Meridian_Studio_LLC_Master_Services_Agreement_Redline_20261220.docx`. “2 internal comments stay out of this copy.” Cover email To: Meridian Studio LLC. “No business requester is recorded on this matter, so no Cc is added.” Preview: 6 revision spans · 0 comments. Outstanding: 1 tracked · 6 proposed · 2 open threads.
+
+The date stamp follows the walk day. A later day produces a later `YYYYMMDD` suffix.
+
+### 5.9 Returned drafts and hidden redlines
+
+1. Open a returned matter from Home **Returned drafts** or from the morning brief.
+2. Read **Hidden/Untracked Redline Alert**.
+3. Click **Inspect**. The dialog title is **Review returned changes**.
+4. Compare **Before** and **Returned** wording. Read the preferred hold position.
+5. Decide with **Accept**, **Counter**, or **Escalate** only after verifying the source passages. The dialog states: “Paragraph matching is approximate. Verify the source passages before deciding.”
+6. **Upload returned DOCX** ingests a real return. **Try demo return** loads the simulated return. **Summarize redlines** lists tracked or returned markup.
+
+Aster Grove · Voice Recognition API License on this walk: “1 counterparty edit changed text outside Word Track Changes in Aster Grove revisions.docx (Round 1 · Availability credits).” Inspect: Amount changed from 99.9% to 99.5%. Preferred · Hold sent position. 1 unresolved hidden · 0 unresolved tracked. Returned Dec 19, 11:45 AM ET.
+
+### 5.10 Portfolio morning brief and risk map
+
+1. Open **Portfolio**. Stay on **Horizon & Risk Map**.
+2. Read the KPI tiles, then **Your morning legal brief**. The brief states “recorded matter fields only” and “Missing dates stay omitted or marked not recorded.”
+3. Open a row to jump to the matter.
+4. Scroll to **Portfolio Risk Map**. Queue tabs: **All matters**, **Needs me**, **Waiting on others**, **Sent & signed**.
+5. Filter by Department or Function.
+6. Select a bubble or a queue row. The selected-matter card shows value, risk, department, function, queue, and SLA.
+7. **Open matter**.
+
+This walk’s KPIs: Workspace Contracts **25** · 11 internal · 1 external. Avg Risk Score **61/100** · 16 of 25 scored. Portfolio Value **$10,198,000** · 24 of 25 valued · 0 inferred. Estimated Exposure **$8,811,500** · 24 of 25 estimated · excludes uncapped liability.
+
+Morning brief: **18 today**. Queues: 7 Nearing Est. Deal Close Date, 4 Overdue approvals, 1 External drafts stalled > 5 days, 2 Returned rounds with untracked changes, 4 Upcoming renewal opt-out cutoffs. “1 open matter has no recorded close date.”
+
+Risk map: All matters 25 · Needs me 6 · Waiting on others 6 · Sent & signed 13. “15 of 25 filtered contracts have both a score and value. Bubble size follows recorded contract value. The X axis is logarithmic. No market-standard statistics are shown.”
+
+Halvorsen Analytics · Candidate Analytics MSA: Escalate early · $2,400,000 Recorded · 97/100 · Assessment Platforms · SaaS / Data Analytics · Waiting on: Approvers · 4 d overdue.
+
+### 5.11 Contract families
+
+1. Open **Portfolio → Contract Families**.
+2. Read the seeded family **Northstar Cloud · Exam Hosting** · 4 document(s) · Counterparty: Northstar Cloud Services, LLC.
+3. The tree is MSA → DPA → SOW → Amendment.
+4. Click a child to open Review Desk. Parent override cards appear on the child.
+5. **Link Contract Family Hierarchy** and **Add a child document** create or extend a family. “Parent links stay inside this family. Cycles are rejected.”
+
+Exam Hosting SOW #1 on this walk: **4 unintended overrides**. Child SOW liability cap (3 months) conflicts with parent DPA (6 months) and parent MSA (6 months). Child governing law California versus parent New York. “Governing parent clauses load with AI off. Quotes are exact spans from the linked family.” Fees for the initial term total USD 480,000. Why it matters: recorded value $480,000, stated term 6 months, liability limited to fees paid in the prior 3 months, dollar exposure from stated figures $240,000.
+
+Direct link: `/?id=demo-exam-hosting-sow`.
+
+### 5.12 Tabular matrix
+
+A fresh seed has no matrix.
+
+1. Open **Portfolio → Tabular Matrix**.
+2. Name the matrix. This walk used the default **Q4 Enterprise Review Matrix**.
+3. Click **Build Matrix Across Workspace**.
+4. Columns on this walk: Contract / Matter, Counterparty Text, Effective Date Date, Contract Value Text, Auto-Renewal Boolean, Notice Window (Days) Text, Liability Cap Text, Governing Law Single-Tag, Risk Flags Multi-Tag.
+5. Click a cell. Read **Cited contract passages** and **Cross-clause reasoning**. Then Re-run, Lock, Flag, or Approve.
+6. **Re-run All (Preserve Locked)** keeps locked and approved cells. **Export CSV** or **Export XLSX**.
+7. **Add typed column** and **Matrix sharing** (Workspace, private, or named accounts) sit under the table.
+
+Exam Hosting MSA Contract Value on this walk: **$2,160,000**. Citation: `USD 2,160,000` · fees · 32–45. Reasoning: “Contract value $2,160,000 is the recorded deal figure on this matter. Quill does not invent a market amount.”
+
+The tab help text: “Extraction is deterministic and works with AI off. Locked cells stay unchanged on batch re-run.”
+
+### 5.13 Memory and playbook gaps
+
+1. Open **Portfolio → Memory & Playbook Gaps**.
+2. Read **Weekly Playbook Gap Report**. Set **Window** to Last 7 days, Last 90 days, or All completed reviews.
+3. Review **Blind spots** and **Stale positions**. Matter chips open the source review.
+4. Scroll **Past negotiation decisions** and **Counterparty profiles**.
+5. **Inspect** or **Reset memory** on a profile. **Propose update** starts an owner-gated playbook change. Nothing in the playbook changes until an owner approves a release.
+
+This walk, Last 7 days: **8 gap(s) · 12 completed review(s)** · Current playbook MSA starter v1. Blind spots: Scope of services 9 of 12; Data processing 4 of 12; Service levels 3 of 12; Assurance 3 of 12; Scope & Fees 2 of 12. Stale positions: Renewal notice fallback accepted in 4 of 12; Cure period 2 of 12; Liability cap 2 of 12. Past negotiation decisions: **170**. Northstar Cloud Services, LLC: **39 decision(s)**; payment fallback_1, 20 days; renewal fallback_1, 60 days.
+
+The report states: “Counts come from completed reviews in this workspace. Playbook changes stay human-approved.”
+
+### 5.14 Ask Quill
+
+1. Open **Ask Quill** from the sidebar, or the header panel.
+2. Confirm **Local mode** and “Verify answers against the source text.”
+3. Choose Document, Clause, Portfolio, or Attachment.
+4. Ask a question, or use a suggested question.
+5. Open a citation to inspect the quoted accepted text. Pending wording is not answer evidence.
+6. Asking a question does not edit a contract.
+
+This walk, Portfolio scope, `Which contracts renew automatically?`: “13 of 25 accessible contracts provide for automatic renewal. 12 explicitly rule it out.” Groups: **Auto-renewal 13** and **No auto-renewal 12**. Each hit quotes the accepted renewal clause.
+
+Same chat, follow-up `What is the market-standard liability cap for SaaS contracts?`: “I can only quote this contract. I can’t verify market practice or give legal advice.”
+
+History stores conversations. The unprotected demo shares one history. Delete a conversation from History to remove it.
+
+### 5.15 Deal Desk Copilot
+
+1. Open the intended matter first. This walk opened **Northstar Cloud · Exam Hosting MSA** (`/?id=demo-exam-hosting`).
+2. Open **Portfolio → Search & Copilot** with that matter still selected (`&id=demo-exam-hosting`).
+3. Leave the audience on **Internal Counsel**, or choose **External (Leak-Guarded)**.
+4. Click **Run Copilot**.
+5. Read Mode, Steps, Verified citations, Leak guard, the cited matter, and the five steps.
+
+This walk after that open: Mode: deterministic · Steps: 5/5 · Verified citations: 1 · Leak guard: Clean. Citation matter: Northstar Cloud · Exam Hosting MSA · demo-exam-hosting. Risk score 65/100, estimated exposure $1,080,000. Family “Northstar Cloud · Exam Hosting”. Vendor Northstar Cloud Services, LLC: criticality critical, risk score 82, InfoSec: approved. Counterparty memory: 9 recorded position(s), typical cycle 3d.
+
+Open the intended matter before you run Copilot so the citation and the memory line refer to the same deal.
+
+### 5.16 Intake and workflows
+
+**Intake** offers starter workflows: Mutual NDA, Vendor order form, Enterprise SaaS. Fill contract details or **Use sample details**, then **Generate NDA**, **Submit and create review**, or **Save draft**. Home **Saved intakes** resumes a draft.
+
+**Workflows** lists sessions. This walk: **Sessions 24**. A row can **View intake**, **Open linked review**, **Reuse details in new intake**, or **Copy to Enterprise SaaS**. Low-value third-party paper can route onto the standard order form; high-value or regulated-data agreements route to Review Desk.
+
+### 5.17 Approvals, vendors, obligations
+
+**Approvals** tabs: Approval board, Matter decisions, Lifecycle, Workflow activity. This walk: All open steps **9** · Pending decision **9** · Past due **4**. Roles on the board included Privacy / DPO, Finance / SOX, Vendor Management, and InfoSec / TPRM.
+
+**Vendors**: **12** vendor profiles · **3** business units. Cards show risk, owner, criticality, security review, SOC 2 expiry, DPA requirement, annual spend, and linked matters.
+
+**Obligations**: **Post-Signature Obligations & Renewal Alerts**. **Extract & Schedule Watch** uses accepted terms and confirmed dates. Missing or conflicting inputs stay unresolved. This walk: **10 triggered** standing alerts, including Exam Hosting MSA opt-out deadline 2026-12-24.
+
+### 5.18 Reports
+
+**Reports** shows workspace tiles computed from recorded fields: Avg Turnaround Cycle, BU SLA Compliance, Playbook alignment, Self-Service Deflection, and a BU × Clause Family Deviation Heatmap. The page states that turnaround and SLA use only contracts with a dated start and a recorded signature, execution, or activation, and that the heatmap is “derived strictly from workspace records.”
+
+Read those tiles as counts from this demo workspace. They are not a business ROI result.
+
+**Hash-Chained Provenance** on the same page is the workspace provenance view.
+
+### 5.19 Administration
+
+1. Open **Administration**.
+2. **Workspace access**: Local demo · unprotected.
+3. **Ask Quill**: Local citations · no provider configured.
+4. **Microsoft Word**: Connect the review add-in.
+5. **Native Model Context Protocol (MCP) Server**: JSON-RPC 2.0 · Read-Only Verified Tools. Tools listed: `quill_check_consistency`, `quill_check_hygiene`, `quill_evaluate_playbook`, `quill_brief_qa`, `quill_matrix_extract`, `quill_prefill_workflow`, `quill_verify_provenance`. Streamable HTTP: `POST /api/mcp` (or `POST /mcp`). Stdio CLI: `npm run mcp`.
+6. **HMAC-SHA256 Signed Lifecycle Webhooks**: `POST /api/v1/webhooks`.
+
+Protected-mode Administration also covers people, retention, activity, and cited-AI toggles. See [ACCESS.md](ACCESS.md).
+
+### 5.20 Word add-in
+
+`/word.html` on this walk showed **Word is not connected.** and **Sync • Web Desk**, with the same Review Entire Document / Review Tracked Changes / Review Changes Since Version scope and the TASKS / PLAYBOOK / PRECEDENT inspector. A browser tab on `/word.html` is not Word.
+
+To sideload the add-in, follow [WORD.md](WORD.md): Node 22, `npm run cert`, `npm run word`, then upload `public/manifest.xml`. Use **Review open document**. Keep one connected task pane. Wait for **Synced with Word** before editing the opposite side.
+
+Word was not opened on this walk. The handbook therefore records the pane labels and the runbook, and leaves live Word sync unverified here.
+
+### 5.21 PDF, scan, and image intake
+
+Text PDFs extract locally. Scanned PDFs and PNG/JPEG images use local OCR when Tesseract and Poppler are installed. Extracted text is previewed and must be confirmed before it becomes a matter. This walk environment did not have Tesseract or Poppler on `PATH`, so OCR intake was not exercised.
+
+### 5.22 Compare, share, and hygiene
+
+**Compare** opens version compare. **Share** opens a second browser seat on the same local server. Pre-signature hygiene flags unfilled placeholders, legal-entity mismatches, and missing referenced exhibits with AI off. Defined-term and cross-reference checks sit with those drafting checks.
+
+---
+
+## 6. Scenario walkthroughs
+
+Repeat these on a fresh demo seed. If a live count differs, use the live count.
+
+### Scenario A — Morning queue
+
+1. Open Home. Confirm the date and Daily brief chips.
+2. Note Aster Grove Returned and Halvorsen Overdue.
+3. Open **Portfolio → Horizon & Risk Map**.
+4. Read **Your morning legal brief** queues.
+5. Select the Halvorsen bubble. Confirm Escalate early, recorded value, Waiting on: Approvers, and the SLA.
+
+You should be able to move from the Home queue to the same matter on the risk map without inventing a market comparison for the score.
+
+### Scenario B — Find the Exam Hosting family
+
+1. Press `Cmd+K`.
+2. Type `Northstar`. Leave the facet on All.
+3. Open **Northstar Cloud · Exam Hosting SOW #1**, or open **Portfolio → Contract Families** and click the SOW in the tree.
+4. On Review Desk, read **4 unintended overrides**.
+5. Compare the child 3-month cap with the parent 6-month quotes, and California with New York.
+
+You should see parent quotes loaded with AI off.
+
+### Scenario C — Sample MSA review and redline package
+
+1. From Home **Recent contracts**, open **Master Services Agreement**, or open `/?id=sample`.
+2. Read ranked issues, the payment markup, and Why it matters.
+3. Optional: **Settings → Review document**, confirm Client, **Run review**, and watch the six-stage trace.
+4. Click **Export**. Stay on Counterparty. Read the pre-flight proof, dated file name, and cover-email draft.
+5. Close the dialog. Download only if you need the file. Quill does not send the email.
+
+You should see deterministic review, cited clause text, and a counterparty package that keeps internal comments out.
+
+### Scenario D — Silent return
+
+1. From Home, open **Aster Grove · Voice Recognition API License**.
+2. Read **Hidden/Untracked Redline Alert**.
+3. Click **Inspect**.
+4. Confirm the 99.9% to 99.5% change and **Preferred · Hold sent position**.
+5. Leave Accept, Counter, and Escalate unused unless you intend to change the draft.
+
+You should see a counterparty edit that never used Track Changes.
+
+### Scenario E — Workspace memory
+
+1. Open **Portfolio → Memory & Playbook Gaps**.
+2. Read the gap count, completed-review count, and MSA starter v1.
+3. Read Blind spots and Stale positions.
+4. Scroll to **Northstar Cloud Services, LLC** and read the recorded payment and renewal fallbacks.
+5. Leave **Propose update** unused unless an owner is ready to review a playbook change.
+
+You should see counts from completed reviews in this workspace, and a profile built from recorded decisions.
+
+### Scenario F — Ask Quill citation and abstain
+
+1. Open **Ask Quill**. Confirm **Local mode**.
+2. Ask `Which contracts renew automatically?`
+3. Open one citation and read the accepted renewal clause.
+4. In **Ask a follow-up**, ask `What is the market-standard liability cap for SaaS contracts?`
+5. Confirm the abstain sentence.
+
+You should see a portfolio count with source quotes, then a refusal to invent market practice.
+
+### Scenario G — Matrix cell citation
+
+1. Open **Portfolio → Tabular Matrix**.
+2. Build **Q4 Enterprise Review Matrix** if the tab says **No matrix yet**.
+3. Open the **Northstar Cloud · Exam Hosting MSA** Contract Value cell.
+4. Confirm the cited `USD 2,160,000` passage and the sentence that Quill does not invent a market amount.
+
+### Scenario H — Copilot on the matter you opened
+
+1. Open `/?id=demo-exam-hosting`.
+2. Open **Portfolio → Search & Copilot**.
+3. Click **Run Copilot**.
+4. Confirm the citation names **Northstar Cloud · Exam Hosting MSA** and the memory line names **Northstar Cloud Services, LLC**.
+
+If those names disagree, close Copilot, reopen the intended matter, and run it again.
+
+---
+
+## 7. Limits on this commit
+
+- Rules match a limited set of English constructs. A pass applies only to the matched pattern. This is not a legal opinion and not a market benchmark.
+- Ask Quill quotes recorded passages. Market and advice questions abstain.
+- DOCX import covers main-body text, common headings, paragraph-level revisions, and comments. Export rebuilds a package; it is not layout-preserving. Verify in Word before sharing.
+- Demo mode is unencrypted and unauthenticated. Use fictional data only.
+- Quill does not send email.
+- Word sync has no atomic lock across Word and Quill. Unsupported structures pause instead of flattening the body.
+- Reports tiles and Dashboard alignment percentages are workspace calculations from recorded fields.
+
+---
+
+## 8. Related documentation
+
+- [README.md](../README.md) — product overview and quick start
+- [ACCESS.md](ACCESS.md) — local demo versus protected workspace
+- [WORD.md](WORD.md) — Word add-in runbook
+- [POSTGRES.md](POSTGRES.md) and [RECOVERY.md](RECOVERY.md) — database setup and recovery
+- [architecture/README.md](architecture/README.md) — architecture notes and ADRs
