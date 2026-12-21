@@ -967,7 +967,7 @@ export function createHandler(options) {
             waitingLabel: waitingLabel(step.requestedAt, nowMs),
             lifecycleState,
             currentlyWith: currentlyWithLabel(doc.lifecycle?.ballInCourt, lifecycleState),
-            recordedDecision: decisionRecordLabel(step, nowMs),
+            recordedDecision: decisionRecordLabel(step),
           });
         } catch (err) {
           if (err?.status === 401 || err?.status === 404) {

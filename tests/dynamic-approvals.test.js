@@ -164,8 +164,8 @@ test("bottleneck board reports holders, scoped cards, dependency pills and wait 
   });
   const recorded = recordedEmailLinkDecisions([{ ...doc, approvals: steps }], now);
   assert.equal(recorded.length, 1);
-  assert.match(recorded[0].recordLabel, /Approved Today 9:59 AM · from email link/);
-  assert.equal(decisionRecordLabel(steps.find((step) => step.id === gcOpen.id), now), recorded[0].recordLabel);
+  assert.match(recorded[0].recordLabel, /Approved Dec 21, 9:59 AM ET · from email link/);
+  assert.equal(decisionRecordLabel(steps.find((step) => step.id === gcOpen.id)), recorded[0].recordLabel);
 });
 
 test("selecting a playbook rung recalculates clause-scoped approvals from recorded facts", () => {

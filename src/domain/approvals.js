@@ -123,24 +123,25 @@ export function dependencyLabel(step, steps = []) {
   return null;
 }
 
-export function decisionRecordLabel(step, nowMs = Date.now()) {
+export function decisionRecordLabel(step) {
   if (!step?.decidedAt) return null;
   const decided = new Date(step.decidedAt);
   if (!Number.isFinite(decided.getTime())) return null;
-  const zone = { timeZone: "America/New_York" };
-  const today = new Date(nowMs).toLocaleDateString("en-US", zone);
-  const day = decided.toLocaleDateString("en-US", zone);
-  const when = day === today
-    ? "Today"
-    : decided.toLocaleDateString("en-US", { ...zone, month: "short", day: "numeric" });
-  const time = decided.toLocaleTimeString("en-US", { ...zone, hour: "numeric", minute: "2-digit" });
+  // Match other Quill records: saved date and time in America/New_York, with ET.
+  const when = decided.toLocaleString("en-US", {
+    month: "short",
+    day: "numeric",
+    hour: "numeric",
+    minute: "2-digit",
+    timeZone: "America/New_York",
+  }) + " ET";
   const verb = step.status === "approved"
     ? "Approved"
     : step.status === "revision_requested"
       ? "Revision requested"
       : "Decided";
   const channel = step.decisionChannel === "email_link" ? " · from email link" : "";
-  return `${verb} ${when} ${time}${channel}`;
+  return `${verb} ${when}${channel}`;
 }
 
 function defaultRungApprover(rungKey) {
@@ -645,7 +646,7 @@ export function recordedEmailLinkDecisions(docs = [], nowMs = Date.now()) {
         decidedBy: step.decidedBy || null,
         decisionChannel: step.decisionChannel,
         status: step.status,
-        recordLabel: decisionRecordLabel(step, nowMs),
+        recordLabel: decisionRecordLabel(step),
       });
     }
   }
