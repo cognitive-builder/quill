@@ -158,6 +158,12 @@ test("protected roles hide private playbooks, private matrices, and restricted m
   assert.ok(readerList.includes(extra.id));
   assert.equal(editorList.includes(extra.id), false);
   await call(`doc?id=${extra.id}`, editor, null, 404);
+  await call(`drafting?id=${extra.id}`, editor, null, 404);
+  const readerDraft = await call(`drafting?id=${extra.id}`, reader);
+  assert.equal(readerDraft.id, extra.id);
+  assert.equal(readerDraft.contracts.some((item) => item.id === extra.id), true);
+  const editorDraft = await call("drafting?id=sample", editor);
+  assert.equal(editorDraft.contracts.some((item) => item.id === extra.id), false);
 });
 
 test("matter grants still hide mixed matrices from accounts without every member", (t) => {

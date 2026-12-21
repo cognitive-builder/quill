@@ -1620,7 +1620,7 @@ export function createHandler(options) {
           });
         }
         if (route === "/api/drafting") {
-          const playbook = resolvePlaybook(doc.settings || {}, savedPlaybooks(doc.settings));
+          const playbook = resolvePlaybook(doc.settings || {}, savedPlaybooks(doc.settings, actor));
           const contracts = [...store.reviewIndex()];
           const owners = contracts.map((row) => row.owner).filter(Boolean);
           const accounts = store.protectedMode ? assignableAccounts(store, doc.id) : [];
