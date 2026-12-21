@@ -67,6 +67,19 @@ dialog.wide:has(.rounds) {
 .rounds .line button {
   min-height: 44px;
 }
+.wordRoundTripAnalysis button {
+  justify-self: start;
+  width: auto;
+  max-width: 100%;
+  min-width: 44px;
+  height: auto;
+  box-sizing: border-box;
+  white-space: normal;
+  overflow: visible;
+  text-overflow: clip;
+  line-height: 1.35;
+  padding: 10px 16px;
+}
 .rounds .line > select {
   flex: 1 1 230px;
 }
@@ -243,6 +256,11 @@ dialog.wide:has(.rounds) {
   .wordRoundTripAnalysis button {
     min-height: 44px;
     height: auto;
+  }
+  .wordRoundTripAnalysis button {
+    max-width: 100%;
+    white-space: normal;
+    overflow: visible;
   }
   .hiddenRedlineAlert {
     flex-wrap: wrap;
