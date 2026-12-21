@@ -9,6 +9,7 @@ import { canTransition, checkActivationGate } from "../src/domain/lifecycle.js";
 import { createMatrix } from "../src/domain/matrix.js";
 import { buildMonthlyCommitments, evaluateStandingAlerts, extractObligations } from "../src/domain/obligations.js";
 import { buildHorizonBrief, buildPortfolioRiskMap } from "../src/domain/portfolio.js";
+import { negotiationTimeline } from "../src/domain/timeline.js";
 import { evaluateWorkflowSession } from "../src/domain/workflows.js";
 import { Workspace } from "../src/server/access.js";
 import { seedDemoWorkspace } from "../src/server/demo.js";
@@ -240,4 +241,19 @@ test("linked intake, completion history and issue decisions drive longitudinal a
   assert.ok(roi.deflectionRatePct > 0 && roi.deflectionRatePct < 100);
   assert.ok(roi.issueLanding.proposed && roi.issueLanding.tracked && roi.issueLanding.accepted);
   assert.ok(roi.playbookAdherence.fallbackDistribution.walk_away > 0);
+});
+
+test("seeded matters expose a negotiation timeline from stored history only", (t) => {
+  const { store } = seeded(t);
+  const doc = store.load("demo-accessibility");
+  const timeline = negotiationTimeline(doc, { now: now.toISOString() });
+  assert.ok(timeline.counts.versions >= 1);
+  assert.ok(timeline.counts.turns >= 1);
+  assert.ok(timeline.counts.returns >= 1);
+  assert.ok(timeline.counts.comments >= 1);
+  assert.ok(timeline.counts.lifecycle >= 1);
+  assert.equal(timeline.cycleTime.recorded, true);
+  const blob = JSON.stringify(timeline).toLowerCase();
+  assert.equal(blob.includes("last seen"), false);
+  assert.equal(blob.includes("dispute"), false);
 });
