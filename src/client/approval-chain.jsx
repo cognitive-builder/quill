@@ -27,6 +27,27 @@ export function ElapsedBadge({ requestedAt, nowMs }) {
   return <span className="elapsedBadge">{assignedElapsed(requestedAt, nowMs)}</span>;
 }
 
+export function decisionRecordLabel(step) {
+  if (!step?.decidedAt) return null;
+  const decided = new Date(step.decidedAt);
+  if (!Number.isFinite(decided.getTime())) return null;
+  // Match other Quill records: saved date and time in America/New_York, with ET.
+  const when = decided.toLocaleString("en-US", {
+    month: "short",
+    day: "numeric",
+    hour: "numeric",
+    minute: "2-digit",
+    timeZone: "America/New_York",
+  }) + " ET";
+  const verb = step.status === "approved"
+    ? "Approved"
+    : step.status === "revision_requested"
+      ? "Revision requested"
+      : "Decided";
+  const channel = step.decisionChannel === "email_link" ? " · from email link" : "";
+  return `${verb} ${when}${channel}`;
+}
+
 function StageList({ steps }) {
   return (
     <ol className="approvalChainList">

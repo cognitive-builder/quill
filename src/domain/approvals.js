@@ -2,7 +2,7 @@
 // Approver-Column Bottleneck Board & Single-Use HMAC Email-Link Tokens (Layer 4).
 
 import { createHmac, createHash, timingSafeEqual, randomBytes } from "node:crypto";
-import { addBusinessDaysIso, isOpenApproval } from "./lifecycle.js";
+import { addBusinessDaysIso, currentlyWithLabel, isOpenApproval, STATE_LABELS } from "./lifecycle.js";
 import { rungLabel, selectedRung, starterMsa } from "./playbook.js";
 import { canonicalJson, sha256Hex } from "./provenance.js";
 import { extractDealMetrics } from "./risk.js";
@@ -85,6 +85,63 @@ export function assignedElapsed(requestedAt, nowMs = Date.now()) {
   const hours = Math.floor(minutes / 60);
   if (hours < 48) return `Assigned ${hours}h ago`;
   return `Assigned ${Math.floor(hours / 24)}d ago`;
+}
+
+export function waitingLabel(requestedAt, nowMs = Date.now()) {
+  const started = Date.parse(requestedAt);
+  if (!Number.isFinite(started)) return "Wait time not recorded";
+  const elapsedMs = Math.max(0, nowMs - started);
+  const minutes = Math.floor(elapsedMs / 60_000);
+  if (minutes < 1) return "Waiting just now";
+  if (minutes < 60) return `Waiting ${minutes} min`;
+  const hours = Math.floor(minutes / 60);
+  if (hours < 48) return `Waiting ${hours} h`;
+  return `Waiting ${Math.floor(hours / 24)} d`;
+}
+
+export function scopedDeviationCards(logicCondition) {
+  return String(logicCondition || "")
+    .split(" · ")
+    .map((part) => part.replace(/^Auto-route triggered:\s*/, "").trim())
+    .filter(Boolean);
+}
+
+export function dependencyLabel(step, steps = []) {
+  if (!step) return null;
+  if (step.status === "waiting_dependency") {
+    const blockers = (step.dependsOnStepIds || [])
+      .map((id) => steps.find((item) => item.id === id))
+      .filter((item) => item && item.status !== "approved" && item.status !== "superseded");
+    if (!blockers.length || blockers.some((item) => item.approverRole === "legal_manager")) {
+      return "After counsel approves";
+    }
+    const labels = [...new Set(blockers.map((item) => item.approverLabel || item.approverRole))];
+    return `After ${labels.join(" and ")} approve${labels.length === 1 ? "s" : ""}`;
+  }
+  if (step.status === "pending") return "Yours to approve";
+  if (step.status === "revision_requested") return "Revision requested";
+  return null;
+}
+
+export function decisionRecordLabel(step) {
+  if (!step?.decidedAt) return null;
+  const decided = new Date(step.decidedAt);
+  if (!Number.isFinite(decided.getTime())) return null;
+  // Match other Quill records: saved date and time in America/New_York, with ET.
+  const when = decided.toLocaleString("en-US", {
+    month: "short",
+    day: "numeric",
+    hour: "numeric",
+    minute: "2-digit",
+    timeZone: "America/New_York",
+  }) + " ET";
+  const verb = step.status === "approved"
+    ? "Approved"
+    : step.status === "revision_requested"
+      ? "Revision requested"
+      : "Decided";
+  const channel = step.decisionChannel === "email_link" ? " · from email link" : "";
+  return `${verb} ${when}${channel}`;
 }
 
 function defaultRungApprover(rungKey) {
@@ -479,6 +536,8 @@ export function buildApproverBoard(docs = [], nowMs = Date.now()) {
     const steps = Array.isArray(doc?.approvals) ? doc.approvals : [];
     if (!steps.some(isOpenApproval)) continue;
     const { contractValueUsd, contractValueSource } = extractDealMetrics(doc);
+    const lifecycleState = doc.lifecycle?.state || null;
+    const currentlyWith = currentlyWithLabel(doc.lifecycle?.ballInCourt, lifecycleState);
     for (const step of steps) {
       if (!isOpenApproval(step)) continue;
       const colKey = step.approverRole;
@@ -510,21 +569,86 @@ export function buildApproverBoard(docs = [], nowMs = Date.now()) {
         contractValueSource,
         status: step.status,
         logicCondition: step.logicCondition,
+        clauseIds: [...(step.clauseIds || [])],
+        ruleIds: [...(step.ruleIds || [])],
+        scopedDeviations: scopedDeviationCards(step.logicCondition),
+        dependsOnStepIds: [...(step.dependsOnStepIds || [])],
+        dependencyLabel: dependencyLabel(step, steps),
+        holding: step.status === "pending",
         requestedAt: step.requestedAt || null,
         elapsedLabel: assignedElapsed(step.requestedAt, nowMs),
+        waitingLabel: waitingLabel(step.requestedAt, nowMs),
         waitingDays,
         overdue,
         nudgeCount: step.nudgeCount || 0,
+        lastNudgedAt: step.lastNudgedAt || null,
+        lifecycleState,
+        lifecycleLabel: lifecycleState ? STATE_LABELS[lifecycleState] || lifecycleState : null,
+        currentlyWith,
       });
       columns.set(colKey, col);
     }
   }
   return [...columns.values()]
-    .map((col) => ({
-      ...col,
-      pendingCount: col.items.filter((i) => i.status === "pending").length,
-      overdueCount: col.items.filter((i) => i.overdue).length,
-      items: col.items.sort((a, b) => b.waitingDays - a.waitingDays),
-    }))
+    .map((col) => {
+      const holding = col.items.filter((item) => item.holding);
+      return {
+        ...col,
+        pendingCount: holding.length,
+        holdingCount: new Set(holding.map((item) => item.reviewId)).size,
+        overdueCount: col.items.filter((i) => i.overdue).length,
+        items: col.items.sort((a, b) => b.waitingDays - a.waitingDays),
+      };
+    })
     .sort((a, b) => b.overdueCount - a.overdueCount || b.pendingCount - a.pendingCount);
+}
+
+export function buildApproverHolders(columns = []) {
+  const holders = [];
+  for (const col of columns) {
+    const holding = (col.items || []).filter((item) => item.holding);
+    if (!holding.length) continue;
+    const byAssignee = new Map();
+    for (const item of holding) {
+      const key = `${item.assigneeUsername || ""}:${item.assignee || col.approverLabel}`;
+      const row = byAssignee.get(key) || {
+        approverRole: col.approverRole,
+        approverLabel: col.approverLabel,
+        assignee: item.assignee || null,
+        assigneeUsername: item.assigneeUsername ?? null,
+        matters: [],
+      };
+      if (!row.matters.some((matter) => matter.reviewId === item.reviewId)) {
+        row.matters.push({ reviewId: item.reviewId, title: item.title, waitingLabel: item.waitingLabel });
+      }
+      byAssignee.set(key, row);
+    }
+    for (const row of byAssignee.values()) {
+      holders.push({ ...row, matterCount: row.matters.length });
+    }
+  }
+  return holders.sort((a, b) => b.matterCount - a.matterCount || String(a.assignee || a.approverLabel).localeCompare(String(b.assignee || b.approverLabel)));
+}
+
+export function recordedEmailLinkDecisions(docs = [], nowMs = Date.now()) {
+  const rows = [];
+  for (const doc of docs) {
+    for (const step of doc.approvals || []) {
+      if (step.decisionChannel !== "email_link" || !step.decidedAt || step.status === "superseded") continue;
+      rows.push({
+        stepId: step.id,
+        reviewId: doc.id,
+        title: doc.title,
+        approverRole: step.approverRole,
+        approverLabel: step.approverLabel || step.approverRole,
+        assignee: step.assignee || null,
+        decidedAt: step.decidedAt,
+        decidedBy: step.decidedBy || null,
+        decisionChannel: step.decisionChannel,
+        status: step.status,
+        recordLabel: decisionRecordLabel(step),
+      });
+    }
+  }
+  return rows.sort((a, b) => Date.parse(b.decidedAt) - Date.parse(a.decidedAt));
 }

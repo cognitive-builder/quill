@@ -17,7 +17,7 @@ import { accountLabel } from "./insights-data.js";
 import { locationFor, taskRoute } from "./navigation.js";
 import { managesMatter, mayDecide } from "../domain/assignments.js";
 import { HAPPY_PATH_STATES, STATE_LABELS, currentlyWithLabel } from "../domain/lifecycle.js";
-import { LogicConditionBadge, ElapsedBadge } from "./approval-chain.jsx";
+import { LogicConditionBadge, ElapsedBadge, decisionRecordLabel } from "./approval-chain.jsx";
 import { NegotiationTimeline } from "./timeline.jsx";
 import { resolveEffectivePolicy } from "../domain/vendors.js";
 import "./workflow-pages.css";
@@ -175,11 +175,16 @@ function MatterPicker({ id, tab }) {
 }
 
 function Board({ revision }) {
-  const { navigate, route } = useDesk();
+  const { navigate, route, role, toast } = useDesk();
   const board = useResource("/api/approvals/board", revision);
+  const [busy, setBusy] = useState("");
+  const [link, setLink] = useState(null);
   if (!board.data) return <LoadState source={board} />;
   const columns = board.data.columns;
   const items = columns.flatMap((col) => col.items);
+  const holders = board.data.holders || [];
+  const emailLinkDecisions = board.data.emailLinkDecisions || [];
+  const canAct = role === "owner" || role === "reviewer";
   const filters = [
     ["all", "All open steps", () => true],
     ["pending", "Pending decision", (i) => i.status === "pending"],
@@ -189,6 +194,33 @@ function Board({ revision }) {
   ];
   const [filter, , matches] = filters.find(([key]) => key === route.filter) || filters[0];
   const setFilter = (filter) => navigate("approvals", { filter: filter === "all" ? null : filter });
+  async function act(item, type) {
+    if (!canAct || busy) return;
+    setBusy(`${item.stepId}:${type}`);
+    try {
+      const result = await response(`/api/approvals?id=${encodeURIComponent(item.reviewId)}`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ type, stepId: item.stepId }),
+      });
+      if (type === "nudge") toast("Reminder logged · No email sent");
+      if (type === "mintEmailToken" && result.emailLink?.token) {
+        const href = `${location.origin}/?view=approve&token=${encodeURIComponent(result.emailLink.token)}`;
+        setLink({ stepId: item.stepId, href });
+        try {
+          await navigator.clipboard.writeText(href);
+          toast("Approval link ready · Quill did not send email");
+        } catch {
+          toast("Approval link ready · Copy it below. Quill did not send email");
+        }
+      }
+      board.reload();
+    } catch (error) {
+      toast(error.message);
+    } finally {
+      setBusy("");
+    }
+  }
   return (
     <>
       <div className="clmKpiGrid" role="group" aria-label="Filter approval steps">
@@ -205,8 +237,31 @@ function Board({ revision }) {
           </button>
         ))}
       </div>
+      <section className="clmCard holderStrip" aria-label="Approvers holding matters">
+        <div className="clmCardHead">
+          <h2>Who is holding matters</h2>
+          <span className="clmSub">From recorded assignments and open decisions only</span>
+        </div>
+        {!holders.length ? (
+          <p className="clmSub">No approver currently holds a pending decision.</p>
+        ) : (
+          <ul className="holderList">
+            {holders.map((holder) => (
+              <li key={`${holder.approverRole}:${holder.assigneeUsername || holder.assignee || "unassigned"}`}>
+                <strong>{accountLabel(holder.assignee, holder.assigneeUsername) || holder.approverLabel}</strong>
+                <span className="clmSub">{holder.approverLabel}</span>
+                <span>
+                  Holding {holder.matterCount} matter{holder.matterCount === 1 ? "" : "s"}
+                  {": "}
+                  {holder.matters.map((matter) => matterName(matter.title)).join(" · ")}
+                </span>
+              </li>
+            ))}
+          </ul>
+        )}
+      </section>
       <div className="clmCardHead">
-        <h2>Across all matters</h2>
+        <h2>Approver bottleneck board</h2>
         <button type="button" onClick={board.reload}>
           <RefreshCw /> Refresh board
         </button>
@@ -237,21 +292,41 @@ function Board({ revision }) {
                   <span className="clmTabBadge">{visible.length}</span>
                 </div>
                 {col.assignee && <span className="clmSub">{accountLabel(col.assignee, col.assigneeUsername)}</span>}
+                {col.holdingCount > 0 && (
+                  <span className="clmSub">Holding {col.holdingCount} matter{col.holdingCount === 1 ? "" : "s"}</span>
+                )}
                 {visible.map((item) => (
-                  <a
-                    key={`${item.reviewId}:${item.stepId}`}
-                    className="boardCard"
-                    href={locationFor(...taskRoute("approval", item.reviewId, item.stepId))}
-                    onClick={(e) => {
-                      if (e.metaKey || e.ctrlKey || e.shiftKey || e.altKey) return;
-                      e.preventDefault();
-                      navigate(...taskRoute("approval", item.reviewId, item.stepId));
-                    }}
-                  >
-                    <span className="clmCardHead">
-                      <strong>{matterName(item.title)}</strong>
-                      <ArrowRight />
-                    </span>
+                  <article key={`${item.reviewId}:${item.stepId}`} className="boardCard">
+                    <a
+                      className="boardCardLink"
+                      href={locationFor(...taskRoute("approval", item.reviewId, item.stepId))}
+                      onClick={(e) => {
+                        if (e.metaKey || e.ctrlKey || e.shiftKey || e.altKey) return;
+                        e.preventDefault();
+                        navigate(...taskRoute("approval", item.reviewId, item.stepId));
+                      }}
+                    >
+                      <span className="clmCardHead">
+                        <strong>{matterName(item.title)}</strong>
+                        <ArrowRight />
+                      </span>
+                    </a>
+                    {item.dependencyLabel && (
+                      <span className={`clmPill ${item.holding ? "warning" : "neutral"}`}>{item.dependencyLabel}</span>
+                    )}
+                    {item.lifecycleLabel && (
+                      <span className="clmSub">
+                        {item.lifecycleLabel}
+                        {item.currentlyWith ? ` · Currently with ${item.currentlyWith}` : ""}
+                      </span>
+                    )}
+                    {item.scopedDeviations?.length > 0 && (
+                      <ul className="scopedCards" aria-label={`Scoped deviations for ${col.approverLabel}`}>
+                        {item.scopedDeviations.map((deviation) => (
+                          <li key={deviation}>{deviation}</li>
+                        ))}
+                      </ul>
+                    )}
                     <LogicConditionBadge condition={item.logicCondition} />
                     {!col.assignee && <span className="clmSub">{accountLabel(item.assignee, item.assigneeUsername)}</span>}
                     <ElapsedBadge requestedAt={item.requestedAt} />
@@ -259,15 +334,60 @@ function Board({ revision }) {
                     <span className="clmCardHead">
                       <Status status={item.status} />
                       <span className={item.overdue ? "clmPill high" : "clmSub"}>
-                        {item.waitingDays}d waiting{item.overdue ? " · Past due" : ""}
+                        {item.waitingLabel}
+                        {item.overdue ? " · Past due" : ""}
                       </span>
                     </span>
-                  </a>
+                    {item.nudgeCount > 0 && (
+                      <span className="clmSub">
+                        Reminder logged {item.nudgeCount} time{item.nudgeCount === 1 ? "" : "s"}
+                        {item.lastNudgedAt ? ` · ${shortTime(item.lastNudgedAt)}` : ""}
+                      </span>
+                    )}
+                    {canAct && item.status === "pending" && (
+                      <div className="wpActions boardActions">
+                        <button
+                          type="button"
+                          disabled={Boolean(busy)}
+                          onClick={() => act(item, "nudge")}
+                        >
+                          <Bell /> Nudge
+                        </button>
+                        <button
+                          type="button"
+                          className="outline"
+                          disabled={Boolean(busy)}
+                          onClick={() => act(item, "mintEmailToken")}
+                        >
+                          Prepare approval link
+                        </button>
+                      </div>
+                    )}
+                    {link?.stepId === item.stepId && (
+                      <p className="clmSub boardLink">
+                        Copy this signed link. Quill does not send email.{" "}
+                        <a href={link.href}>{link.href}</a>
+                      </p>
+                    )}
+                  </article>
                 ))}
               </div>
             );
           })}
         </div>
+      )}
+      {emailLinkDecisions.length > 0 && (
+        <section className="clmCard" aria-label="Recorded email-link decisions">
+          <div className="clmCardHead">
+            <h2>Recorded email-link decisions</h2>
+            <span className="clmSub">Exact timestamps from saved decisions</span>
+          </div>
+          {emailLinkDecisions.map((row) => (
+            <p key={row.stepId} className="clmSub">
+              {matterName(row.title)} · {row.approverLabel} · {row.recordLabel}
+            </p>
+          ))}
+        </section>
       )}
     </>
   );
@@ -392,7 +512,7 @@ function Matter({ id, revision, tab }) {
             </div>
           )}
           {visible.map((step) => (
-            <Decision key={step.id} step={step} {...controls} canEdit={canEdit && !needsRouting}
+            <Decision key={step.id} id={id} step={step} {...controls} canEdit={canEdit && !needsRouting}
               accounts={accounts} ownerUsername={ownerUsername} />
           ))}
           {previous.length > 0 && (
@@ -422,10 +542,11 @@ function Matter({ id, revision, tab }) {
   );
 }
 
-function Decision({ step, canEdit, busy, run, accounts, ownerUsername }) {
+function Decision({ id, step, canEdit, busy, run, accounts, ownerUsername }) {
   const desk = useDesk();
-  const { protectedMode } = desk;
+  const { protectedMode, toast } = desk;
   const [note, setNote] = useState("");
+  const [approvalLink, setApprovalLink] = useState("");
   const pending = step.status === "pending";
   const revision = step.status === "revision_requested";
   const assigned = Boolean(step.assigneeUsername);
@@ -462,7 +583,7 @@ function Decision({ step, canEdit, busy, run, accounts, ownerUsername }) {
       )}
       {step.decidedBy ? (
         <p className="clmSub">
-          {decisionBy(step)} · {shortTime(step.decidedAt)}
+          {decisionBy(step)} · {decisionRecordLabel(step) || shortTime(step.decidedAt)}
           {step.decisionNote && ` · ${step.decisionNote}`}
         </p>
       ) : (
@@ -495,9 +616,36 @@ function Decision({ step, canEdit, busy, run, accounts, ownerUsername }) {
         <div className="wpActions">
           <button type="button" disabled={busy}
             onClick={() => run("approvals", { type: "nudge", stepId: step.id }, "Reminder logged · No email sent")}>
-            <Bell /> Log reminder ({step.nudgeCount || 0})
+            <Bell /> Nudge ({step.nudgeCount || 0})
+          </button>
+          <button type="button" className="outline" disabled={busy}
+            onClick={async () => {
+              try {
+                const result = await response(`/api/approvals?id=${encodeURIComponent(id)}`, {
+                  method: "POST",
+                  headers: { "Content-Type": "application/json" },
+                  body: JSON.stringify({ type: "mintEmailToken", stepId: step.id }),
+                });
+                const href = `${location.origin}/?view=approve&token=${encodeURIComponent(result.emailLink.token)}`;
+                setApprovalLink(href);
+                try {
+                  await navigator.clipboard.writeText(href);
+                } catch {
+                  /* The link remains visible for copying. */
+                }
+                toast("Approval link ready · Quill did not send email");
+              } catch (error) {
+                toast(error.message);
+              }
+            }}>
+            Prepare approval link
           </button>
         </div>
+      )}
+      {approvalLink && (
+        <p className="clmSub boardLink">
+          Copy this signed link. Quill does not send email. <a href={approvalLink}>{approvalLink}</a>
+        </p>
       )}
     </article>
   );
@@ -1127,5 +1275,105 @@ function MatterList({ query }) {
         </div>
       ))}
     </>
+  );
+}
+
+export function EmailApprovalPage() {
+  const { route, navigate, toast, protectedMode } = useDesk();
+  const token = route.token || "";
+  const [preview, setPreview] = useState(null);
+  const [error, setError] = useState("");
+  const [busy, setBusy] = useState(false);
+  const [record, setRecord] = useState("");
+  useEffect(() => {
+    let current = true;
+    setError("");
+    setPreview(null);
+    if (!token) {
+      setError("This approval link is missing its signed token.");
+      return undefined;
+    }
+    response(`/api/approvals/email?token=${encodeURIComponent(token)}`).then(
+      (data) => current && setPreview(data),
+      (err) => current && setError(err.message),
+    );
+    return () => {
+      current = false;
+    };
+  }, [token]);
+  async function decide() {
+    if (!preview || busy) return;
+    setBusy(true);
+    setError("");
+    try {
+      const result = await response("/api/approvals/email", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ token, decision: "approved" }),
+      });
+      const step = (result.approvals || []).find((item) => item.id === preview.stepId);
+      setRecord(decisionRecordLabel(step) || "Approved · from email link");
+      toast("Approval recorded · from email link");
+    } catch (err) {
+      setError(err.message);
+    } finally {
+      setBusy(false);
+    }
+  }
+  return (
+    <div className="clmWrap workflowPage">
+      <section className="clmCard emailApproval" aria-label="Email-link approval">
+        <div className="clmCardHead">
+          <h2>Approval link</h2>
+          <span className="clmSub">Quill does not send email. This page records a signed decision.</span>
+        </div>
+        {error && <p className="wpError" role="alert">{error}</p>}
+        {!preview && !error && <p className="clmSub" role="status">Checking the signed approval link…</p>}
+        {preview && (
+          <>
+            <h3>{matterName(preview.title)}</h3>
+            <p className="clmSub">
+              {preview.approverLabel} · {preview.assignee || "Unassigned"}
+            </p>
+            {preview.dependencyLabel && <span className="clmPill warning">{preview.dependencyLabel}</span>}
+            {preview.lifecycleState && (
+              <p className="clmSub">
+                {STATE_LABELS[preview.lifecycleState] || preview.lifecycleState}
+                {preview.currentlyWith ? ` · Currently with ${preview.currentlyWith}` : ""}
+              </p>
+            )}
+            {preview.scopedDeviations?.length > 0 && (
+              <ul className="scopedCards">
+                {preview.scopedDeviations.map((deviation) => (
+                  <li key={deviation}>{deviation}</li>
+                ))}
+              </ul>
+            )}
+            <LogicConditionBadge condition={preview.logicCondition} />
+            <ElapsedBadge requestedAt={preview.requestedAt} />
+            <p className="clmSub">{preview.waitingLabel}</p>
+            {protectedMode && (
+              <p className="clmSub">A protected workspace also requires the assigned account to be signed in.</p>
+            )}
+            {record ? (
+              <p className="wpNotice" role="status">{record}</p>
+            ) : (
+              <div className="wpActions">
+                <button type="button" className="primary" disabled={busy} onClick={decide}>
+                  <Check /> Approve
+                </button>
+              </div>
+            )}
+            <button
+              type="button"
+              className="outline"
+              onClick={() => navigate("approvals", { id: preview.reviewId, tab: "approvals", stepId: preview.stepId })}
+            >
+              Open matter decisions <ArrowRight />
+            </button>
+          </>
+        )}
+      </section>
+    </div>
   );
 }

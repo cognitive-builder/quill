@@ -43,7 +43,7 @@ import NotificationBell from "./notifications.jsx";
 import MatterAccess from "./matter-access.jsx";
 import Portfolio from "./portfolio.jsx";
 import Operations from "./operations.jsx";
-import Governance from "./governance.jsx";
+import Governance, { EmailApprovalPage } from "./governance.jsx";
 import Intake from "./intake.jsx";
 import { Playbooks } from "./playbook-library.jsx";
 import Handbook from "./handbook.jsx";
@@ -190,7 +190,10 @@ export function Sidebar({ compact = false }) {
 
 export function Workspace() {
   const { route, navigate, setNavOpen, ask, assistantOpen, openRepoSearch } = useDesk();
-  const [, label, , Page] = pages.find(([key]) => key === route.view) || ["", "Page not found"];
+  const approve = route.view === "approve";
+  const [, label, , Page] = approve
+    ? ["approve", "Approval link", CheckCheck, EmailApprovalPage]
+    : pages.find(([key]) => key === route.view) || ["", "Page not found"];
   const ownTitle = ["home", "dashboard", "contracts", "work", "handbook", "usage"].includes(route.view);
   useEffect(() => {
     document.title = `${label} · Quill`;

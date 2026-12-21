@@ -50,11 +50,18 @@ import {
   readWorkspacePolicy,
   validateWorkspacePolicy,
 } from "../domain/workspace-policy.js";
-import { checkActivationGate, isOpenApproval, normalizeLifecycle, transitionLifecycle } from "../domain/lifecycle.js";
+import { checkActivationGate, currentlyWithLabel, isOpenApproval, normalizeLifecycle, transitionLifecycle } from "../domain/lifecycle.js";
 import { draftingPayload, draftingPeople } from "../domain/drafting.js";
 import {
   applyApprovalDecision,
   buildApproverBoard,
+  buildApproverHolders,
+  recordedEmailLinkDecisions,
+  scopedDeviationCards,
+  dependencyLabel,
+  waitingLabel,
+  assignedElapsed,
+  decisionRecordLabel,
   evaluateApprovals,
   mintEmailApprovalToken,
   nudgeApprovalStep,
@@ -919,6 +926,56 @@ export function createHandler(options) {
       }
       // A signed link is sufficient only in the local demo. A protected
       // workspace also requires the live session of its assigned account.
+      if (req.method === "GET" && route === "/api/approvals/email") {
+        const nowMs = store.now();
+        emailApprovalFailures = emailApprovalFailures.filter((at) => at > nowMs - 60_000);
+        check(emailApprovalFailures.length < 20, "Too many invalid approval link attempts. Try again in a minute.", 429);
+        const recipient = store.protectedMode ? store.require(req) : null;
+        if (recipient) store.authorize(recipient, "round");
+        const token = typeof url.searchParams.get("token") === "string" ? url.searchParams.get("token") : "";
+        try {
+          const secret = store.approvalSecret();
+          const claims = verifyEmailApprovalToken(token, { secret, now: nowMs });
+          check(store.has(claims.reviewId), "Document not found", 404);
+          checkEmailApprovalAccess(store, claims.reviewId);
+          const doc = store.load(claims.reviewId);
+          const steps = evaluateApprovals(doc, approvalInputs(doc));
+          const step = savedApproval(doc, steps, claims.stepId);
+          check(!recipient || mayDecide(recipient, step.assigneeUsername),
+            "Only the assigned account can decide this approval.", 403);
+          check(step.status === "pending" && step.emailTokenDigest && claims.assignee === (step.assigneeUsername || step.assignee),
+            "This approval link is no longer active.", 409);
+          verifyEmailApprovalToken(token, {
+            secret,
+            now: nowMs,
+            expectedDigest: step.emailTokenDigest,
+            used: Boolean(step.emailTokenUsed),
+          });
+          const lifecycleState = doc.lifecycle?.state || null;
+          return json({
+            reviewId: doc.id,
+            title: doc.title,
+            stepId: step.id,
+            approverLabel: step.approverLabel,
+            assignee: step.assignee || null,
+            status: step.status,
+            logicCondition: step.logicCondition,
+            scopedDeviations: scopedDeviationCards(step.logicCondition),
+            dependencyLabel: dependencyLabel(step, steps),
+            requestedAt: step.requestedAt || null,
+            elapsedLabel: assignedElapsed(step.requestedAt, nowMs),
+            waitingLabel: waitingLabel(step.requestedAt, nowMs),
+            lifecycleState,
+            currentlyWith: currentlyWithLabel(doc.lifecycle?.ballInCourt, lifecycleState),
+            recordedDecision: decisionRecordLabel(step),
+          });
+        } catch (err) {
+          if (err?.status === 401 || err?.status === 404) {
+            emailApprovalFailures.push(nowMs);
+          }
+          throw err;
+        }
+      }
       if (post && route === "/api/approvals/email") {
         const nowMs = store.now();
         emailApprovalFailures = emailApprovalFailures.filter((at) => at > nowMs - 60_000);
@@ -1176,8 +1233,11 @@ export function createHandler(options) {
       }
       if (req.method === "GET" && route === "/api/approvals/board") {
         const docs = [...store.documents()];
+        const columns = buildApproverBoard(docs);
         return json({
-          columns: buildApproverBoard(docs),
+          columns,
+          holders: buildApproverHolders(columns),
+          emailLinkDecisions: recordedEmailLinkDecisions(docs),
           runtime: approvalRuntimeInfo(store, await runtime()),
         });
       }

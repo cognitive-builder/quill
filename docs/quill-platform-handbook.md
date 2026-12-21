@@ -327,7 +327,7 @@ Open the intended matter before you run Copilot so the citation and the memory l
 
 ### 5.17 Approvals, vendors, obligations
 
-**Approvals** tabs: Approval board, Matter decisions, Lifecycle, Workflow activity. This walk: All open steps **9** · Pending decision **9** · Past due **4**. Roles on the board included Privacy / DPO, Finance / SOX, Vendor Management, and InfoSec / TPRM.
+**Approvals** tabs: Approval board, Matter decisions, Lifecycle, Workflow activity. The Approval board is an approver bottleneck board: it lists who is holding matters from recorded assignments and open decisions, groups scoped deviation cards by named approver, and shows `Yours to approve` or `After counsel approves`, wait duration from the recorded assignment, LOGIC CONDITION badges, elapsed assignment time, lifecycle state, and Currently with. **Nudge** logs a reminder in the workspace and does not send email. **Prepare approval link** creates a signed one-click link for copying; Quill does not send that link. A decision from the link is recorded with an exact timestamp and `from email link`. This walk: All open steps **9** · Pending decision **9** · Past due **4**. Roles on the board included Privacy / DPO, Finance / SOX, Vendor Management, and InfoSec / TPRM.
 
 **Vendors**: **12** vendor profiles · **3** business units. Cards show risk, owner, criticality, security review, SOC 2 expiry, DPA requirement, annual spend, and linked matters.
 

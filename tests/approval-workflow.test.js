@@ -55,7 +55,7 @@ async function openMatter(t, vendorId = "vnd-vanguard-learning", contractValueUs
   const decide = (stepId, decision = "approved", status) =>
     request("approvals", { type: "decide", stepId, decision, note: "Checked the cap" }, status);
   const mint = async (stepId) => (await request("approvals", { type: "mintEmailToken", stepId })).emailLink.token;
-  return { request, decide, mint, events, folder };
+  return { request, decide, mint, events, folder, port: server.address().port };
 }
 
 test("HTTP signature and activation recheck current terms, including metadata in the transition itself", async (t) => {
@@ -185,6 +185,26 @@ for (const channel of ["web", "email_link"]) {
     await request("lifecycle", { to: "ready_for_signature" });
   });
 }
+
+test("signed email-link preview and decision record a timestamp without sending mail", async (t) => {
+  const { request, mint, port } = await openMatter(t);
+  const { approvals: [step] } = await request("approvals", { type: "evaluate" });
+  const token = await mint(step.id);
+  const previewRes = await fetch(`http://127.0.0.1:${port}/api/approvals/email?token=${encodeURIComponent(token)}`);
+  const preview = await previewRes.json();
+  assert.equal(previewRes.status, 200, preview.error);
+  assert.equal(preview.stepId, step.id);
+  assert.equal(preview.dependencyLabel, "Yours to approve");
+  assert.ok(preview.waitingLabel);
+  const decided = await request("approvals/email", { token, decision: "approved" });
+  assert.equal(decided.approvals.find((item) => item.id === step.id).decisionChannel, "email_link");
+  assert.ok(decided.approvals.find((item) => item.id === step.id).decidedAt);
+  const board = await request("approvals/board");
+  assert.ok(Array.isArray(board.holders));
+  assert.ok(board.emailLinkDecisions.some((row) => row.stepId === step.id && /from email link/.test(row.recordLabel)));
+  const replay = await fetch(`http://127.0.0.1:${port}/api/approvals/email?token=${encodeURIComponent(token)}`);
+  assert.equal(replay.status, 409);
+});
 
 test("a later approval cannot clear another reviewer's revision; resolving it retains the earlier decision", async (t) => {
   const { request, decide } = await openMatter(t, "vnd-northstar-cloud");
