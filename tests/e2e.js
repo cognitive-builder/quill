@@ -1167,6 +1167,51 @@ async function checkContractLifecycle(page) {
   console.log("Contract lifecycle, Currently with badge, and Activate Contract confirmation ✓");
 }
 
+async function checkClauseScopedApprovals(page) {
+  await page.goto(`${origin}/?id=demo-insights`);
+  await visible(page.locator(".desk .stage"));
+  await visible(page.getByRole("button", { name: "Approval", exact: true }));
+  await visible(page.getByText("Currently with Internal"));
+  await visible(page.getByRole("region", { name: "Required approval chain" }));
+  await page.goto(`${origin}/?view=approvals&id=demo-insights&tab=approvals`);
+  await visible(page.getByRole("heading", { name: "Approval steps" }));
+  await visible(page.getByText("LOGIC CONDITION").first());
+  await visible(page.getByText(/Assigned /).first());
+  const before = await (await fetch(`${origin}/api/approvals?id=demo-insights`)).json();
+  const review = await (await fetch(`${origin}/api/doc?id=demo-insights`)).json();
+  const openChange = (review.changes || []).find(
+    (change) => change.ruleId && ["proposed", "tracked"].includes(change.status) && !change.escalated,
+  );
+  assert.ok(openChange, "demo-insights needs an open playbook change to select a rung");
+  const proposed = await fetch(`${origin}/api/action?id=demo-insights`, {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({
+      author: "Counsel",
+      action: {
+        type: "propose",
+        id: openChange.id,
+        clauseId: openChange.clauseId,
+        after: openChange.after,
+        reason: openChange.reason,
+        position: "Fallback 2",
+        rung: "fallback_2",
+        expectedRevision: review.revision,
+      },
+    }),
+  });
+  assert.equal(proposed.status, 200);
+  const after = await (await fetch(`${origin}/api/approvals?id=demo-insights`)).json();
+  assert.ok(after.approvals.some((step) => /Fallback 2 selected/.test(step.logicCondition || "")));
+  assert.notDeepEqual(
+    before.approvals.filter((step) => step.status !== "superseded").map((step) => step.logicCondition).sort(),
+    after.approvals.filter((step) => step.status !== "superseded").map((step) => step.logicCondition).sort(),
+  );
+  await page.goto(`${origin}/?view=approvals&id=demo-insights&tab=approvals`);
+  await visible(page.getByText(/Fallback 2 selected/).first());
+  console.log("Clause-scoped approval chain, logic conditions, and elapsed assignment time ✓");
+}
+
 async function checkContractHierarchy(page) {
   await page.goto(`${origin}/?view=portfolio&tab=families`);
   await visible(page.getByRole("tab", { name: /Contract Families/ }));
@@ -1933,6 +1978,7 @@ try {
   await checkMemoryPlaybookGaps(a);
   await checkPortfolioRiskMap(a);
   await checkContractLifecycle(a);
+  await checkClauseScopedApprovals(a);
   await checkContractHierarchy(a);
   await checkProvenance(a);
   await checkNegotiationPosture(a);

@@ -2260,5 +2260,103 @@ dialog.activateDialog .wpActions {
   font-size: 10px;
   padding: 3px 4px 5px;
 }
+.approvalChain {
+  display: grid;
+  gap: 6px;
+  margin: 10px 0 4px;
+  padding: 8px 10px;
+  border: 1px solid #d7deeb;
+  border-radius: 10px;
+  background: #f8fafc;
+}
+.approvalChain.compact .approvalChainList {
+  gap: 2px;
+}
+.approvalChainDetails summary {
+  cursor: pointer;
+  color: #44516a;
+  font-size: 12px;
+  line-height: 1.4;
+}
+.approvalChainDetails[open] {
+  max-height: 220px;
+  overflow: auto;
+}
+.approvalChainHead {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+.approvalChainHead button {
+  min-height: 32px;
+}
+.approvalChainList {
+  display: grid;
+  gap: 8px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+.approvalChainStage {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 6px 10px;
+}
+.logicConditionBadge {
+  display: grid;
+  gap: 2px;
+  padding: 6px 8px;
+  border-radius: 8px;
+  background: #eef3ff;
+  color: #243656;
+  font-size: 12px;
+  line-height: 1.4;
+}
+.logicConditionBadge small {
+  color: #315bdb;
+  font-size: 10px;
+  font-weight: 700;
+  letter-spacing: 0.04em;
+}
+.elapsedBadge {
+  color: #54627a;
+  font-size: 12px;
+}
+.rungPicker {
+  display: grid;
+  gap: 6px;
+}
+.rungPickerButtons {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+.rungPickerButtons button,
+button.inspectorRung {
+  min-height: 36px;
+}
+button.inspectorRung {
+  width: 100%;
+  text-align: left;
+  cursor: pointer;
+}
+button.inspectorRung:disabled {
+  cursor: default;
+}
+.walkAwayRung {
+  background: repeating-linear-gradient(-45deg, #fff7ed, #fff7ed 8px, #ffedd5 8px, #ffedd5 16px);
+}
+@media (max-width: 520px) {
+  .rungPickerButtons button,
+  button.inspectorRung,
+  .approvalChainHead button,
+  .approvalChainDetails summary,
+  .inspectorEditActions button {
+    min-width: 44px;
+    min-height: 44px;
+  }
+}
 
 

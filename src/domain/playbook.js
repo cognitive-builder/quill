@@ -12,6 +12,12 @@ const PRIORITIES = ["High", "Medium", "Low"];
 const KINDS = ["msa", "nda", "dpa", "custom"];
 const MSA_IDS = new Set(Object.keys(ruleNames));
 export const LADDER_RUNGS = ["standard", "fallback_1", "fallback_2", "walk_away"];
+export const RUNG_POSITION = {
+  standard: "Preferred",
+  fallback_1: "Fallback",
+  fallback_2: "Fallback 2",
+  walk_away: "Walk-away",
+};
 export const APPROVER_ROLE_LABELS = {
   reviewer: "Reviewer",
   legal_manager: "Legal manager",
@@ -132,6 +138,29 @@ export function approverLabel(role, name) {
   if (typeof name === "string" && name.trim()) return name.trim();
   if (typeof role === "string" && role.trim()) return APPROVER_ROLE_LABELS[role.trim()] || role.trim();
   return "Reviewer";
+}
+
+export function selectedRung(change) {
+  if (LADDER_RUNGS.includes(change?.rung)) return change.rung;
+  if (change?.escalated || change?.position === "Walk-away") return "walk_away";
+  if (change?.position === "Fallback 2") return "fallback_2";
+  if (change?.position === "Fallback") return "fallback_1";
+  if (change?.position === "Preferred") return "standard";
+  return null;
+}
+
+export function positionForRung(rung) {
+  return RUNG_POSITION[rung] || "Custom";
+}
+
+export function rungLabel(rung, ladder) {
+  const recorded = ladder?.[rung]?.label;
+  if (typeof recorded === "string" && recorded.trim()) return recorded.trim();
+  if (rung === "standard") return "Standard";
+  if (rung === "fallback_1") return "Fallback 1";
+  if (rung === "fallback_2") return "Fallback 2";
+  if (rung === "walk_away") return "Walk-away";
+  return "Playbook rung";
 }
 
 export function normalizeRule(raw, index = 0) {
@@ -911,6 +940,7 @@ function scorecardPill(outcome) {
 }
 
 function landingRung(finding, change) {
+  if (LADDER_RUNGS.includes(change?.rung)) return change.rung;
   if (finding?.outcome === "Passed") return "standard";
   if (finding?.outcome === "Fallback acceptable") return "fallback_1";
   if (change?.escalated || finding?.outcome === "Missing" || finding?.outcome === "Needs review") return "walk_away";

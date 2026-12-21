@@ -7,6 +7,7 @@ import path from "node:path";
 import { once } from "node:events";
 import {
   applyApprovalDecision,
+  assignedElapsed,
   buildApproverBoard,
   evaluateApprovals,
   mintEmailApprovalToken,
@@ -86,6 +87,58 @@ test("evaluateApprovals routes Finance/SOX, Privacy/DPO, InfoSec, and GC with de
 
   const board = buildApproverBoard([{ ...doc, approvals: steps }]);
   assert.ok(board.some((col) => col.approverRole === "finance_sox" && col.pendingCount === 1));
+  assert.ok(board.flatMap((col) => col.items).every((item) => item.logicCondition && item.elapsedLabel));
+});
+
+test("selecting a playbook rung recalculates clause-scoped approvals from recorded facts", () => {
+  const playbook = starterMsa();
+  const doc = {
+    id: "rev-rungs",
+    title: "Rung routing MSA",
+    revision: 2,
+    clauses: [
+      { id: "p1", kind: "p", text: "1. Deliverables remain with Provider." },
+      { id: "p6", kind: "p", text: "6. Aggregate liability shall not exceed three (3) months of fees." },
+    ],
+    changes: [
+      {
+        id: "c-ip",
+        ruleId: "ownership",
+        clauseId: "p1",
+        title: "Ownership of Deliverables",
+        status: "proposed",
+        position: "Preferred",
+        rung: "standard",
+      },
+    ],
+    dealVariables: { contractValueUsd: 2_400_000 },
+  };
+
+  const standard = evaluateApprovals(doc, { playbook, dealVariables: doc.dealVariables });
+  assert.equal(standard.some((step) => step.approverRole === "legal_manager"), false);
+  assert.ok(standard.some((step) => step.approverRole === "finance_sox"));
+  assert.ok(standard.every((step) => step.logicCondition.startsWith("Auto-route triggered:")));
+
+  const fallback = evaluateApprovals({
+    ...doc,
+    changes: [{ ...doc.changes[0], position: "Fallback", rung: "fallback_1" }],
+  }, { playbook, dealVariables: doc.dealVariables });
+  const manager = fallback.find((step) => step.approverRole === "legal_manager");
+  assert.ok(manager, "Fallback 1 on ownership routes to Legal Manager");
+  assert.match(manager.logicCondition, /Fallback 1 selected on Deliverable ownership/);
+
+  const second = evaluateApprovals({
+    ...doc,
+    changes: [{ ...doc.changes[0], position: "Fallback 2", rung: "fallback_2" }],
+  }, { playbook, dealVariables: doc.dealVariables });
+  const counsel = second.find((step) => step.approverRole === "general_counsel");
+  assert.ok(counsel, "Fallback 2 on ownership routes to General Counsel");
+  assert.match(counsel.logicCondition, /Fallback 2 selected on Deliverable ownership/);
+  assert.equal(second.some((step) => step.approverRole === "legal_manager"), false);
+
+  const elapsed = assignedElapsed("2026-12-21T03:00:00.000Z", Date.parse("2026-12-21T05:10:00.000Z"));
+  assert.equal(elapsed, "Assigned 2h ago");
+  assert.equal(assignedElapsed(null), "Assignment time not recorded");
 });
 
 test("Finance decisions bind value, scope and wording, not comments; retired requests never revive", () => {

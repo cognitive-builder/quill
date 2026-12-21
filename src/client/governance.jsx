@@ -17,6 +17,7 @@ import { accountLabel } from "./insights-data.js";
 import { locationFor, taskRoute } from "./navigation.js";
 import { managesMatter, mayDecide } from "../domain/assignments.js";
 import { HAPPY_PATH_STATES, STATE_LABELS, currentlyWithLabel } from "../domain/lifecycle.js";
+import { LogicConditionBadge, ElapsedBadge } from "./approval-chain.jsx";
 import { resolveEffectivePolicy } from "../domain/vendors.js";
 import "./workflow-pages.css";
 
@@ -250,8 +251,9 @@ function Board({ revision }) {
                       <strong>{matterName(item.title)}</strong>
                       <ArrowRight />
                     </span>
-                    <span className="clmSub">{reason(item.logicCondition)}</span>
+                    <LogicConditionBadge condition={item.logicCondition} />
                     {!col.assignee && <span className="clmSub">{accountLabel(item.assignee, item.assigneeUsername)}</span>}
+                    <ElapsedBadge requestedAt={item.requestedAt} />
                     {item.slaDueAt && <span className="clmSub">Due {shortTime(item.slaDueAt)}</span>}
                     <span className="clmCardHead">
                       <Status status={item.status} />
@@ -444,7 +446,8 @@ function Decision({ step, canEdit, busy, run, accounts, ownerUsername }) {
         </h3>
         <Status status={step.status} />
       </div>
-      <p>{reason(step.logicCondition)}</p>
+      <LogicConditionBadge condition={step.logicCondition} />
+      <ElapsedBadge requestedAt={step.requestedAt} />
       {step.status !== "approved" && <Assignment accounts={accounts} current={step.assigneeUsername} label={`${step.approverLabel} approver`}
         busy={busy} warning="Reassignment replaces this request and any dependent decisions. Previous decisions remain in the history."
         onAssign={(change) => run("assignments", {

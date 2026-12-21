@@ -149,6 +149,13 @@
   color: var(--text);
   text-decoration: none;
 }
+.workflowPage .logicConditionBadge,
+.workflowPage .elapsedBadge {
+  display: grid;
+}
+.workflowPage .elapsedBadge {
+  display: inline;
+}
 .workflowPage .boardCard .clmCardHead:first-child,
 .workflowPage .wpStarters .clmCardHead {
   flex-wrap: nowrap;
