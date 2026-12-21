@@ -4,8 +4,11 @@ import {
   answerPortfolioQuestion,
   buildHorizonBrief,
   buildPortfolioRiskMap,
+  CLOSE_DATE_NEAR_DAYS,
+  EXTERNAL_STALL_DAYS,
   isEscalateEarly,
   queueForMatter,
+  RENEWAL_OPT_OUT_DAYS,
   searchRepository,
   slaCountdown,
   waitingOnParty,
@@ -120,6 +123,144 @@ test("brief leads with unresolved hidden changes and spreads equal urgency acros
   assert.deepEqual(urgent.map((issue) => issue.affected[0].sourceId), ["c-diff", "d-diff", "legal", "legal", "finance"]);
 });
 
+test("Horizon queues use only recorded close dates, overdue SLAs, stall clocks, returns and opt-out cutoffs", () => {
+  const docs = [
+    {
+      id: "close-soon",
+      title: "Nearing close",
+      lifecycle: { state: "approval", ballInCourt: "approvers" },
+      dealVariables: { estimatedCloseDate: "2026-05-10" },
+    },
+    {
+      id: "close-later",
+      title: "Later close",
+      lifecycle: { state: "internal_review" },
+      dealVariables: { estimatedCloseDate: "2026-06-20" },
+    },
+    {
+      id: "close-missing",
+      title: "No close date",
+      lifecycle: { state: "draft" },
+    },
+    {
+      id: "close-invented",
+      title: "Bad close date",
+      lifecycle: { state: "draft" },
+      dealVariables: { estimatedCloseDate: "soon", effectiveDate: "2026-05-08" },
+    },
+    {
+      id: "overdue-approval",
+      title: "Overdue approval",
+      lifecycle: { state: "approval" },
+      approvals: [{
+        id: "fin-1", status: "pending", approverRole: "finance",
+        requestedAt: "2026-05-01T12:00:00Z", slaDueAt: "2026-05-02T12:00:00Z",
+      }],
+    },
+    {
+      id: "pending-approval",
+      title: "Pending approval",
+      lifecycle: { state: "approval" },
+      approvals: [{
+        id: "legal-1", status: "pending", approverRole: "legal",
+        requestedAt: "2026-05-03T12:00:00Z", slaDueAt: "2026-05-06T12:00:00Z",
+      }],
+    },
+    {
+      id: "no-sla",
+      title: "Approval without SLA",
+      lifecycle: { state: "approval" },
+      approvals: [{ id: "priv-1", status: "pending", approverRole: "privacy", requestedAt: "2026-05-01T12:00:00Z" }],
+    },
+    {
+      id: "stalled",
+      title: "Stalled draft",
+      lifecycle: { state: "counterparty_review", ballInCourt: "counterparty", enteredStateAt: "2026-04-27T12:00:00Z" },
+      rounds: [{ id: "r1", createdAt: "2026-04-27T12:00:00Z", returns: [] }],
+    },
+    {
+      id: "fresh-external",
+      title: "Fresh external",
+      lifecycle: { state: "counterparty_review", ballInCourt: "counterparty", enteredStateAt: "2026-05-02T12:00:00Z" },
+    },
+    {
+      id: "stall-unknown",
+      title: "Stall unknown",
+      lifecycle: { state: "counterparty_review", ballInCourt: "counterparty" },
+    },
+    {
+      id: "returned",
+      title: "Returned round",
+      lifecycle: { state: "internal_review" },
+      rounds: [{
+        id: "r2", createdAt: "2026-05-01T12:00:00Z",
+        returns: [{ createdAt: "2026-05-03T12:00:00Z", issues: [{ id: "u1", tracking: "Untracked" }] }],
+      }],
+    },
+    {
+      id: "active-renewal",
+      title: "Active renewal",
+      lifecycle: { state: "active" },
+    },
+    {
+      id: "renewal-unknown",
+      title: "Renewal unknown",
+      lifecycle: { state: "active" },
+    },
+  ];
+  const obligations = [
+    {
+      id: "obl-active-renewal-renewal", docId: "active-renewal", category: "renewal",
+      status: "open", autoRenew: true, dueDate: "2026-05-20", renewalDate: "2026-06-19",
+    },
+    {
+      id: "obl-renewal-unknown-renewal", docId: "renewal-unknown", category: "renewal",
+      status: "open", autoRenew: true, dueDate: null, renewalDate: null,
+    },
+    {
+      id: "obl-later", docId: "active-renewal", category: "renewal",
+      status: "open", autoRenew: true, dueDate: "2026-08-01", renewalDate: "2026-09-01",
+    },
+  ];
+  const brief = buildHorizonBrief(docs, { now, obligations });
+  assert.equal(CLOSE_DATE_NEAR_DAYS, 14);
+  assert.equal(EXTERNAL_STALL_DAYS, 5);
+  assert.equal(RENEWAL_OPT_OUT_DAYS, 30);
+  assert.deepEqual(brief.queues.closeDates.map((row) => row.docId), ["close-soon"]);
+  assert.equal(brief.queues.closeDates[0].estimatedCloseDate, "2026-05-10");
+  assert.match(brief.queues.closeDates[0].summary, /Est\. Deal Close Date 2026-05-10/);
+  assert.equal(brief.coverage.closeDateMissing, 9);
+  assert.deepEqual(brief.queues.overdueApprovals.map((row) => row.docId), ["overdue-approval"]);
+  assert.equal(brief.queues.overdueApprovals[0].sourceId, "fin-1");
+  assert.ok(!brief.queues.overdueApprovals.some((row) => row.docId === "no-sla"));
+  assert.deepEqual(brief.queues.stalledExternal.map((row) => row.docId), ["stalled"]);
+  assert.equal(brief.queues.stalledExternal[0].stalledDays, 7);
+  assert.equal(brief.coverage.stallDurationMissing, 1);
+  assert.deepEqual(brief.queues.returnedRounds.map((row) => row.docId), ["returned"]);
+  assert.equal(brief.queues.returnedRounds[0].sourceId, "u1");
+  assert.match(brief.queues.returnedRounds[0].summary, /2026-05-03/);
+  assert.deepEqual(brief.queues.renewalOptOuts.map((row) => row.docId), ["active-renewal"]);
+  assert.equal(brief.queues.renewalOptOuts[0].dueDate, "2026-05-20");
+  assert.equal(brief.coverage.renewalDateMissing, 1);
+  assert.doesNotMatch(JSON.stringify(brief.queues), /market standard|off standard in \d+%/i);
+});
+
+test("missing recorded dates stay omitted and extracted renewals never invent a cutoff", () => {
+  const brief = buildHorizonBrief([
+    { id: "open", title: "Open MSA", lifecycle: { state: "internal_review" } },
+    {
+      id: "renew-text",
+      title: "Active MSA",
+      lifecycle: { state: "active" },
+      clauses: [{ id: "term", kind: "p", text: "This Agreement automatically renews unless either party provides 30 days' written notice." }],
+    },
+  ], { now });
+  assert.deepEqual(brief.queues.closeDates, []);
+  assert.deepEqual(brief.queues.renewalOptOuts, []);
+  assert.equal(brief.coverage.closeDateMissing, 1);
+  assert.ok(brief.coverage.renewalDateMissing >= 1);
+});
+
 test("log-scale bubbles place higher value to the right, higher risk upward, and keep markers on the plot", () => {
   const points = [10_000, 100_000, 1_000_000, 2_400_000].flatMap((contractValueUsd) =>
     [0, 50, 75, 100].map((overallRiskScore) => ({ contractValueUsd, overallRiskScore })),
@@ -178,6 +319,10 @@ test("Closed contracts do not leak stale hidden changes or pending approvals int
   assert.deepEqual(brief.waitingCounterparty, []);
   assert.deepEqual(brief.bottlenecks, []);
   assert.deepEqual(brief.readyToActivate.map((r) => r.docId), ["executed"]);
+  assert.deepEqual(brief.queues.closeDates, []);
+  assert.deepEqual(brief.queues.overdueApprovals, []);
+  assert.deepEqual(brief.queues.stalledExternal, []);
+  assert.deepEqual(brief.queues.returnedRounds, []);
 });
 
 test("Risk map, brief and hidden-only search agree about unresolved redlines", () => {

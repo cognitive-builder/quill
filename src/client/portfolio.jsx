@@ -106,6 +106,85 @@ function MorningBrief({ urgent }) {
   );
 }
 
+const HORIZON_QUEUES = [
+  ["closeDates", "Nearing Est. Deal Close Date", "No recorded close dates in the next 14 days."],
+  ["overdueApprovals", "Overdue approvals", "No approvals are past a recorded SLA."],
+  ["stalledExternal", "External drafts stalled > 5 days", "No external drafts have a recorded stall longer than 5 days."],
+  ["returnedRounds", "Returned rounds with untracked changes", "No newly returned rounds have unresolved untracked changes."],
+  ["renewalOptOuts", "Upcoming renewal opt-out cutoffs", "No recorded opt-out cutoffs in the next 30 days."],
+];
+
+function MorningQueues({ horizon }) {
+  const queues = horizon.queues || {};
+  const coverage = horizon.coverage || {};
+  const today = new Date(horizon.generatedAt || Date.now()).toLocaleDateString("en-US", {
+    weekday: "long", month: "long", day: "numeric", year: "numeric", timeZone: "America/New_York",
+  });
+  return (
+    <div className="pfHorizon">
+      <div className="clmCardHead">
+        <div>
+          <strong>Your morning legal brief</strong>
+          <div className="clmSub">{today} · recorded matter fields only</div>
+        </div>
+        <span className={`clmPill ${horizon.queueCount ? "high" : "neutral"}`}>
+          {horizon.queueCount || 0} today
+        </span>
+      </div>
+      <p className="clmSub" style={{ margin: 0 }}>
+        Today’s top priorities. Missing dates stay omitted or marked not recorded.
+      </p>
+      <div className="pfQueueGrid">
+        {HORIZON_QUEUES.map(([key, label]) => (
+          <a key={key} className="pfQueueChip" href={`#horizon-${key}`}>
+            <strong>{(queues[key] || []).length}</strong>
+            <span>{label}</span>
+          </a>
+        ))}
+      </div>
+      {HORIZON_QUEUES.map(([key, label, empty]) => {
+        const rows = queues[key] || [];
+        return (
+          <section className="pfQueue" id={`horizon-${key}`} key={key} aria-label={label}>
+            <div className="clmCardHead">
+              <strong>{label}</strong>
+              <span className="clmPill neutral">{rows.length}</span>
+            </div>
+            {rows.length === 0 ? (
+              <p className="clmSub" style={{ margin: 0 }}>{empty}</p>
+            ) : (
+              rows.map((contract) => (
+                <div className="clmFeedRow pfIssue" key={[contract.docId, contract.sourceId || contract.stepId || contract.obligationId || key].join(":")}>
+                  <div className="pfSummary">
+                    <strong>{contract.title}</strong>
+                    <div className="clmSub">{contract.summary}</div>
+                    <div className="clmSub" title={contract.docId}>{matterReference(contract)}</div>
+                  </div>
+                  <OpenContract contract={contract} />
+                </div>
+              ))
+            )}
+          </section>
+        );
+      })}
+      <p className="clmSub pfCoverage">
+        {coverage.closeDateMissing
+          ? `${coverage.closeDateMissing} open matter${coverage.closeDateMissing === 1 ? "" : "s"} ${coverage.closeDateMissing === 1 ? "has" : "have"} no recorded close date. `
+          : ""}
+        {coverage.stallDurationMissing
+          ? `${coverage.stallDurationMissing} external draft${coverage.stallDurationMissing === 1 ? "" : "s"} ${coverage.stallDurationMissing === 1 ? "has" : "have"} no recorded stall duration. `
+          : ""}
+        {coverage.renewalDateMissing
+          ? `${coverage.renewalDateMissing} renewal${coverage.renewalDateMissing === 1 ? "" : "s"} ${coverage.renewalDateMissing === 1 ? "has" : "have"} no recorded opt-out cutoff.`
+          : ""}
+        {!coverage.closeDateMissing && !coverage.stallDurationMissing && !coverage.renewalDateMissing
+          ? "Every queued fact above comes from a recorded matter field."
+          : ""}
+      </p>
+    </div>
+  );
+}
+
 function CitationLinks({ citations = [] }) {
   return citations.map((contract) => (
     <div className="clmFeedRow" key={[contract.docId, contract.clauseId, contract.start].join(":")}>
@@ -332,6 +411,10 @@ export default function PortfolioPage() {
             </div>
 
             <div className="clmCard tinted">
+              <MorningQueues horizon={portfolio.horizon} />
+            </div>
+
+            <div className="clmCard">
               <div className="clmCardHead">
                 <strong>Horizon Morning Brief</strong>
                 <span className={`clmPill ${portfolio.horizon.urgent.length ? "high" : "neutral"}`}>

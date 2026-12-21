@@ -513,6 +513,7 @@ function Lifecycle({ id, data, approvalsOpen, canEdit, busy, run }) {
   const inferred = data.vendorSource === "inferred" ? data.vendor : null;
   const [vendor, setVendor] = useState(inferred ? "" : data.vendor?.id || "");
   const [value, setValue] = useState(data.dealVariables?.contractValueUsd ?? "");
+  const [closeDate, setCloseDate] = useState(data.dealVariables?.estimatedCloseDate || "");
   const { lifecycle, gate } = data;
   const { state } = lifecycle;
   const current = stages.indexOf(state === "counterparty_review" ? "internal_review" : state);
@@ -527,7 +528,10 @@ function Lifecycle({ id, data, approvalsOpen, canEdit, busy, run }) {
       {
         businessUnitId: unit || null,
         vendorId: vendor || null,
-        dealVariables: { contractValueUsd: value === "" ? null : Number(value) },
+        dealVariables: {
+          contractValueUsd: value === "" ? null : Number(value),
+          estimatedCloseDate: closeDate || null,
+        },
       },
       "Matter details saved",
     );
@@ -644,6 +648,18 @@ function Lifecycle({ id, data, approvalsOpen, canEdit, busy, run }) {
                   : data.dealMetrics?.contractValueSource === "metadata"
                     ? "Recorded amount takes precedence. Clear to use the contract."
                     : "No clear price found in the contract."}
+              </span>
+            </label>
+            <label>
+              Est. Deal Close Date
+              <input
+                type="date"
+                value={closeDate}
+                disabled={disabled}
+                onChange={(e) => setCloseDate(e.target.value)}
+              />
+              <span className="clmSub">
+                {closeDate ? "Recorded close date used by the Horizon morning brief." : "Close date not recorded."}
               </span>
             </label>
           </div>

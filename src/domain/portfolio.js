@@ -5,7 +5,8 @@ import { hiddenRedlines } from "./rounds.js";
 import { starterMsa } from "./playbook.js";
 import { buildApproverBoard } from "./approvals.js";
 import { matchVendorForDoc } from "./vendors.js";
-import { automaticRenewalQuery, renewalTerms, termStatements } from "./terms.js";
+import { automaticRenewalQuery, calendarDate, renewalTerms, termStatements } from "./terms.js";
+import { extractObligations } from "./obligations.js";
 import { compareHiddenChanges, rankBrief } from "./priorities.js";
 
 function docRiskSummary(doc, playbook) {
@@ -204,16 +205,68 @@ export function buildPortfolioRiskMap(docs = [], { vendors = [], businessUnits =
 }
 
 const CLOSED_STATES = new Set(["active", "cancelled", "canceled", "terminated", "expired", "archived"]);
+const PRE_CLOSE_STATES = new Set(["draft", "internal_review", "counterparty_review", "approval", "signature"]);
 const normalizeLabel = (text) => String(text).trim().replace(/\s+/g, " ").toLowerCase();
 
-export function buildHorizonBrief(docs = [], { now = new Date() } = {}) {
-  const nowMs = now instanceof Date ? now.getTime() : Date.parse(now);
+export const CLOSE_DATE_NEAR_DAYS = 14;
+export const EXTERNAL_STALL_DAYS = 5;
+export const RENEWAL_OPT_OUT_DAYS = 30;
+
+function calendarDaysUntil(value, now) {
+  const dueDay = utcDay(value);
+  const nowDay = utcDay(now);
+  if (dueDay == null || nowDay == null) return null;
+  return Math.round((dueDay - nowDay) / 86_400_000);
+}
+
+function calendarDaysSince(value, now) {
+  const days = calendarDaysUntil(value, now);
+  return days == null ? null : -days;
+}
+
+function recordedIsoDate(value) {
+  if (typeof value !== "string") return null;
+  const date = calendarDate(value.slice(0, 10));
+  return date ? date.toISOString().slice(0, 10) : null;
+}
+
+function queueItem(doc, extra) {
+  return { ...contractRef(doc), ...extra };
+}
+
+function sortQueue(items, key) {
+  return items.sort((a, b) => (a[key] ?? 9999) - (b[key] ?? 9999) || a.title.localeCompare(b.title) || a.docId.localeCompare(b.docId));
+}
+
+function stallStartedAt(doc) {
+  const round = (doc.rounds || []).at(-1);
+  if (round?.createdAt && !(round.returns || []).length) return round.createdAt;
+  return doc.lifecycle?.enteredStateAt || null;
+}
+
+function renewalRows(docs, obligations, now) {
+  if (Array.isArray(obligations)) return obligations;
+  return docs.flatMap((doc) => extractObligations(doc, { now }));
+}
+
+export function buildHorizonBrief(docs = [], { now = new Date(), obligations } = {}) {
+  const nowDate = now instanceof Date ? now : new Date(now);
+  const nowMs = nowDate.getTime();
   const groups = new Map();
   const urgentIds = new Set();
   const reviewDocs = [];
   const waitingInternal = [];
   const waitingCounterparty = [];
   const readyToActivate = [];
+  const closeDates = [];
+  const overdueApprovals = [];
+  const stalledExternal = [];
+  const returnedRounds = [];
+  const renewalOptOuts = [];
+  let closeDateMissing = 0;
+  let stallDurationMissing = 0;
+  let renewalDateMissing = 0;
+  const docsById = new Map(docs.map((doc) => [doc.id, doc]));
 
   // Group presentation, not contracts. Changing ages/scores belong to each affected
   // document; different clause families or approval requirements stay separate.
@@ -231,6 +284,27 @@ export function buildHorizonBrief(docs = [], { now = new Date() } = {}) {
     const state = doc.lifecycle?.state || "draft";
     if (CLOSED_STATES.has(state)) continue;
 
+    if (PRE_CLOSE_STATES.has(state)) {
+      const closeDate = recordedIsoDate(doc.dealVariables?.estimatedCloseDate);
+      if (!closeDate) closeDateMissing += 1;
+      else {
+        const daysUntilClose = calendarDaysUntil(closeDate, nowDate);
+        if (daysUntilClose != null && daysUntilClose <= CLOSE_DATE_NEAR_DAYS) {
+          closeDates.push(queueItem(doc, {
+            estimatedCloseDate: closeDate,
+            daysUntilClose,
+            overdue: daysUntilClose < 0,
+            summary: daysUntilClose < 0
+              ? `Est. Deal Close Date ${closeDate} · ${Math.abs(daysUntilClose)} d overdue`
+              : daysUntilClose === 0
+                ? `Est. Deal Close Date ${closeDate} · due today`
+                : `Est. Deal Close Date ${closeDate} · ${daysUntilClose} d left`,
+            task: "review",
+          }));
+        }
+      }
+    }
+
     const { risk, metrics, hiddenCount, hiddenIssueId } = docRiskSummary(doc);
     if (state === "signature" || state === "executed") {
       readyToActivate.push({
@@ -245,9 +319,20 @@ export function buildHorizonBrief(docs = [], { now = new Date() } = {}) {
     const pendingSteps = (doc.approvals || []).filter((s) => s.status === "pending");
 
     if (hiddenCount > 0) {
+      const latestReturn = (doc.rounds || []).at(-1)?.returns?.at(-1);
+      const returnedAt = latestReturn?.createdAt || null;
       flag(doc, "hidden_redline", "critical", "Unresolved hidden redlines",
         `${hiddenCount} unresolved hidden counterparty redline${hiddenCount === 1 ? "" : "s"} in the returned draft.`,
         null, { task: "hidden_redline", sourceId: hiddenIssueId, hiddenRedlineCount: hiddenCount });
+      returnedRounds.push(queueItem(doc, {
+        hiddenRedlineCount: hiddenCount,
+        returnedAt,
+        summary: returnedAt
+          ? `${hiddenCount} unresolved untracked change${hiddenCount === 1 ? "" : "s"} on the round returned ${returnedAt.slice(0, 10)}.`
+          : `${hiddenCount} unresolved untracked change${hiddenCount === 1 ? "" : "s"} on the latest returned round. Return date not recorded.`,
+        task: "hidden_redline",
+        sourceId: hiddenIssueId,
+      }));
     }
 
     const walkAways = (risk.clauseScores || []).filter((c) => c.rung === "walk_away");
@@ -265,12 +350,44 @@ export function buildHorizonBrief(docs = [], { now = new Date() } = {}) {
 
     for (const step of pendingSteps) {
       const ageHours = Math.floor((nowMs - Date.parse(step.requestedAt)) / 3_600_000);
-      if (ageHours >= 24 || nowMs > Date.parse(step.slaDueAt)) {
+      const slaOverdue = Boolean(step.slaDueAt && nowMs > Date.parse(step.slaDueAt));
+      if (ageHours >= 24 || slaOverdue) {
         const approver = step.approverLabel || step.approverRole || step.assignee;
         const issue = `${approver ? `${approver} approval` : "Approval"} pending`;
         const reason = step.logicCondition?.replaceAll("Auto-route triggered: ", "");
         flag(doc, "approval_sla", "high", issue, `${issue} · ${ageHours >= 0 ? `${ageHours}h waiting` : "overdue"}`, reason,
-          { task: "approval", sourceId: step.id, overdue: nowMs > Date.parse(step.slaDueAt) });
+          { task: "approval", sourceId: step.id, overdue: slaOverdue });
+      }
+      if (slaOverdue) {
+        const countdown = slaCountdown(step.slaDueAt, nowDate);
+        overdueApprovals.push(queueItem(doc, {
+          stepId: step.id,
+          approver: step.approverLabel || step.approverRole || step.assignee || null,
+          slaDueAt: step.slaDueAt,
+          slaCountdown: countdown.slaCountdown,
+          summary: `${step.approverLabel || step.approverRole || "Approval"} · ${countdown.slaCountdown || "overdue"}`,
+          task: "approval",
+          sourceId: step.id,
+          overdue: true,
+        }));
+      }
+    }
+
+    if (state === "counterparty_review" || ball === "counterparty" || ball === "external") {
+      const latestRound = (doc.rounds || []).at(-1);
+      const waitingOnReturn = !latestRound || !(latestRound.returns || []).length;
+      if (waitingOnReturn) {
+        const startedAt = stallStartedAt(doc);
+        const stalledDays = startedAt ? calendarDaysSince(startedAt, nowDate) : null;
+        if (stalledDays == null) stallDurationMissing += 1;
+        else if (stalledDays > EXTERNAL_STALL_DAYS) {
+          stalledExternal.push(queueItem(doc, {
+            stalledDays,
+            startedAt,
+            summary: `External draft stalled ${stalledDays} d.`,
+            task: "review",
+          }));
+        }
       }
     }
 
@@ -310,8 +427,50 @@ export function buildHorizonBrief(docs = [], { now = new Date() } = {}) {
   });
   const bottlenecks = buildApproverBoard(reviewDocs, nowMs);
 
+  for (const item of renewalRows(docs, obligations, nowDate)) {
+    if (item.category !== "renewal" || !["open", "in_progress"].includes(item.status || "open")) continue;
+    const doc = docsById.get(item.docId);
+    if (!doc) continue;
+    const state = doc.lifecycle?.state || "draft";
+    if (["cancelled", "canceled", "terminated", "expired", "archived"].includes(state)) continue;
+    if (item.autoRenew === false) continue;
+    const dueDate = recordedIsoDate(item.dueDate);
+    if (!dueDate) {
+      renewalDateMissing += 1;
+      continue;
+    }
+    const daysUntilDue = calendarDaysUntil(dueDate, nowDate);
+    if (daysUntilDue == null || daysUntilDue > RENEWAL_OPT_OUT_DAYS) continue;
+    renewalOptOuts.push(queueItem(doc, {
+      obligationId: item.id,
+      dueDate,
+      renewalDate: recordedIsoDate(item.renewalDate),
+      daysUntilDue,
+      overdue: daysUntilDue < 0,
+      summary: daysUntilDue < 0
+        ? `Opt-out cutoff ${dueDate} · ${Math.abs(daysUntilDue)} d overdue`
+        : daysUntilDue === 0
+          ? `Opt-out cutoff ${dueDate} · due today`
+          : `Opt-out cutoff ${dueDate} · ${daysUntilDue} d left`,
+      task: "obligation",
+      sourceId: item.id,
+    }));
+  }
+
+  const queues = {
+    closeDates: sortQueue(closeDates, "daysUntilClose"),
+    overdueApprovals: overdueApprovals.sort((a, b) => String(a.slaDueAt).localeCompare(String(b.slaDueAt)) || a.title.localeCompare(b.title)),
+    stalledExternal: stalledExternal.sort((a, b) => b.stalledDays - a.stalledDays || a.title.localeCompare(b.title) || a.docId.localeCompare(b.docId)),
+    returnedRounds: returnedRounds.sort((a, b) => b.hiddenRedlineCount - a.hiddenRedlineCount || a.title.localeCompare(b.title)),
+    renewalOptOuts: sortQueue(renewalOptOuts, "daysUntilDue"),
+  };
+  const queueCount = Object.values(queues).reduce((sum, rows) => sum + rows.length, 0);
+
   return {
     generatedAt: new Date(nowMs).toISOString(),
+    queues,
+    queueCount,
+    coverage: { closeDateMissing, stallDurationMissing, renewalDateMissing },
     headline: urgent.length
       ? `${urgent.length} urgent ${urgent.length === 1 ? "issue" : "issues"} across ${urgentIds.size} ${
           urgentIds.size === 1 ? "contract" : "contracts"

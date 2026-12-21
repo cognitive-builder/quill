@@ -1523,7 +1523,7 @@ export function createHandler(options) {
           businessUnits: getBusinessUnits(),
           now: new Date(),
         });
-        const horizon = buildHorizonBrief(docs);
+        const horizon = buildHorizonBrief(docs, { now: new Date(), obligations: getObligations() });
         return json({ riskMap, horizon });
       }
       if (req.method === "GET" && route === "/api/search") {
@@ -1728,7 +1728,19 @@ export function createHandler(options) {
           const value = body.dealVariables.contractValueUsd;
           check(value == null || (Number.isFinite(value) && value > 0 && Number.isSafeInteger(Math.round(value * 100))),
             "Enter a positive USD amount or clear the override.");
-          doc = { ...doc, dealVariables: { ...(doc.dealVariables || {}), ...body.dealVariables } };
+          if (Object.hasOwn(body.dealVariables, "estimatedCloseDate")) {
+            const closeDate = body.dealVariables.estimatedCloseDate;
+            check(closeDate == null || closeDate === "" || /^\d{4}-\d{2}-\d{2}$/.test(closeDate),
+              "Enter an estimated deal close date as YYYY-MM-DD or clear it.");
+            if (closeDate) {
+              const parsed = new Date(`${closeDate}T00:00:00Z`);
+              check(Number.isFinite(parsed.getTime()) && parsed.toISOString().startsWith(closeDate),
+                "Enter a real calendar date for the estimated deal close.");
+            }
+          }
+          const nextVariables = { ...(doc.dealVariables || {}), ...body.dealVariables };
+          if (nextVariables.estimatedCloseDate === "") nextVariables.estimatedCloseDate = null;
+          doc = { ...doc, dealVariables: nextVariables };
         }
         const inputs = approvalInputs(doc);
         const { businessUnit: bu, vendor } = inputs;
