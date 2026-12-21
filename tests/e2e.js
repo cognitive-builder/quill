@@ -894,6 +894,22 @@ async function checkInspector(page) {
   console.log("TASKS, PLAYBOOK, PRECEDENT inspector and multi-span rule cards ✓");
 }
 
+async function checkProvenance(page) {
+  const log = page.getByLabel("Governed AI provenance");
+  await visible(log.getByRole("button", { name: /^Provenance · \d+ governed actions?$/ }));
+  const collapsed = await log.innerText();
+  assert.match(collapsed, /Deterministic review/);
+  assert.doesNotMatch(collapsed, /market standard|off standard in \d+%/i);
+  await log.getByRole("button", { name: /^Provenance · \d+ governed actions?$/ }).click();
+  await visible(log.getByText("Counts come only from recorded workspace actions. Quill does not invent telemetry."));
+  await visible(log.getByRole("link", { name: "Export JSON" }));
+  await visible(log.getByRole("link", { name: "Export PDF" }));
+  const expanded = await log.innerText();
+  assert.match(expanded, /first_pass\.run|human\.accept|Chain verified/);
+  assert.doesNotMatch(expanded, /market standard|QUILL_AI_KEY|api[_-]?key/i);
+  console.log("Governed AI provenance log, deterministic model, and JSON/PDF export ✓");
+}
+
 async function checkReviewExceptions(page, mixedId) {
   await page.goto(origin);
   const ref = `Matter ${mixedId.slice(0, 8)}`;
@@ -1358,6 +1374,7 @@ try {
   const read = async () => (await fetch(`${origin}/api/doc?id=${docId}`)).json();
   assert.equal((await read()).revision, 1);
   await checkIssues(a, 5);
+  await checkProvenance(a);
   if (process.env.QUILL_SCREENSHOT) await a.screenshot({ path: process.env.QUILL_SCREENSHOT });
 
   let pane;
@@ -1585,6 +1602,7 @@ try {
   await checkPlaybookLadders(a);
   await checkPlaybookImport(a);
   await checkInspector(a);
+  await checkProvenance(a);
   await checkNegotiationPosture(a);
   await checkDealRiskScoring(a);
   await checkReviewScope(a);

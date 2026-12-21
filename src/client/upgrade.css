@@ -970,6 +970,75 @@
   margin-top: 2px;
   color: var(--ink);
 }
+.provenanceLog {
+  margin-top: 10px;
+  padding: 10px 12px;
+  border-radius: 10px;
+  border: 1px solid var(--line);
+  background: #f8faf7;
+}
+.provenanceLog .provenanceToggle {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 0;
+  border: 0;
+  background: none;
+  color: var(--ink);
+  font-size: 12px;
+  font-weight: 650;
+}
+.provenanceLog p,
+.provenanceLog small {
+  margin: 4px 0 0;
+  font-size: 11.5px;
+  line-height: 1.45;
+  color: var(--muted);
+}
+.provenanceBody {
+  margin-top: 8px;
+}
+.provenanceBody ol {
+  margin: 8px 0 0;
+  padding: 0;
+  list-style: none;
+  max-height: 220px;
+  overflow: auto;
+}
+.provenanceBody li {
+  padding: 8px 0;
+  border-top: 1px solid var(--line);
+}
+.provenanceBody li .line {
+  align-items: flex-start;
+  gap: 8px;
+}
+.provenanceBody strong {
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+.provenanceBody time {
+  flex: none;
+  white-space: nowrap;
+  font-size: 11px;
+  color: var(--muted);
+}
+.provenanceBody .issueSource {
+  display: block;
+  margin-top: 4px;
+  text-align: left;
+}
+.provenanceExports {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin-top: 10px;
+}
+.provenanceExports a {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+}
 .firstPassTrace {
   margin: 0 0 10px;
   padding: 10px 12px;

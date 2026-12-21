@@ -529,6 +529,12 @@ function OperationsPanel({ tab }) {
                   <a className="btn outline" href="/api/v1/provenance?format=markdown" download="quill-provenance.md">
                     <Download size={14} /> Export Markdown Audit
                   </a>
+                  <a className="btn outline" href="/api/v1/provenance?format=json" download="quill-provenance.json">
+                    <Download size={14} /> Export JSON
+                  </a>
+                  <a className="btn outline" href="/api/v1/provenance?format=pdf" download="quill-provenance.pdf">
+                    <Download size={14} /> Export PDF
+                  </a>
                 </div>
               </div>
               {data.verification.headHash && (
