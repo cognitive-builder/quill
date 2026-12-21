@@ -45,6 +45,11 @@ import {
   validateBusinessUnit,
   validateVendorProfile,
 } from "../domain/vendors.js";
+import {
+  policyStatements,
+  readWorkspacePolicy,
+  validateWorkspacePolicy,
+} from "../domain/workspace-policy.js";
 import { checkActivationGate, isOpenApproval, normalizeLifecycle, transitionLifecycle } from "../domain/lifecycle.js";
 import {
   applyApprovalDecision,
@@ -206,7 +211,7 @@ const bodyLimits = {
   "/api/login": 4096, "/api/logout": 4096, "/api/access": 4096, "/api/ai": 4096,
   "/api/assignments": 4096, "/api/notifications": 4096,
   "/api/assist": 8192, "/api/comment-draft": 8192, "/api/approvals/email": 16_384,
-  "/api/business-units": 32_768, "/api/portfolio/qa": 32_768, "/api/v1/webhooks": 32_768,
+  "/api/business-units": 32_768, "/api/workspace-policy": 8_192, "/api/portfolio/qa": 32_768, "/api/v1/webhooks": 32_768,
   "/api/cover-email": 64_000, "/api/workflows/lint": 100_000,
   "/api/search/views": 8_192, "/api/search/tags": 4_096,
   "/api/families": 128_000, "/api/memory": 128_000,
@@ -282,6 +287,7 @@ export function createHandler(options) {
   let emailApprovalFailures = [];
   // Defaults are read-only until the first edit. Reading them must not stage
   // a write before asynchronous assembly or provider work.
+  const getWorkspacePolicy = () => readWorkspacePolicy(store.readCollection("workspace-policy", {}));
   const getBusinessUnits = () => store.readCollection("business-units", seedBusinessUnits);
   const getVendors = () => store.readCollection("vendors", seedVendors);
   const getWorkflows = () => store.readCollection("workflows", seedWorkflows);
@@ -310,6 +316,7 @@ export function createHandler(options) {
       accounts: assignableAccounts(store, doc.id),
       existingSteps: doc.approvals || [],
       now: new Date(store.now()).toISOString(),
+      globalPolicy: getWorkspacePolicy(),
     };
   }
   function savedApproval(doc, steps, stepId) {
@@ -764,6 +771,7 @@ export function createHandler(options) {
           workflowRuntime: post && route === "/api/v1/obligations" ? await runtime() : null,
           getBusinessUnits,
           getVendors,
+          getWorkspacePolicy,
           getWorkflowSessions,
           getMemory,
           getObligations,
@@ -845,6 +853,32 @@ export function createHandler(options) {
           );
         }
         return json(items.sort((a, b) => b.createdAt.localeCompare(a.createdAt)));
+      }
+      if (req.method === "GET" && route === "/api/workspace-policy") {
+        const policy = getWorkspacePolicy();
+        return json({
+          policy,
+          statements: policyStatements(policy),
+          canEdit: actor.role === "owner",
+        });
+      }
+      if (post && route === "/api/workspace-policy") {
+        const owner = store.require(req, true);
+        const policy = validateWorkspacePolicy(body.policy || body);
+        store.writeCollection("workspace-policy", policy);
+        store.log(owner, "Saved workspace policy");
+        for (const id of store.documentIds()) {
+          if (!store.has(id)) continue;
+          const doc = store.load(id);
+          if (!doc.approvals?.length) continue;
+          await refreshApprovalRoute(doc, evaluateApprovals(doc, approvalInputs(doc)));
+          save(doc);
+        }
+        return json({
+          policy,
+          statements: policyStatements(policy),
+          canEdit: true,
+        });
       }
       if (req.method === "GET" && route === "/api/business-units") {
         return json(getBusinessUnits());
@@ -946,6 +980,7 @@ export function createHandler(options) {
           businessUnit: bu,
           draft: body.draft === true,
           expectedRevision: body.expectedRevision,
+          globalPolicy: getWorkspacePolicy(),
         };
         const session = pushingIntake
           ? pushSessionToWorkflow(source, wf, options)
@@ -1135,7 +1170,10 @@ export function createHandler(options) {
           store.log(actor, "Read review", id);
           return json({
             ...view(doc),
-            lifecycle: normalizeLifecycle(doc),
+            lifecycle: normalizeLifecycle(
+              doc,
+              resolveEffectivePolicy(getWorkspacePolicy(), getBusinessUnits().find((b) => b.id === doc.businessUnitId) || null),
+            ),
             memoryCitations: attachMemoryCitations(doc, getMemory()),
           });
         }
@@ -1185,6 +1223,7 @@ export function createHandler(options) {
               dealContext: [linked.project?.instructions, doc.settings?.context, doc.settings?.instructions]
                 .filter(Boolean)
                 .join("\n"),
+              policy: resolveEffectivePolicy(getWorkspacePolicy(), getBusinessUnits().find((b) => b.id === doc.businessUnitId) || null),
             }),
             scorecard: computePlaybookScorecard(doc, playbook),
           });
@@ -1192,7 +1231,7 @@ export function createHandler(options) {
         if (route === "/api/lifecycle") {
           const inputs = approvalInputs(doc);
           const { businessUnit: bu, vendor } = inputs;
-          const policy = resolveEffectivePolicy(undefined, bu);
+          const policy = resolveEffectivePolicy(getWorkspacePolicy(), bu);
           const lifecycle = normalizeLifecycle(doc, policy);
           const linked = loadLinkedProject(id);
           const gate = checkActivationGate(doc, {
@@ -1578,6 +1617,7 @@ export function createHandler(options) {
           vendors: getVendors(),
           businessUnits: getBusinessUnits(),
           now: new Date(),
+          policy: getWorkspacePolicy(),
         });
         const horizon = buildHorizonBrief(docs, { now: new Date(), obligations: getObligations() });
         return json({ riskMap, horizon });
@@ -1912,7 +1952,7 @@ export function createHandler(options) {
         check(!body.vendorId || inputs.vendorSource === "recorded", "Choose a vendor from the workspace directory.");
         if (doc.lifecycle?.activationGate) doc.lifecycle.activationGate.verifiedMetadata = inputs.verifiedMetadata;
         const approvals = evaluateApprovals(doc, inputs);
-        const policy = resolveEffectivePolicy(undefined, bu);
+        const policy = resolveEffectivePolicy(getWorkspacePolicy(), bu);
         const linked = loadLinkedProject(id);
         if (body.to || body.reversibleAction) {
           const lifecycle = transitionLifecycle(doc, {
@@ -2239,6 +2279,10 @@ export function createHandler(options) {
               playbook,
               playbookId: action.settings?.playbookId || playbook.id,
               playbookVersion: playbook.version,
+              workspacePolicy: resolveEffectivePolicy(
+                getWorkspacePolicy(),
+                getBusinessUnits().find((b) => b.id === current.businessUnitId) || null,
+              ),
             },
             linked.project,
             linked.attachments,

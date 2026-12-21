@@ -270,8 +270,8 @@ export function validateWorkflowTemplate(raw) {
   };
 }
 
-export function computeSessionVariables(workflow, rawVars = {}, { businessUnit = null } = {}) {
-  const policy = resolveEffectivePolicy(undefined, businessUnit);
+export function computeSessionVariables(workflow, rawVars = {}, { businessUnit = null, globalPolicy = null } = {}) {
+  const policy = resolveEffectivePolicy(globalPolicy || undefined, businessUnit);
   const vars = {
     ...structuredClone(rawVars || {}),
     buDeflectionThresholdUsd: policy.paperDeflectionThresholdUsd,
@@ -303,8 +303,8 @@ export function computeSessionVariables(workflow, rawVars = {}, { businessUnit =
   return vars;
 }
 
-export function evaluateDeflection(workflow, vars, { businessUnit = null } = {}) {
-  const policy = resolveEffectivePolicy(undefined, businessUnit);
+export function evaluateDeflection(workflow, vars, { businessUnit = null, globalPolicy = null } = {}) {
+  const policy = resolveEffectivePolicy(globalPolicy || undefined, businessUnit);
   const ctx = {
     ...vars,
     buDeflectionThresholdUsd: policy.paperDeflectionThresholdUsd,
@@ -332,8 +332,8 @@ export function evaluateDeflection(workflow, vars, { businessUnit = null } = {})
   };
 }
 
-export function evaluateWorkflowSession(workflow, rawVars = {}, { businessUnit = null } = {}) {
-  const vars = computeSessionVariables(workflow, rawVars, { businessUnit });
+export function evaluateWorkflowSession(workflow, rawVars = {}, { businessUnit = null, globalPolicy = null } = {}) {
+  const vars = computeSessionVariables(workflow, rawVars, { businessUnit, globalPolicy });
   const visibleQuestions = (workflow.questions || []).filter((q) => evaluateCondition(q.showIf, vars));
   const blank = (value) => value == null || (typeof value === "string" && !value.trim());
   const missingVariables = visibleQuestions
@@ -346,7 +346,7 @@ export function evaluateWorkflowSession(workflow, rawVars = {}, { businessUnit =
     })
     .map((q) => q.variable);
 
-  const deflection = evaluateDeflection(workflow, vars, { businessUnit });
+  const deflection = evaluateDeflection(workflow, vars, { businessUnit, globalPolicy });
   const status = missingVariables.length
     ? "in_progress"
     : deflection.action === "kickout_to_review_desk" ? "kicked_out" : "ready";
@@ -360,14 +360,14 @@ export function evaluateWorkflowSession(workflow, rawVars = {}, { businessUnit =
   };
 }
 
-function sessionAnswers(workflow, id, answers, { businessUnit, draft }) {
+function sessionAnswers(workflow, id, answers, { businessUnit, draft, globalPolicy }) {
   const input = { ...answers };
   const businessUnitId = businessUnit === undefined
     ? input.businessUnitId ?? input.buId ?? workflow.businessUnitId ?? null
     : businessUnit?.id ?? null;
   if (businessUnitId || "businessUnitId" in input) input.businessUnitId = businessUnitId;
   if ("buId" in input) input.buId = businessUnitId;
-  const { status, variables, missingVariables, deflection } = evaluateWorkflowSession(workflow, input, { businessUnit });
+  const { status, variables, missingVariables, deflection } = evaluateWorkflowSession(workflow, input, { businessUnit, globalPolicy });
   return {
     businessUnitId,
     status: draft ? "in_progress" : status,
@@ -379,14 +379,14 @@ function sessionAnswers(workflow, id, answers, { businessUnit, draft }) {
   };
 }
 
-export function createWorkflowSession(workflow, partialVars = {}, { id, createdBy = "Alex Morgan", businessUnit, draft } = {}) {
+export function createWorkflowSession(workflow, partialVars = {}, { id, createdBy = "Alex Morgan", businessUnit, draft, globalPolicy } = {}) {
   const sessionId = id || `wfs-${randomUUID()}`;
   const now = new Date().toISOString();
   return {
     id: sessionId,
     workflowId: workflow.id,
     workflowName: workflow.name,
-    ...sessionAnswers(workflow, sessionId, partialVars, { businessUnit, draft }),
+    ...sessionAnswers(workflow, sessionId, partialVars, { businessUnit, draft, globalPolicy }),
     linkedReviewId: null,
     revision: 1,
     createdBy,
@@ -409,7 +409,7 @@ function savedUnit(session) {
   };
 }
 
-export function updateWorkflowSession(workflow, session, patchVars = {}, { businessUnit, draft, expectedRevision } = {}) {
+export function updateWorkflowSession(workflow, session, patchVars = {}, { businessUnit, draft, expectedRevision, globalPolicy } = {}) {
   if (workflow.id !== session.workflowId) fail("The saved intake belongs to a different workflow.", 409);
   if (expectedRevision !== undefined && expectedRevision !== session.revision)
     fail("This intake has changed. Reload the saved intake before continuing.", 409);
@@ -419,13 +419,13 @@ export function updateWorkflowSession(workflow, session, patchVars = {}, { busin
   if (businessUnit === undefined && merged.businessUnitId === session.businessUnitId) businessUnit = savedUnit(session);
   return {
     ...session,
-    ...sessionAnswers(workflow, session.id, merged, { businessUnit, draft }),
+    ...sessionAnswers(workflow, session.id, merged, { businessUnit, draft, globalPolicy }),
     revision: (session.revision || 1) + 1,
     updatedAt: new Date().toISOString(),
   };
 }
 
-export function pushSessionToWorkflow(sourceSession, targetWorkflow, { createdBy = "Alex Morgan", businessUnit } = {}) {
+export function pushSessionToWorkflow(sourceSession, targetWorkflow, { createdBy = "Alex Morgan", businessUnit, globalPolicy } = {}) {
   const targetVarNames = new Set((targetWorkflow.questions || []).map((q) => q.variable));
   const carried = {};
   for (const [key, val] of Object.entries(sourceSession?.variables || {})) {
@@ -438,7 +438,7 @@ export function pushSessionToWorkflow(sourceSession, targetWorkflow, { createdBy
   if (sourceSession?.businessUnitId) carried.businessUnitId = sourceSession.businessUnitId;
   if (businessUnit === undefined) businessUnit = savedUnit(sourceSession);
   // A copy is a pre-fill, not permission to submit even when every answer matched.
-  const next = createWorkflowSession(targetWorkflow, carried, { createdBy, businessUnit, draft: true });
+  const next = createWorkflowSession(targetWorkflow, carried, { createdBy, businessUnit, draft: true, globalPolicy });
   return {
     ...next,
     pushedFromSessionId: sourceSession?.id || null,

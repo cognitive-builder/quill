@@ -1,10 +1,11 @@
 import { claimedAdvice } from "./brief.js";
 import { adoptDefinedTerms, translateFindingTerms } from "./consistency.js";
 import { normalizeStyle, postureHint, postureLabel, walkAwayHit } from "./posture.js";
-import { analyze, defaults, ruleNames } from "./review.js";
+import { analyze, defaults, isReviewParagraph, ruleNames } from "./review.js";
 import { scopedClauseIds } from "./rounds.js";
 import { playbookGenerateSchema, playbookRunSchema, validateSchema } from "./model.js";
 import { PLAYBOOK_GENERATE_VERSION, PLAYBOOK_RUN_VERSION, playbookGenerateSystem, playbookRunSystem } from "./prompts.js";
+import { applyGoverningLawPolicy } from "./workspace-policy.js";
 
 export { PLAYBOOK_GENERATE_VERSION, PLAYBOOK_RUN_VERSION };
 
@@ -565,7 +566,7 @@ function locate(text, phrase) {
 function paragraphs(doc, settings = {}) {
   return (doc.clauses || []).filter(
     (clause) =>
-      (!clause.kind || clause.kind === "p") &&
+      isReviewParagraph(clause) &&
       (!settings.scope || clause.id === settings.scope) &&
       (!settings.selection || settings.selection.clauseId === clause.id),
   );
@@ -705,7 +706,12 @@ export function evaluatePlaybook(doc, playbook, settings = {}, ruleId) {
   const book = validatePlaybook(playbook);
   return book.rules
     .filter((rule) => rule.enabled !== false && (!ruleId || rule.id === ruleId))
-    .map((rule) => softenAuthoredLight(translateFindingTerms(doc, evaluateRule(doc, rule, settings)), rule, settings));
+    .map((rule) =>
+      applyGoverningLawPolicy(
+        softenAuthoredLight(translateFindingTerms(doc, evaluateRule(doc, rule, settings)), rule, settings),
+        settings,
+      ),
+    );
 }
 
 export function extraPlaybookRules(playbook) {

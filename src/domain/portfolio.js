@@ -8,10 +8,12 @@ import { matchVendorForDoc } from "./vendors.js";
 import { automaticRenewalQuery, calendarDate, renewalTerms, termStatements } from "./terms.js";
 import { extractObligations } from "./obligations.js";
 import { compareHiddenChanges, rankBrief } from "./priorities.js";
+import { escalateEarlyLabel, isEscalateEarly as policyEscalateEarly, readWorkspacePolicy } from "./workspace-policy.js";
+import { resolveEffectivePolicy } from "./vendors.js";
 
-function docRiskSummary(doc, playbook) {
+function docRiskSummary(doc, playbook, policy) {
   const pb = playbook || doc?.settings?.playbook || starterMsa();
-  const risk = scoreDocumentRisk(doc, { playbook: pb });
+  const risk = scoreDocumentRisk(doc, { playbook: pb, policy });
   const metrics = risk.dealMetrics || extractDealMetrics(doc);
   const hidden = hiddenRedlines(doc);
   // A tracked mark can mask a second, silent edit. Prefer that combination
@@ -54,10 +56,8 @@ function quadrantFor(valueUsd, riskScore) {
   return "standard";
 }
 
-export function isEscalateEarly(valueUsd, riskScore) {
-  return Number.isFinite(valueUsd) && Number.isFinite(riskScore)
-    && riskScore >= ESCALATE_EARLY_RISK
-    && valueUsd > ESCALATE_EARLY_VALUE_USD;
+export function isEscalateEarly(valueUsd, riskScore, policy) {
+  return policyEscalateEarly(valueUsd, riskScore, policy);
 }
 
 export function waitingOnParty(ballInCourt) {
@@ -108,15 +108,18 @@ function sumUsd(rows, key) {
   return rows.length ? rows.reduce((sum, row) => sum + Math.round(row[key] * 100), 0) / 100 : null;
 }
 
-export function buildPortfolioRiskMap(docs = [], { vendors = [], businessUnits = [], now = new Date() } = {}) {
+export function buildPortfolioRiskMap(docs = [], { vendors = [], businessUnits = [], now = new Date(), policy = null } = {}) {
   const vendorById = new Map((vendors || []).map((v) => [v.id, v]));
   const buById = new Map((businessUnits || []).map((b) => [b.id, b]));
   const points = [];
   const nowDate = now instanceof Date ? now : new Date(now);
+  const workspacePolicy = readWorkspacePolicy(policy || {});
 
   for (const doc of docs) {
-    const { risk, metrics, hiddenCount, hiddenIssueId } = docRiskSummary(doc);
     const buId = doc.businessUnitId || doc.settings?.buId || null;
+    const bu = buId ? buById.get(buId) : null;
+    const effective = resolveEffectivePolicy(workspacePolicy, bu);
+    const { risk, metrics, hiddenCount, hiddenIssueId } = docRiskSummary(doc, null, effective);
     const savedVendor = doc.vendorId || doc.settings?.vendorId;
     const vendor = vendorById.get(savedVendor) || matchVendorForDoc(doc, vendors || []);
     const vendorId = vendor?.id || savedVendor || null;
@@ -126,7 +129,6 @@ export function buildPortfolioRiskMap(docs = [], { vendors = [], businessUnits =
     const ballInCourt = doc.lifecycle?.ballInCourt || "internal";
     const slaDueAt = doc.lifecycle?.slaDueAt || null;
     const waitingOn = waitingOnParty(ballInCourt);
-    const bu = buId ? buById.get(buId) : null;
     points.push({
       ...contractRef(doc),
       buId,
@@ -148,7 +150,7 @@ export function buildPortfolioRiskMap(docs = [], { vendors = [], businessUnits =
       uncapped: metrics.uncapped,
       estimatedExposureUsd: risk.totalExposureUsd,
       quadrant: quadrantFor(metrics.contractValueUsd, risk.overallScore),
-      escalateEarly: isEscalateEarly(metrics.contractValueUsd, risk.overallScore),
+      escalateEarly: isEscalateEarly(metrics.contractValueUsd, risk.overallScore, effective),
       hiddenRedlineCount: hiddenCount,
       hiddenIssueId,
       openChangeCount: changes.length,
@@ -194,9 +196,9 @@ export function buildPortfolioRiskMap(docs = [], { vendors = [], businessUnits =
       : null,
     escalateEarlyCount: points.filter((p) => p.escalateEarly).length,
     escalateEarly: {
-      riskScore: ESCALATE_EARLY_RISK,
-      valueUsd: ESCALATE_EARLY_VALUE_USD,
-      label: ESCALATE_EARLY_LABEL,
+      riskScore: workspacePolicy.earlyEscalationRiskScore,
+      valueUsd: workspacePolicy.earlyEscalationValueUsd,
+      label: escalateEarlyLabel(workspacePolicy),
     },
     queues,
     departments,

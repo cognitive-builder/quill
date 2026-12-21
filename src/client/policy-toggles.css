@@ -1,0 +1,81 @@
+.ptCard {
+  margin-top: 18px;
+  padding-bottom: 18px;
+}
+.ptLead {
+  color: var(--muted);
+  margin: 12px 0 8px;
+  font-size: 13px;
+}
+.ptForm {
+  display: grid;
+  gap: 14px;
+  margin-top: 8px;
+}
+.ptForm label {
+  display: grid;
+  gap: 6px;
+  font-weight: 550;
+}
+.ptForm input[type="number"] {
+  min-height: 40px;
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  padding: 8px 10px;
+  font: inherit;
+}
+.ptForm small {
+  color: var(--muted);
+  font-weight: 450;
+}
+.ptPair {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 12px;
+}
+.ptToggle {
+  display: flex !important;
+  align-items: center;
+  justify-content: space-between;
+  gap: 16px;
+  padding: 10px 0;
+  border-top: 1px solid var(--line);
+}
+.ptToggle span {
+  display: grid;
+  gap: 3px;
+}
+.ptToggle input {
+  width: 18px;
+  height: 18px;
+  accent-color: var(--blue);
+}
+.ptStatements {
+  margin: 4px 0 0;
+  padding: 12px 14px 12px 32px;
+  background: var(--hover);
+  border-radius: 10px;
+  color: #24324c;
+}
+.ptStatements li + li {
+  margin-top: 6px;
+}
+.ptCard [role="alert"] {
+  color: #a82f43;
+}
+.ptCard [role="status"] {
+  color: #117759;
+}
+.privilegeHeader {
+  display: block;
+  margin: 6px 0 2px;
+  color: #7a2e3a;
+  font-size: 11px;
+  font-weight: 700;
+  letter-spacing: 0.04em;
+}
+@media (max-width: 720px) {
+  .ptPair {
+    grid-template-columns: 1fr;
+  }
+}

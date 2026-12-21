@@ -8,6 +8,9 @@ export const DEFAULT_GLOBAL_POLICY = Object.freeze({
   turnaroundTargetBusinessDays: 3,
   requireDpaForRegulatedData: true,
   requireInfoSecForHighCriticality: true,
+  autoAcceptFallback1GoverningLaw: false,
+  requireSoxForHighValue: true,
+  privilegeHeadersOnInternalNotes: false,
 });
 
 const CRITICALITIES = ["low", "medium", "high", "critical"];
@@ -47,7 +50,13 @@ export function validateBusinessUnit(raw) {
       policyOverrides[key] = overrides[key];
     }
   }
-  for (const key of ["requireDpaForRegulatedData", "requireInfoSecForHighCriticality"]) {
+  for (const key of [
+    "requireDpaForRegulatedData",
+    "requireInfoSecForHighCriticality",
+    "autoAcceptFallback1GoverningLaw",
+    "requireSoxForHighValue",
+    "privilegeHeadersOnInternalNotes",
+  ]) {
     if (typeof overrides[key] === "boolean") policyOverrides[key] = overrides[key];
   }
   return {

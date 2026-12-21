@@ -2,6 +2,7 @@
 // and fact-inferred missing clause hints (Layer 2).
 
 import { extractDefinitions } from "./consistency.js";
+import { readWorkspacePolicy } from "./workspace-policy.js";
 
 const DOMAIN_WEIGHTS = {
   liability: 90,
@@ -433,7 +434,8 @@ export function reviewFindings(doc) {
   return Array.isArray(doc?.findings) ? doc.findings : [];
 }
 
-export function scoreDocumentRisk(doc, { playbook = null, dealVariables = {}, attachments = [], dealContext = "" } = {}) {
+export function scoreDocumentRisk(doc, { playbook = null, dealVariables = {}, attachments = [], dealContext = "", policy = null } = {}) {
+  const workspacePolicy = readWorkspacePolicy(policy || {});
   const metrics = extractDealMetrics(doc, dealVariables);
   const rulesById = new Map((playbook?.rules || []).map((r) => [r.id, r]));
   const clauseById = new Map((doc?.clauses || []).map((c, idx) => [c.id, { ...c, paragraph: idx + 1 }]));
@@ -566,7 +568,8 @@ export function scoreDocumentRisk(doc, { playbook = null, dealVariables = {}, at
   const capUsd = contractualCapUsd(metrics);
   const totalExposureUsd = metrics.uncapped || capUsd == null ? null : capUsd;
   const escalateEarly =
-    (metrics.contractValueUsd >= 1_000_000 && overallScore >= 75) ||
+    (metrics.contractValueUsd >= workspacePolicy.earlyEscalationValueUsd &&
+      overallScore >= workspacePolicy.earlyEscalationRiskScore) ||
     clauseScores.some((c) => c.triage === "escalate");
 
   return {

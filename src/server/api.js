@@ -274,6 +274,7 @@ export async function handleV1Api({
   workflowRuntime,
   getBusinessUnits,
   getVendors,
+  getWorkspacePolicy = () => ({}),
   getWorkflowSessions,
   getMemory,
   getObligations,
@@ -291,7 +292,7 @@ export async function handleV1Api({
       apiVersion: "v1",
       count: docs.length,
       contracts: docs.map((d) => {
-        const risk = scoreDocumentRisk(d, { playbook: d.settings?.playbook || starterMsa() });
+        const risk = scoreDocumentRisk(d, { playbook: d.settings?.playbook || starterMsa(), policy: getWorkspacePolicy() });
         return {
           id: d.id,
           title: d.title,
@@ -316,7 +317,7 @@ export async function handleV1Api({
     const contractId = decodeURIComponent(contractMatch[1]);
     check(store.has(contractId), "Contract not found", 404);
     const doc = store.load(contractId);
-    const risk = scoreDocumentRisk(doc, { playbook: doc.settings?.playbook || starterMsa() });
+    const risk = scoreDocumentRisk(doc, { playbook: doc.settings?.playbook || starterMsa(), policy: getWorkspacePolicy() });
     const consistency = checkConsistency(doc);
     const hygiene = checkHygiene(doc);
     const obligations = getObligations().filter((o) => o.docId === doc.id);
@@ -428,6 +429,7 @@ export async function handleV1Api({
     const roi = computeLegalOpsRoi([...store.documents()], {
       businessUnits: getBusinessUnits(),
       workflowSessions: getWorkflowSessions(),
+      globalPolicy: getWorkspacePolicy(),
       memoryStore: getMemory(),
       baselineCycleDays: baseline,
     });

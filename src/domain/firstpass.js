@@ -190,6 +190,7 @@ export async function runFirstPassTrace(
         dealContext: [settings.projectInstructions, settings.context, settings.instructions]
           .filter(Boolean)
           .join("\n"),
+        policy: settings.workspacePolicy,
       }),
     detail: (result) =>
       result.overallScore == null

@@ -44,6 +44,7 @@ import { readDocx } from "../domain/docx.js";
 import { starterMsa } from "../domain/playbook.js";
 import { riskTone, scoreDocumentRisk, scoresByClause } from "../domain/risk.js";
 import Access from "./access.jsx";
+import { DEFAULT_WORKSPACE_POLICY } from "../domain/workspace-policy.js";
 import WordHeader from "../word/word-pane.jsx";
 import "@fontsource/source-serif-4/latin-400.css";
 import "@fontsource/source-serif-4/latin-600.css";
@@ -98,6 +99,7 @@ function App({ role = "owner", protectedMode = false, name: login, username, man
     [drawer, setDrawerOpen] = useState(false);
   const [connected, setConnected] = useState(false);
   const [remoteRisk, setRemoteRisk] = useState(null);
+  const [workspacePolicy, setWorkspacePolicy] = useState(DEFAULT_WORKSPACE_POLICY);
   const [firstPass, setFirstPass] = useState(null);
   const [playbookDraft, setPlaybookDraft] = useState(null);
   const [wordSelection, setWordSelection] = useState(null);
@@ -277,6 +279,15 @@ function App({ role = "owner", protectedMode = false, name: login, username, man
     if (reviewing && route.panel === "rounds" && doc?.id === requestedId) show({ type: "rounds" });
   }, [route, doc?.id]);
   useEffect(() => {
+    let live = true;
+    response("/api/workspace-policy")
+      .then((data) => live && setWorkspacePolicy(data.policy || DEFAULT_WORKSPACE_POLICY))
+      .catch(() => live && setWorkspacePolicy(DEFAULT_WORKSPACE_POLICY));
+    return () => {
+      live = false;
+    };
+  }, [doc?.revision, route.view]);
+  useEffect(() => {
     if (!doc?.id) {
       setRemoteRisk(null);
       return;
@@ -289,7 +300,7 @@ function App({ role = "owner", protectedMode = false, name: login, username, man
     return () => {
       live = false;
     };
-  }, [doc?.id, doc?.revision]);
+  }, [doc?.id, doc?.revision, workspacePolicy]);
   useEffect(() => {
     if (!reviewing || !route.clause || doc?.id !== requestedId) return;
     const clause = doc.clauses.find((c) => c.id === route.clause);
@@ -547,6 +558,7 @@ function App({ role = "owner", protectedMode = false, name: login, username, man
     upload: () => uploader.current.click(),
     connected,
     firstPass,
+    workspacePolicy,
     risk:
       remoteRisk ||
       (doc
@@ -555,6 +567,7 @@ function App({ role = "owner", protectedMode = false, name: login, username, man
             dealContext: [doc.settings?.context, doc.settings?.instructions, doc.settings?.projectInstructions]
               .filter(Boolean)
               .join("\n"),
+            policy: workspacePolicy,
           })
         : null),
   };
@@ -722,6 +735,7 @@ function Header() {
     setNavOpen,
     assistantOpen,
     ask,
+    workspacePolicy,
   } = useDesk();
   return (
     <header>
@@ -799,7 +813,7 @@ function Header() {
         </button>
       </Menu>
       {(() => {
-        const lifecycle = normalizeLifecycle(doc);
+        const lifecycle = normalizeLifecycle(doc, workspacePolicy);
         const withWhom = currentlyWithLabel(lifecycle.ballInCourt, lifecycle.state);
         return (
           <div className="matterLifecycle" aria-label="Contract lifecycle">

@@ -24,7 +24,7 @@ import WordSetup from "../word/word-setup.jsx";
 import WordBatch from "../word/word-batch.jsx";
 
 function Write({ comment }) {
-  const { doc, modal, act, setTab, filterBy, focus, setDrawer } = useDesk();
+  const { doc, modal, act, setTab, filterBy, focus, setDrawer, workspacePolicy } = useDesk();
   const c = doc.clauses.find((c) => c.id === modal.clauseId);
   const source = comment && modal.assistantSource;
   const [value, set] = useState(
@@ -92,6 +92,9 @@ function Write({ comment }) {
         <div className="quote">{comment ? c.text : <Diff before={c.text} after={value} />}</div>
         {source && (
           <p>Internal only · Review this draft before posting. It does not include your question or chat history.</p>
+        )}
+        {comment && audience === "internal" && workspacePolicy?.privilegeHeadersOnInternalNotes && (
+          <p className="privilegeHeader">ATTORNEY-CLIENT PRIVILEGED / WORK PRODUCT</p>
         )}
         {comment && !source && (
           <label>

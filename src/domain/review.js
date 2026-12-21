@@ -2,6 +2,7 @@ import { claimedAdvice } from "./brief.js";
 import { adoptDefinedTerms, translateFindingTerms } from "./consistency.js";
 import { span, spell, statements } from "./durations.js";
 import { normalizeStyle, walkAwayHit } from "./posture.js";
+import { applyGoverningLawPolicy } from "./workspace-policy.js";
 
 export const defaults = {
   party: "Client",
@@ -123,6 +124,25 @@ export const ruleNames = {
   law: "Governing law",
   amendments: "Written amendments",
 };
+
+// Word often stores a numbered section title as a normal paragraph. That label
+// is not the operative clause, so review must not score it as one.
+export function isSectionLabel(text) {
+  const value = String(text || "")
+    .replace(/\s+/g, " ")
+    .trim();
+  if (!value || value.length > 72) return false;
+  if (/[.!?;:]$/.test(value)) return false;
+  if (/\b(?:shall|must|will|may|should|agrees?|means|includes)\b/i.test(value)) return false;
+  return /^(?:\d+(?:\.\d+)*[.)]\s+)?[A-Z][\w /&,'’-]{1,64}$/.test(value);
+}
+
+export function isReviewParagraph(clause) {
+  if (!clause?.text) return false;
+  if (clause.kind === "title" || clause.kind === "heading") return false;
+  if (clause.kind && clause.kind !== "p") return false;
+  return !isSectionLabel(clause.text);
+}
 
 // Whole lines only. A quoted example or a negated request in prose isn't a directive.
 // Direct instructions precede context; report conflicting or duplicate lines as ignored.
@@ -559,7 +579,7 @@ export function analyze(doc, settings = {}) {
     }
     results.push(result(ruleId, rule, {}, hits[0]?.clause, hits[0], tracked));
   }
-  const clauses = pool.filter((c) => !c.kind || c.kind === "p").map((c) => ({ c, rows: statements(c.text) }));
+  const clauses = pool.filter((c) => isReviewParagraph(c)).map((c) => ({ c, rows: statements(c.text) }));
   for (const [ruleId, rule] of Object.entries(playbook(options, days))) {
     const override = overrides?.[ruleId] ?? {};
     if (override.enabled === false) continue;
@@ -612,7 +632,7 @@ export function analyze(doc, settings = {}) {
   return results.map((row) =>
     String(row.ruleId || "").startsWith("custom:")
       ? row
-      : softenLightNitpicks(translateFindingTerms(doc, row), options),
+      : applyGoverningLawPolicy(softenLightNitpicks(translateFindingTerms(doc, row), options), options),
   );
 }
 

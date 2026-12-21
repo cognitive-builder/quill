@@ -45,7 +45,7 @@ import { FamilyReviewPanel } from "./contract-family.jsx";
 import MemoryCitations, { citationsForChange } from "./memory-citations.jsx";
 
 function Comment({ item }) {
-  const { doc, focus, act, selected, role } = useDesk();
+  const { doc, focus, act, selected, role, workspacePolicy } = useDesk();
   const [reply, set] = useState("");
   return (
     <section
@@ -72,6 +72,9 @@ function Comment({ item }) {
             ? "Visible in Word"
             : "Internal only"}
       </small>
+      {item.audience !== "external" && item.audience !== "word" && workspacePolicy?.privilegeHeadersOnInternalNotes && (
+        <small className="privilegeHeader">ATTORNEY-CLIENT PRIVILEGED / WORK PRODUCT</small>
+      )}
       {[item, ...item.replies].map((r, i) => (
         <div className={"reply " + (i ? "indent" : "")} key={r.id}>
           <div className="row">
@@ -445,6 +448,7 @@ export default function Review() {
     modal,
     toast,
     risk: deskRisk,
+    workspacePolicy,
     firstPass,
     inspector = "TASKS",
     setInspector,
@@ -481,8 +485,9 @@ export default function Review() {
         dealContext: [doc.settings?.context, doc.settings?.instructions, doc.settings?.projectInstructions]
           .filter(Boolean)
           .join("\n"),
+        policy: workspacePolicy,
       }),
-    [deskRisk, doc, playbook],
+    [deskRisk, doc, playbook, workspacePolicy],
   );
   const { contractValueSource, contractValueUsd, contractValueCitation, uncappedCitations } = risk.dealMetrics;
   const overallTone = riskTone(risk.overallScore);
@@ -988,7 +993,13 @@ export default function Review() {
                   </details>
                 )}
                 {risk.escalateEarly && (
-                  <p className="scopeMissing">Escalate the flagged language for review.</p>
+                  <p className="scopeMissing">
+                    Escalate early
+                    {workspacePolicy
+                      ? ` · risk ${workspacePolicy.earlyEscalationRiskScore}+ and value over $${Number(workspacePolicy.earlyEscalationValueUsd).toLocaleString("en-US")}`
+                      : ""}
+                    . Review the flagged language.
+                  </p>
                 )}
               </div>
               {risk.missingClauseHints.map((hint) => (

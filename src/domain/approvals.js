@@ -104,10 +104,11 @@ export function evaluateApprovals(
     existingSteps = doc?.approvals || [],
     reissueStepId = null,
     now = new Date().toISOString(),
+    globalPolicy = null,
   } = {},
 ) {
   const pb = playbook || starterMsa();
-  const policy = resolveEffectivePolicy(undefined, businessUnit);
+  const policy = resolveEffectivePolicy(globalPolicy || undefined, businessUnit);
   const metrics = extractDealMetrics(doc, dealVariables);
   const vars = {
     ...(doc?.dealVariables || {}),
@@ -229,7 +230,11 @@ export function evaluateApprovals(
   }
 
   // 2) Deal-value & Vendor/TPRM governance triggers
-  if (vars.contractValueUsd != null && vars.contractValueUsd >= policy.earlyEscalationValueUsd) {
+  if (
+    policy.requireSoxForHighValue !== false &&
+    vars.contractValueUsd != null &&
+    vars.contractValueUsd >= policy.earlyEscalationValueUsd
+  ) {
     addRequirement({
       approverRole: "finance_sox",
       scopeType: "matter",
