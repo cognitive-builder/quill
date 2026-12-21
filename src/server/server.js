@@ -291,8 +291,9 @@ export function createHandler(options) {
   const getMemory = () =>
     store.readCollection("memory", () => store.writeCollection("memory", createMemoryStore()));
   const getObligations = () => store.readCollection("obligations", []);
-  const getProvenance = () =>
-    store.readCollection("provenance", () => store.writeCollection("provenance", createProvenanceLedger()));
+  // Reading provenance must not initialize the ledger. Document-scoped
+  // PostgreSQL catalogs can load the collection, but they cannot write it.
+  const getProvenance = () => store.readCollection("provenance", createProvenanceLedger);
   const getWebhooks = () => store.readCollection("webhooks", []);
   const getWebhookDeliveries = () => store.readCollection("webhook-deliveries", []);
   const recordProvenance = (entry) => {

@@ -841,3 +841,34 @@ integration("assignment, decisions and reminders follow accounts across processe
   await user(route, decide(last.stepId), 409);
   await user(obs, update, 403);
 });
+
+integration("document-scoped provenance reads the sealed first-pass ledger without writing it", async (t) => {
+  const call = await start(t, workspace(t));
+  const sample = await call("doc?id=sample");
+  const opened = await call("provenance?id=sample");
+  assert.ok(opened.governedActionCount >= 1, "startup sample first-pass must seal a governed action");
+  assert.equal(opened.model, "deterministic");
+  assert.equal(opened.aiEnabled, false);
+  assert.equal(opened.verification.valid, true);
+  assert.ok(opened.entries.some((entry) => entry.eventType === "first_pass.run" && entry.model === "deterministic"));
+  const created = await call("action?id=sample", { author: "Alex Morgan", action: { type: "sample" } });
+  assert.ok(created.changes.some((change) => change.status === "proposed"));
+  const fresh = await call(`provenance?id=${created.id}`);
+  assert.ok(fresh.governedActionCount >= 1);
+  assert.equal(fresh.verification.valid, true);
+  assert.ok(fresh.entries.some((entry) => entry.eventType === "first_pass.run" && entry.docId === created.id));
+  assert.equal(fresh.entries.every((entry) => entry.docId === created.id), true);
+  const proposed = created.changes.find((change) => change.status === "proposed");
+  await call(`action?id=${created.id}`, {
+    author: "Alex Morgan",
+    action: { type: "decide", ids: [proposed.id], status: "tracked", expectedRevision: created.revision },
+  });
+  const after = await call(`provenance?id=${created.id}`);
+  assert.ok(after.governedActionCount > fresh.governedActionCount);
+  assert.ok(after.entries.some((entry) => entry.eventType === "human.accept" && entry.humanDecision === "tracked"));
+  const exported = await call(`provenance?id=${created.id}&format=json`);
+  assert.equal(exported.format, "quill-provenance-audit");
+  assert.equal(exported.docId, created.id);
+  assert.equal(exported.verification.valid, true);
+  assert.equal(sample.id, "sample");
+});
