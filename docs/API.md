@@ -1,0 +1,131 @@
+# Quill REST API and MCP server
+
+This document describes the versioned HTTP API and the Model Context Protocol (MCP) server that ship with Quill. Both surfaces read and write the same local workspace as the web desk. They use the same citation checks and the same AI-off default.
+
+Quill does not connect Slack, Teams, a CRM, or a procurement system. A client talks to this server over HTTP or stdio.
+
+Embeds, including the Word task pane and any hosted iframe, are outside this API.
+
+## Start the server
+
+```sh
+npm ci
+unset QUILL_AI_KEY QUILL_AI_ENDPOINT OPENAI_API_KEY QUILL_AI_PROVIDER
+QUILL_DATA="$(mktemp -d)" QUILL_DEMO=1 PORT=4180 node server.js
+```
+
+The default port is 4173. Set `PORT` when that port is already in use. The listener binds to loopback only.
+
+Protected workspaces require a session cookie. See [ACCESS.md](ACCESS.md).
+
+## Citation and AI-off rules
+
+- Deterministic review, playbook evaluation, cited Q&A, and lifecycle reads work with `QUILL_AI_KEY` unset.
+- Cited answers quote recorded contract text or handbook text. Unverified spans are dropped. If no verified source remains, the answer abstains.
+- Market-practice and legal-advice questions refuse. Quill does not invent citations, telemetry, or market statistics.
+- Cited AI stays off until an owner enables it and a provider is configured. MCP cited Q&A uses the local verified path.
+- Asking a question does not edit a contract.
+
+## Versioned REST API
+
+`GET /api/v1` lists the routes on this server.
+
+| Method | Path | Purpose |
+| --- | --- | --- |
+| GET | `/api/v1` | Catalog of versioned routes and MCP tools |
+| GET | `/api/v1/contracts` | List accessible matters |
+| GET | `/api/v1/contracts/:id` | Read one matter summary |
+| GET | `/api/v1/contracts/:id/review` | Read current review findings and verified evidence |
+| POST | `/api/v1/contracts/:id/review` | Run a first-pass review |
+| GET | `/api/v1/contracts/:id/playbook` | Evaluate the active playbook, scorecard, and deal-value risk |
+| POST | `/api/v1/qa` | Ask a cited question |
+| GET | `/api/v1/contracts/:id/lifecycle` | Read lifecycle state, Currently with, and the activation gate |
+| POST | `/api/v1/contracts/:id/lifecycle` | Move a matter through the recorded lifecycle guards |
+| GET | `/api/v1/obligations` | Read post-signature obligations |
+| GET | `/api/v1/provenance` | Read the hash-chained provenance ledger |
+| GET/POST | `/api/v1/webhooks` | List or register signed lifecycle webhooks |
+
+POST bodies use `Content-Type: application/json`.
+
+### Review
+
+```sh
+curl -s http://127.0.0.1:4180/api/v1/contracts/sample/review
+curl -s -X POST http://127.0.0.1:4180/api/v1/contracts/sample/review \
+  -H 'Content-Type: application/json' \
+  -d '{}'
+```
+
+The response includes findings, proposed changes, and a scope disclosure. Evidence quotes must match the current accepted clause text. With AI off, the review is the deterministic playbook pass.
+
+### Playbook evaluation
+
+```sh
+curl -s http://127.0.0.1:4180/api/v1/contracts/sample/playbook
+```
+
+The scorecard and risk figures come from the matter record and the active playbook. They are not a market benchmark.
+
+### Cited Q&A
+
+```sh
+curl -s -X POST http://127.0.0.1:4180/api/v1/qa \
+  -H 'Content-Type: application/json' \
+  -d '{"scope":"document","docId":"sample","question":"What is the liability cap?"}'
+```
+
+`scope` is `document`, `portfolio`, or `handbook`. Document scope uses accepted contract text. Portfolio scope searches accessible matters. Handbook scope quotes `docs/quill-platform-handbook.md`.
+
+### Lifecycle
+
+```sh
+curl -s http://127.0.0.1:4180/api/v1/contracts/sample/lifecycle
+curl -s -X POST http://127.0.0.1:4180/api/v1/contracts/sample/lifecycle \
+  -H 'Content-Type: application/json' \
+  -d '{"to":"internal_review","reason":"Start review"}'
+```
+
+Transitions use the same guards as the desk, including approval completion and the Activate Contract confirmation. Only the matter owner or a workspace owner can write lifecycle changes.
+
+## MCP server
+
+JSON-RPC 2.0 over Streamable HTTP:
+
+- `POST /mcp`
+- `POST /api/mcp` (receives the protected-mode `Path=/api` cookie)
+
+Stdio:
+
+```sh
+npm run mcp
+```
+
+`initialize`, `tools/list`, and `tools/call` are supported. Accounts with a partial matter view cannot use the workspace-wide MCP routes.
+
+| Tool | What it returns |
+| --- | --- |
+| `quill_check_consistency` | Defined-term, cross-reference, and numbering checks |
+| `quill_check_hygiene` | Placeholder, entity, and missing-schedule checks |
+| `quill_evaluate_playbook` | Playbook scorecard and deal-value risk |
+| `quill_review` | Current review findings with verified evidence |
+| `quill_brief_qa` | Document cited Q&A |
+| `quill_cited_qa` | Document, portfolio, or handbook cited Q&A |
+| `quill_lifecycle` | Lifecycle state, Currently with, and activation gate |
+| `quill_matrix_extract` | Tabular extraction with verified citations |
+| `quill_prefill_workflow` | Guided intake pre-fill and paper-deflection routing |
+| `quill_verify_provenance` | Hash-chain verification of the provenance ledger |
+
+Example:
+
+```sh
+curl -s -X POST http://127.0.0.1:4180/mcp \
+  -H 'Content-Type: application/json' \
+  -d '{"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"quill_cited_qa","arguments":{"docId":"sample","question":"What is the liability cap?"}}}'
+```
+
+## What this API does not do
+
+- It does not send email or approval links.
+- It does not connect Slack, Teams, CRM, or procurement tools.
+- It does not host Word or browser embeds.
+- It does not invent sources when a citation cannot be verified.

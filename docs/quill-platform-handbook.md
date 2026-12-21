@@ -352,7 +352,7 @@ Read those tiles as counts from this demo workspace. They are not a business ROI
 3. **Ask Quill**: Local citations · no provider configured.
 4. **Microsoft Word**: Connect the review add-in.
 5. **Workspace policy**: turnaround SLA, early-escalation thresholds, third-party-paper deflection, vetted Fallback 1 governing-law acceptance, Privacy / DPO and Finance / SOX routing, and privilege headers on internal notes. Saved settings apply to deterministic review and escalation with AI off.
-6. **Native Model Context Protocol (MCP) Server**: JSON-RPC 2.0 · Read-Only Verified Tools. Tools listed: `quill_check_consistency`, `quill_check_hygiene`, `quill_evaluate_playbook`, `quill_brief_qa`, `quill_matrix_extract`, `quill_prefill_workflow`, `quill_verify_provenance`. Streamable HTTP: `POST /api/mcp` (or `POST /mcp`). Stdio CLI: `npm run mcp`.
+6. **Native Model Context Protocol (MCP) Server**: JSON-RPC 2.0 · Read-Only Verified Tools. Tools listed: `quill_check_consistency`, `quill_check_hygiene`, `quill_evaluate_playbook`, `quill_review`, `quill_brief_qa`, `quill_cited_qa`, `quill_lifecycle`, `quill_matrix_extract`, `quill_prefill_workflow`, `quill_verify_provenance`. Streamable HTTP: `POST /api/mcp` (or `POST /mcp`). Stdio CLI: `npm run mcp`. Versioned HTTP is `GET /api/v1`. These tools talk to this Quill server. They do not connect Slack, Teams, or a CRM.
 7. **HMAC-SHA256 Signed Lifecycle Webhooks**: `POST /api/v1/webhooks`.
 
 Protected-mode Administration also covers people, retention, activity, and cited-AI toggles. See [ACCESS.md](ACCESS.md).

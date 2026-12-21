@@ -93,7 +93,7 @@ test("Finding #1 & #2: protected mode /api/mcp accepts Path=/api cookie & POST /
     });
     assert.equal(unauthMcp.status, 401);
 
-    // Authenticated /api/mcp with Path=/api cookie -> 200 with 7 tools
+    // Authenticated /api/mcp with Path=/api cookie -> 200 with the workspace tools
     const authMcp = await fetch(`${baseUrl}/api/mcp`, {
       method: "POST",
       headers: { "Content-Type": "application/json", Cookie: ownerCookie },
@@ -101,7 +101,7 @@ test("Finding #1 & #2: protected mode /api/mcp accepts Path=/api cookie & POST /
     });
     assert.equal(authMcp.status, 200);
     const mcpBody = await authMcp.json();
-    assert.equal(mcpBody.result.tools.length, 7);
+    assert.equal(mcpBody.result.tools.length, 10);
 
     // Reviewer can upsert a vendor profile; Viewer gets 403
     const revVendor = await fetch(`${baseUrl}/api/vendors`, {
