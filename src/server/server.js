@@ -272,10 +272,15 @@ function requestCatalog(url) {
 }
 
 export async function openHandler(options) {
-  if (!options.databaseUrl) return createHandler(options);
+  if (!options.databaseUrl) {
+    const serve = createHandler(options);
+    await serve.ready;
+    return serve;
+  }
   const { openPostgres } = await import("./postgres.js");
   return openPostgres(options, async (store) => {
     const serve = createHandler({ ...options, store });
+    await serve.ready;
     await store.storage.tx.runtime.fireDueTimers(new Date().toISOString());
     await processNotifications(store.storage.tx.client, store.storage.tenantId, store);
     return serve;
@@ -732,6 +737,68 @@ export function createHandler(options) {
     recordFirstPass(doc, doc.owner || "Alex Morgan");
     return doc;
   };
+  function persistSampleRouting() {
+    if (!store.has("sample")) return;
+    const doc = store.load("sample");
+    const inputs = approvalInputs(doc);
+    const steps = evaluateApprovals(doc, {
+      ...inputs,
+      now: doc.lifecycle?.enteredStateAt || doc.createdAt || inputs.now,
+    });
+    const saved = (doc.approvals || []).filter((step) => step.status !== "superseded");
+    const open = steps.filter((step) => step.status !== "superseded");
+    const mismatch =
+      open.length !== saved.length ||
+      open.some((step) => !saved.some((item) => item.id === step.id && item.status === step.status));
+    if (!mismatch) return;
+    setApprovals(doc, steps);
+    save(doc);
+  }
+  function ensureDemoMatrix() {
+    if (!options.demo || store.protectedMode) return;
+    if (getMatrices().length) return;
+    const docs = [...store.documents()];
+    if (!docs.length) return;
+    store.writeCollection("matrices", [
+      createMatrix({
+        name: "Portfolio Review Matrix",
+        docs,
+        createdBy: "Alex Morgan",
+      }),
+    ]);
+  }
+  async function seedDemoActivity() {
+    if (!options.demo || store.protectedMode) return;
+    const workflowRuntime = localRuntime || (storage ? await storage.workflowRuntime() : null);
+    if (!workflowRuntime) return;
+    if (workflowRuntime.listWorkflows().length) return;
+    for (const doc of store.documents()) {
+      const steps = doc.approvals || [];
+      if (!steps.some(isOpenApproval)) continue;
+      const workflowId = await syncApprovalWorkflow(workflowRuntime, doc, steps);
+      if (workflowId && doc.approvalWorkflowId !== workflowId) {
+        store.write(store.docFile(doc.id), { ...doc, approvalWorkflowId: workflowId });
+      }
+    }
+    for (const session of getWorkflowSessions()) {
+      const runtimeId = `intake-${session.id}`;
+      if (workflowRuntime.getWorkflow(runtimeId)) continue;
+      await workflowRuntime.startWorkflow("guided_intake_session", {
+        workflowId: runtimeId,
+        input: { sessionId: session.id, workflowId: session.workflowId, title: session.variables?.counterpartyName || session.workflowName },
+      });
+    }
+    const obligations = getObligations();
+    const byDoc = new Map();
+    for (const item of obligations) {
+      if (!byDoc.has(item.docId)) byDoc.set(item.docId, []);
+      byDoc.get(item.docId).push(item);
+    }
+    for (const [docId, items] of byDoc) {
+      if (!store.has(docId)) continue;
+      await scheduleRenewalWatch(workflowRuntime, store.load(docId), items);
+    }
+  }
   store.onRevoke = (token) => {
     for (const set of clients.values())
       for (const client of set)
@@ -767,7 +834,10 @@ export function createHandler(options) {
     const obligations = getObligations();
     const keep = obligations.filter((item) => item.docId !== id);
     if (keep.length !== obligations.length) store.writeCollection("obligations", keep);
-    if (id === "sample") saveSample(sample());
+    if (id === "sample") {
+      saveSample(sample());
+      persistSampleRouting();
+    }
     else store.removeFile(file);
     store.log(owner, owner ? "Deleted review" : "Retention expired", id);
     store.afterCommit(() => {
@@ -781,7 +851,9 @@ export function createHandler(options) {
   }
   if (options.demo && !store.protectedMode) seedDemoWorkspace(store);
   if (!store.has("sample")) saveSample(sample());
+  persistSampleRouting();
   if (options.demo && !store.protectedMode) includeSampleInDemoMatrix(store);
+  ensureDemoMatrix();
   sweep();
   let maintaining = false;
   let maintenance;
@@ -1815,11 +1887,17 @@ export function createHandler(options) {
             "Content-Type": "text/csv; charset=utf-8",
             "Content-Disposition": `attachment; filename="${found.id}.csv"`,
           });
-          return res.end(exportMatrixCsv(found));
+          return res.end(
+            exportMatrixCsv(found, {
+              privilegeHeader: Boolean(getWorkspacePolicy().privilegeHeadersOnInternalNotes),
+            }),
+          );
         }
         if (matrixId && url.searchParams.get("format") === "xlsx") {
           check(found, "Matrix not found", 404);
-          const bytes = await exportMatrixXlsx(found);
+          const bytes = await exportMatrixXlsx(found, {
+            privilegeHeader: Boolean(getWorkspacePolicy().privilegeHeadersOnInternalNotes),
+          });
           res.writeHead(200, {
             "Content-Type": "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
             "Content-Disposition": `attachment; filename="${found.id}.xlsx"`,
@@ -2881,6 +2959,7 @@ export function createHandler(options) {
     if (storage) await storage.pool.end();
   };
   serve.workflowRuntime = localRuntime;
+  serve.ready = seedDemoActivity();
   return serve;
 }
 

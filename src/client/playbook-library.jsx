@@ -77,7 +77,8 @@ export function PlaybookBadges({ book }) {
 }
 
 export function Playbooks() {
-  const { route, doc, show, navigate, setPlaybookDraft, lastReviewId, role, name, username } = useDesk();
+  const { route, doc, show, navigate, setPlaybookDraft, lastReviewId, role, name, username, workspacePolicy } = useDesk();
+  const privilegeOn = Boolean(workspacePolicy?.privilegeHeadersOnInternalNotes);
   const deskId = reviewMatter(route, lastReviewId);
   const file = useRef(null);
   const [scope, setScope] = useState("all");
@@ -182,11 +183,15 @@ export function Playbooks() {
     }
   };
   const exportJson = () => {
-    const payload = exportPlaybookJson(book.playbook, { owner: book.owner, approvedAt: book.approvedAt });
+    const payload = exportPlaybookJson(book.playbook, {
+      owner: book.owner,
+      approvedAt: book.approvedAt,
+      privilegeHeader: privilegeOn,
+    });
     download(`${book.name.replace(/\s+/g, "_")}.json`, new Blob([JSON.stringify(payload, null, 2)], { type: "application/json" }));
   };
   const exportDocx = async () => {
-    const bytes = await exportPlaybookDocx(book.playbook);
+    const bytes = await exportPlaybookDocx(book.playbook, { privilegeHeader: privilegeOn });
     download(
       `${book.name.replace(/\s+/g, "_")}.docx`,
       new Blob([bytes], { type: "application/vnd.openxmlformats-officedocument.wordprocessingml.document" }),
@@ -342,9 +347,11 @@ export function Playbooks() {
                 <Download /> Export DOCX
               </button>
             </div>
-            <p className="wsPrivilege" role="note">
-              {PRIVILEGE_HEADER}
-            </p>
+            {privilegeOn && (
+              <p className="wsPrivilege" role="note">
+                {PRIVILEGE_HEADER}
+              </p>
+            )}
             {role === "owner" && !book.starter && (
               <label className="wsVisibility">
                 Library

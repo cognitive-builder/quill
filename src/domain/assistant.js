@@ -84,7 +84,16 @@ function attachmentSpans(doc, file, question) {
 
 export function localAnswer({ doc, docs, clause, file, question, history = [] }) {
   const local = { source: "local", generated: false };
-  if (adviceQuestion(question)) return { ...local, ...answerQuestion(doc, question) };
+  if (adviceQuestion(question)) {
+    if (docs) {
+      return {
+        ...local,
+        message: "I can only quote recorded contracts. I can’t verify market practice or give legal advice.",
+        evidence: [],
+      };
+    }
+    return { ...local, ...answerQuestion(doc, question) };
+  }
 
   function retrieve(query) {
     if (clause) return { evidence: [contractSpan(doc, clause)] };

@@ -380,7 +380,7 @@ function Home() {
         </div>
         {[
           [horizon.urgent.length, "Urgent items", "portfolio", { tab: "risk" }],
-          [pending.length, "Pending approvals", "approvals", { filter: "pending" }],
+          [pending.length, "Pending approval steps", "approvals", { filter: "pending" }],
           [horizon.waitingCounterparty.length, "With counterparties", "work", { scope: "all", stage: "counterparty_review" }],
           [renewals.length, "Open renewals", "obligations", { filter: "renewals" }],
         ].map(([value, title, view, params]) => (

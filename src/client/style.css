@@ -622,6 +622,51 @@ kbd {
   text-overflow: ellipsis;
   white-space: nowrap;
 }
+.phoneRanked {
+  display: none;
+}
+@media (max-width: 1130px) {
+  .phoneRanked {
+    display: grid;
+    gap: 8px;
+    padding: 10px 12px 8px;
+    border-bottom: 1px solid var(--line);
+    background: #fff;
+  }
+  .phoneRankedHead {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+  }
+  .phoneRankedHead strong {
+    flex: 1;
+    font-size: 13px;
+  }
+  .phoneRankedHead .outline {
+    min-height: 36px;
+    padding: 6px 10px;
+  }
+  .phoneRankedList {
+    display: grid;
+    gap: 4px;
+  }
+  .phoneRankedList button {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    width: 100%;
+    text-align: left;
+    padding: 6px 4px;
+    min-height: 44px;
+    color: #48556d;
+    font-size: 13px;
+  }
+  .phoneRankedList button span:last-child {
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+}
 .paper {
   max-width: calc(858px * var(--zoom));
   margin: 0 auto;

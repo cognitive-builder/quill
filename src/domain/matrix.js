@@ -582,7 +582,7 @@ function escapeCsvCell(raw) {
   return str;
 }
 
-export function exportMatrixCsv(matrix) {
+export function exportMatrixCsv(matrix, { privilegeHeader = true } = {}) {
   const headers = ["Document ID", "Matter", ...(matrix.columns || []).map((c) => c.label)];
   const lines = [headers.map(escapeCsvCell).join(",")];
   for (const row of matrix.rows || []) {
@@ -593,7 +593,8 @@ export function exportMatrixCsv(matrix) {
     ];
     lines.push(vals.map(escapeCsvCell).join(","));
   }
-  return csvWithPrivilege(lines.join("\r\n"));
+  const csv = lines.join("\r\n");
+  return privilegeHeader ? csvWithPrivilege(csv) : csv;
 }
 
 export function rerunMatrixCell(matrix, doc, { docId, columnId, force = false } = {}) {
@@ -686,10 +687,10 @@ function xlsxCell(value, row, col) {
   return `<c r="${columnLetter(col)}${row}" t="inlineStr"><is><t>${xmlEscape(str)}</t></is></c>`;
 }
 
-export async function exportMatrixXlsx(matrix) {
+export async function exportMatrixXlsx(matrix, { privilegeHeader = true } = {}) {
   const headers = ["Document ID", "Matter", ...(matrix.columns || []).map((c) => c.label)];
   const rows = [
-    [PRIVILEGE_HEADER],
+    ...(privilegeHeader ? [[PRIVILEGE_HEADER]] : []),
     headers,
     ...(matrix.rows || []).map((row) => [
       row.docId,

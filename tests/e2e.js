@@ -1726,7 +1726,7 @@ try {
   await visible(a.locator(".wsBrief"));
   assert.deepEqual(
     await a.locator(".wsBrief button span").allInnerTexts(),
-    ["Urgent items", "Pending approvals", "With counterparties", "Open renewals"],
+    ["Urgent items", "Pending approval steps", "With counterparties", "Open renewals"],
   );
   assert.ok(await a.locator(".wsBrief").evaluate((brief) => {
     const label = brief.querySelector(".wsBriefLabel").getBoundingClientRect();
