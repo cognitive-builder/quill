@@ -12,7 +12,7 @@ import { buildHorizonBrief, buildPortfolioRiskMap } from "../src/domain/portfoli
 import { negotiationTimeline } from "../src/domain/timeline.js";
 import { evaluateWorkflowSession } from "../src/domain/workflows.js";
 import { Workspace } from "../src/server/access.js";
-import { seedDemoWorkspace } from "../src/server/demo.js";
+import { DEMO_MATRIX_ID, DEMO_MATRIX_NAME, seedDemoWorkspace } from "../src/server/demo.js";
 import { create, update } from "../src/server/state.js";
 
 const now = new Date("2028-02-29T17:30:00Z");
@@ -241,6 +241,21 @@ test("linked intake, completion history and issue decisions drive longitudinal a
   assert.ok(roi.deflectionRatePct > 0 && roi.deflectionRatePct < 100);
   assert.ok(roi.issueLanding.proposed && roi.issueLanding.tracked && roi.issueLanding.accepted);
   assert.ok(roi.playbookAdherence.fallbackDistribution.walk_away > 0);
+});
+
+test("a fresh seed includes a usable Q4 Enterprise Review Matrix", (t) => {
+  const { store, docs } = seeded(t);
+  const matrices = store.readCollection("matrices");
+  assert.equal(matrices.length, 1);
+  const [matrix] = matrices;
+  assert.equal(matrix.id, DEMO_MATRIX_ID);
+  assert.equal(matrix.name, DEMO_MATRIX_NAME);
+  assert.equal(matrix.visibility, "workspace");
+  assert.equal(matrix.rows.length, docs.length);
+  const hosting = matrix.rows.find((row) => row.docId === "demo-exam-hosting");
+  assert.equal(hosting.cells.contract_value.value, "$2,160,000");
+  assert.ok(hosting.cells.contract_value.citation);
+  assert.equal(store.has("sample"), false);
 });
 
 test("seeded matters expose a negotiation timeline from stored history only", (t) => {

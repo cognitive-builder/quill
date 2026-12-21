@@ -6,7 +6,7 @@ import { createInterface } from "node:readline/promises";
 import { randomUUID } from "node:crypto";
 import { isDeepStrictEqual } from "node:util";
 import { check, Workspace } from "./access.js";
-import { seedDemoWorkspace } from "./demo.js";
+import { includeSampleInDemoMatrix, seedDemoWorkspace } from "./demo.js";
 import { assistant, citationView, forgetAssistantDocument } from "./assistant.js";
 import { handbookPayload } from "./handbook.js";
 import {
@@ -781,6 +781,7 @@ export function createHandler(options) {
   }
   if (options.demo && !store.protectedMode) seedDemoWorkspace(store);
   if (!store.has("sample")) saveSample(sample());
+  if (options.demo && !store.protectedMode) includeSampleInDemoMatrix(store);
   sweep();
   let maintaining = false;
   let maintenance;

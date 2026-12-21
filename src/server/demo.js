@@ -7,6 +7,7 @@ import { renderTemplateText, textToClauses } from "../domain/assembly.js";
 import { defaultLifecycle, transitionLifecycle } from "../domain/lifecycle.js";
 import { extractObligations, updateObligationStatus } from "../domain/obligations.js";
 import { createFamily } from "../domain/families.js";
+import { createMatrix } from "../domain/matrix.js";
 import { starterMsa } from "../domain/playbook.js";
 import { resolveEffectivePolicy, seedBusinessUnits, seedVendors, validateVendorProfile } from "../domain/vendors.js";
 import { createWorkflowSession, seedWorkflows } from "../domain/workflows.js";
@@ -477,9 +478,50 @@ export function seedDemoWorkspace(store, now = new Date()) {
   ];
   const collections = {
     "business-units": units, vendors, workflows, "workflow-sessions": sessions, obligations, families,
+    matrices: [demoMatrix(records.map(({ doc }) => doc), at(0))],
     memory: syncMemoryFromWorkspace(createMemoryStore(), records.map(({ doc }) => doc), { now }),
     "demo-seed": { version: 1, completedAt: at(0), documentCount: records.length },
   };
   for (const [name, data] of Object.entries(collections)) writeNew(store, store.collectionFile(name), data);
+  return true;
+}
+
+export const DEMO_MATRIX_ID = "mtx-q4-enterprise";
+export const DEMO_MATRIX_NAME = "Q4 Enterprise Review Matrix";
+
+function demoMatrix(docs, createdAt) {
+  const matrix = createMatrix({
+    id: DEMO_MATRIX_ID,
+    name: DEMO_MATRIX_NAME,
+    docs,
+    createdBy: "Alex Morgan",
+    visibility: "workspace",
+  });
+  return { ...matrix, createdAt, updatedAt: createdAt };
+}
+
+// Sample is created after the portfolio seed. Append that row without rewriting
+// cells the presenter already audited.
+export function includeSampleInDemoMatrix(store) {
+  if (store.protectedMode || !store.has("sample")) return false;
+  const matrices = store.readCollection("matrices", []);
+  const index = matrices.findIndex((matrix) => matrix.id === DEMO_MATRIX_ID);
+  if (index < 0) return false;
+  if (matrices[index].rows.some((row) => row.docId === "sample")) return false;
+  const sample = store.load("sample");
+  const extra = createMatrix({
+    id: matrices[index].id,
+    name: matrices[index].name,
+    columns: matrices[index].columns,
+    docs: [sample],
+    existing: matrices[index],
+    createdBy: matrices[index].createdBy,
+    visibility: matrices[index].visibility,
+  });
+  matrices[index] = {
+    ...matrices[index],
+    rows: [...matrices[index].rows, extra.rows[0]],
+  };
+  store.writeCollection("matrices", matrices);
   return true;
 }
