@@ -706,7 +706,9 @@ integration(
     await call(`doc?id=${doc.id}`, null, 404);
     assert.equal((await call("list")).length, 1);
     assert.deepEqual(await call("policies"), []);
-    assert.equal((await call("portfolio")).riskMap.totalContracts, 1);
+    const restrictedPortfolio = await call("portfolio");
+    assert.equal(restrictedPortfolio.riskMap.totalContracts, 1);
+    assert.ok(restrictedPortfolio.horizon?.queues, "Restricted portfolio reads must load obligations for the morning brief");
     assert.equal((await call("assistant")).threads.length, 0);
     for (const route of ["approvals/board", "approvals?id=sample"]) {
       assert.deepEqual((await call(route)).runtime, { kind: "postgres", durable: true });
@@ -730,7 +732,9 @@ integration("assignment, decisions and reminders follow accounts across processe
   await admin("login", owner);
   const inferred = await admin("lifecycle?id=sample");
   assert.equal(inferred.vendorSource, "inferred");
-  const samplePoint = (await admin("portfolio")).riskMap.points[0];
+  const samplePortfolio = await admin("portfolio");
+  const samplePoint = samplePortfolio.riskMap.points[0];
+  assert.ok(samplePortfolio.horizon?.queues, "Aggregate portfolio reads must load obligations for the morning brief");
   assert.equal(samplePoint.vendorId, inferred.vendor.id);
   assert.equal(samplePoint.vendorSource, "inferred");
   const unit = { businessUnitId: "bu-assessment-platforms", verifiedMetadata: true };

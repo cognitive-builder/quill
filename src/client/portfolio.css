@@ -1,3 +1,39 @@
+.pfHorizon {
+  display: grid;
+  gap: 12px;
+}
+.pfQueueGrid {
+  display: grid;
+  grid-template-columns: repeat(5, minmax(0, 1fr));
+  gap: 8px;
+}
+.pfQueueChip {
+  display: grid;
+  gap: 4px;
+  padding: 10px 12px;
+  border: 1px solid var(--line);
+  border-radius: 10px;
+  background: #fff;
+  color: inherit;
+  text-decoration: none;
+}
+.pfQueueChip strong {
+  font-size: 22px;
+  line-height: 1;
+}
+.pfQueueChip span {
+  color: var(--muted);
+  font-size: 12px;
+  line-height: 1.35;
+}
+.pfQueue {
+  display: grid;
+  gap: 6px;
+  padding-top: 4px;
+}
+.pfCoverage {
+  margin: 0;
+}
 .pfBrief {
   display: grid;
   gap: 6px;
@@ -43,6 +79,9 @@
   }
 }
 @media (max-width: 720px) {
+  .pfQueueGrid {
+    grid-template-columns: 1fr 1fr;
+  }
   .pfBrief .pfIssue {
     display: grid;
     grid-template-columns: 1fr auto;

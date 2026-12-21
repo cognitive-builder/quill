@@ -925,6 +925,58 @@ async function checkReviewMatrix(page, docId) {
   console.log("Tabular review matrix popover with Re-run, Lock, Flag, and Approve ✓");
 }
 
+async function checkHorizonMorningBrief(page) {
+  await page.goto(`${origin}/?view=portfolio&tab=risk`);
+  await visible(page.getByText("Your morning legal brief", { exact: true }));
+  await visible(page.getByText("Nearing Est. Deal Close Date").first());
+  await visible(page.getByText("Overdue approvals").first());
+  await visible(page.getByText("External drafts stalled > 5 days").first());
+  await visible(page.getByText("Returned rounds with untracked changes").first());
+  await visible(page.getByText("Upcoming renewal opt-out cutoffs").first());
+  const briefText = await page.locator(".pfHorizon").innerText();
+  assert.doesNotMatch(briefText, /market standard|off standard in \d+%/i);
+  const { horizon } = await (await fetch(`${origin}/api/portfolio`)).json();
+  const briefDay = new Intl.DateTimeFormat("en-CA", {
+    timeZone: "America/New_York", year: "numeric", month: "2-digit", day: "2-digit",
+  }).format(new Date());
+  const briefLabel = new Date(`${briefDay}T12:00:00Z`).toLocaleDateString("en-US", {
+    weekday: "long", month: "long", day: "numeric", year: "numeric", timeZone: "UTC",
+  });
+  assert.equal(horizon.briefTimeZone, "America/New_York");
+  assert.equal(horizon.briefDate, briefDay);
+  assert.equal(horizon.briefDateLabel, briefLabel);
+  assert.match(briefText, new RegExp(briefLabel.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")));
+  const dayMs = (day) => Date.parse(`${day}T00:00:00Z`);
+  for (const row of horizon.queues.closeDates) {
+    const expected = Math.round((dayMs(row.estimatedCloseDate) - dayMs(horizon.briefDate)) / 86_400_000);
+    assert.equal(row.daysUntilClose, expected, `${row.title} close-date count must match ${horizon.briefDate}`);
+  }
+  for (const row of horizon.queues.renewalOptOuts) {
+    const expected = Math.round((dayMs(row.dueDate) - dayMs(horizon.briefDate)) / 86_400_000);
+    assert.equal(row.daysUntilDue, expected, `${row.title} opt-out count must match ${horizon.briefDate}`);
+  }
+  assert.ok(horizon.queues.closeDates.length >= 1, "Demo should record at least one nearing close date");
+  assert.ok(horizon.queues.stalledExternal.length >= 1, "Demo should include an external draft stalled more than 5 days");
+  assert.ok(horizon.queues.returnedRounds.length >= 1, "Demo should include a returned round with untracked changes");
+  const open = page.locator('.pfHorizon button[aria-label^="Open "]').first();
+  await visible(open);
+  const title = await open.getAttribute("aria-label");
+  await open.click();
+  const id = new URL(page.url()).searchParams.get("id");
+  assert.ok(id, "Horizon queue should open the relevant matter");
+  const doc = await (await fetch(`${origin}/api/doc?id=${id}`)).json();
+  assert.ok(title.includes(doc.title), `Expected ${title} to open ${doc.title}`);
+  await page.setViewportSize({ width: 390, height: 844 });
+  await page.goto(`${origin}/?view=portfolio&tab=risk`);
+  await visible(page.getByText("Your morning legal brief", { exact: true }));
+  await noOverflow(page);
+  await page.setViewportSize({ width: 1440, height: 900 });
+  await page.goto(`${origin}/?view=review`);
+  await visible(page.locator(".desk .stage"));
+  assert.equal(new URL(page.url()).searchParams.get("view"), "review");
+  console.log("Horizon morning legal brief queues, recorded dates, and Review Desk routing ✓");
+}
+
 async function checkPortfolioRiskMap(page) {
   await page.goto(`${origin}/?view=portfolio&tab=risk`);
   await visible(page.getByRole("tab", { name: /Horizon & Risk Map/ }));
@@ -1712,6 +1764,7 @@ try {
   await checkPlaybookLadders(a);
   await checkPlaybookImport(a);
   await checkInspector(a);
+  await checkHorizonMorningBrief(a);
   await checkPortfolioRiskMap(a);
   await checkContractHierarchy(a);
   await checkProvenance(a);
