@@ -27,6 +27,26 @@ export function ElapsedBadge({ requestedAt, nowMs }) {
   return <span className="elapsedBadge">{assignedElapsed(requestedAt, nowMs)}</span>;
 }
 
+export function decisionRecordLabel(step, nowMs = Date.now()) {
+  if (!step?.decidedAt) return null;
+  const decided = new Date(step.decidedAt);
+  if (!Number.isFinite(decided.getTime())) return null;
+  const zone = { timeZone: "America/New_York" };
+  const today = new Date(nowMs).toLocaleDateString("en-US", zone);
+  const day = decided.toLocaleDateString("en-US", zone);
+  const when = day === today
+    ? "Today"
+    : decided.toLocaleDateString("en-US", { ...zone, month: "short", day: "numeric" });
+  const time = decided.toLocaleTimeString("en-US", { ...zone, hour: "numeric", minute: "2-digit" });
+  const verb = step.status === "approved"
+    ? "Approved"
+    : step.status === "revision_requested"
+      ? "Revision requested"
+      : "Decided";
+  const channel = step.decisionChannel === "email_link" ? " · from email link" : "";
+  return `${verb} ${when} ${time}${channel}`;
+}
+
 function StageList({ steps }) {
   return (
     <ol className="approvalChainList">

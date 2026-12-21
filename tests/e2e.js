@@ -1304,6 +1304,47 @@ async function checkDraftingCanvas(page) {
   console.log("Drafting canvas, context chips, local rewrite, mentions, and lifecycle badges ✓");
 }
 
+async function checkApproverBottleneckBoard(page) {
+  await page.goto(`${origin}/?view=approvals&tab=board`);
+  await visible(page.getByRole("heading", { name: "Who is holding matters" }));
+  await visible(page.getByRole("heading", { name: "Approver bottleneck board" }));
+  await visible(page.getByText("Yours to approve").first());
+  await visible(page.getByText(/Waiting /).first());
+  await visible(page.getByText("LOGIC CONDITION").first());
+  await visible(page.getByText(/Assigned /).first());
+  await visible(page.getByText(/Currently with /).first());
+  const board = await (await fetch(`${origin}/api/approvals/board`)).json();
+  assert.ok(board.holders?.length, "bottleneck board needs recorded holders");
+  assert.ok(board.columns.flatMap((column) => column.items).every((item) => item.waitingLabel && item.dependencyLabel));
+  const pending = board.columns.flatMap((column) => column.items)
+    .find((item) => item.status === "pending" && item.reviewId !== "demo-insights")
+    || board.columns.flatMap((column) => column.items).find((item) => item.status === "pending");
+  assert.ok(pending, "demo needs a pending approval to nudge");
+  const card = page.locator(".boardCard").filter({ hasText: pending.title.replace(/ \((Kickout -> Review Desk|< \$50k Paper Deflection)\)$/, "") }).first();
+  await card.getByRole("button", { name: "Nudge" }).click();
+  await visible(page.getByText("Reminder logged · No email sent"));
+  await card.getByRole("button", { name: "Prepare approval link" }).click();
+  await visible(page.getByText("Copy this signed link. Quill does not send email."));
+  const href = await card.locator(".boardLink a").getAttribute("href");
+  assert.match(href, /view=approve&token=/);
+  await page.goto(href);
+  await visible(page.getByRole("region", { name: "Email-link approval" }).getByRole("heading", { name: "Approval link" }));
+  await visible(page.getByRole("button", { name: "Approve" }));
+  await page.getByRole("button", { name: "Approve" }).click();
+  await visible(page.getByRole("status").filter({ hasText: /Approved .+ · from email link/ }));
+  await page.goto(`${origin}/?view=approvals&tab=board`);
+  await visible(page.getByRole("heading", { name: "Recorded email-link decisions" }));
+  await visible(page.getByText(/Approved .+ · from email link/).first());
+  await page.setViewportSize({ width: 390, height: 844 });
+  assert.ok(await page.evaluate(() =>
+    [...document.querySelectorAll(".boardActions button, .clmTabs button")].filter((btn) => btn.offsetParent).every((btn) => {
+      const box = btn.getBoundingClientRect();
+      return box.width >= 44 && box.height >= 44;
+    })), "Approver bottleneck board tap targets must be at least 44px on a phone");
+  await page.setViewportSize({ width: 1440, height: 900 });
+  console.log("Approver bottleneck board, nudge without email, and signed email-link approval ✓");
+}
+
 async function checkContractHierarchy(page) {
   await page.goto(`${origin}/?view=portfolio&tab=families`);
   await visible(page.getByRole("tab", { name: /Contract Families/ }));
@@ -2074,6 +2115,7 @@ try {
   await checkClauseScopedApprovals(a);
   await checkNegotiationTimeline(a);
   await checkDraftingCanvas(a);
+  await checkApproverBottleneckBoard(a);
   await checkContractHierarchy(a);
   await checkProvenance(a);
   await checkNegotiationPosture(a);

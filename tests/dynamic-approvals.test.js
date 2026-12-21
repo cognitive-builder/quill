@@ -9,10 +9,16 @@ import {
   applyApprovalDecision,
   assignedElapsed,
   buildApproverBoard,
+  buildApproverHolders,
+  decisionRecordLabel,
+  dependencyLabel,
   evaluateApprovals,
   mintEmailApprovalToken,
   nudgeApprovalStep,
+  recordedEmailLinkDecisions,
+  scopedDeviationCards,
   verifyEmailApprovalToken,
+  waitingLabel,
 } from "../src/domain/approvals.js";
 import { starterMsa } from "../src/domain/playbook.js";
 import { seedBusinessUnits, seedVendors } from "../src/domain/vendors.js";
@@ -88,6 +94,78 @@ test("evaluateApprovals routes Finance/SOX, Privacy/DPO, InfoSec, and GC with de
   const board = buildApproverBoard([{ ...doc, approvals: steps }]);
   assert.ok(board.some((col) => col.approverRole === "finance_sox" && col.pendingCount === 1));
   assert.ok(board.flatMap((col) => col.items).every((item) => item.logicCondition && item.elapsedLabel));
+});
+
+test("bottleneck board reports holders, scoped cards, dependency pills and wait from recorded facts", () => {
+  const playbook = starterMsa();
+  const now = Date.parse("2026-12-21T16:00:00.000Z");
+  const requestedAt = "2026-12-18T16:00:00.000Z";
+  const doc = {
+    id: "rev-hold",
+    title: "Held MSA",
+    revision: 1,
+    clauses: [
+      { id: "p1", kind: "p", text: "1. Deliverables remain with Provider." },
+      { id: "p6", kind: "p", text: "6. Aggregate liability shall not exceed three (3) months of fees." },
+    ],
+    changes: [
+      {
+        id: "c-liability",
+        ruleId: "liability",
+        clauseId: "p6",
+        title: "Limitation of Liability",
+        status: "proposed",
+        position: "Walk-away",
+        rung: "walk_away",
+        escalated: true,
+      },
+      {
+        id: "c-ownership",
+        ruleId: "ownership",
+        clauseId: "p1",
+        title: "Deliverables IP",
+        status: "proposed",
+        position: "Fallback",
+        rung: "fallback_1",
+      },
+    ],
+    dealVariables: { contractValueUsd: 2_400_000 },
+    lifecycle: { state: "approval", ballInCourt: "internal" },
+  };
+  let steps = evaluateApprovals(doc, { playbook, dealVariables: doc.dealVariables, now: requestedAt });
+  const gc = steps.find((step) => step.approverRole === "general_counsel");
+  const lm = steps.find((step) => step.approverRole === "legal_manager");
+  assert.equal(gc.status, "waiting_dependency");
+  assert.equal(dependencyLabel(gc, steps), "After counsel approves");
+  assert.equal(dependencyLabel(lm, steps), "Yours to approve");
+  assert.equal(waitingLabel(requestedAt, now), "Waiting 3 d");
+  assert.deepEqual(
+    scopedDeviationCards("Auto-route triggered: Walk-away selected on Indemnity (¶ 22) · Auto-route triggered: Escalated deviation on Indemnity (¶ 22)"),
+    ["Walk-away selected on Indemnity (¶ 22)", "Escalated deviation on Indemnity (¶ 22)"],
+  );
+
+  const columns = buildApproverBoard([{ ...doc, approvals: steps, lifecycle: doc.lifecycle }], now);
+  const items = columns.flatMap((col) => col.items);
+  assert.ok(items.every((item) => item.waitingLabel && item.dependencyLabel && item.scopedDeviations.length));
+  assert.ok(items.every((item) => item.lifecycleLabel === "Approval" && item.currentlyWith === "Internal"));
+  assert.ok(items.some((item) => item.holding && item.dependencyLabel === "Yours to approve"));
+  assert.ok(items.some((item) => !item.holding && item.dependencyLabel === "After counsel approves"));
+  const holders = buildApproverHolders(columns);
+  assert.ok(holders.some((holder) => holder.matterCount >= 1 && holder.matters[0].reviewId === "rev-hold"));
+  assert.equal(holders.some((holder) => holder.approverRole === "general_counsel"), false);
+
+  steps = applyApprovalDecision(steps, {
+    stepId: lm.id, decision: "approved", actor: lm.assignee, now: "2026-12-21T14:59:00.000Z", channel: "web",
+  });
+  const gcOpen = steps.find((step) => step.approverRole === "general_counsel");
+  steps = applyApprovalDecision(steps, {
+    stepId: gcOpen.id, decision: "approved", actor: gcOpen.assignee, channel: "email_link",
+    now: "2026-12-21T14:59:00.000Z",
+  });
+  const recorded = recordedEmailLinkDecisions([{ ...doc, approvals: steps }], now);
+  assert.equal(recorded.length, 1);
+  assert.match(recorded[0].recordLabel, /Approved Today 9:59 AM · from email link/);
+  assert.equal(decisionRecordLabel(steps.find((step) => step.id === gcOpen.id), now), recorded[0].recordLabel);
 });
 
 test("selecting a playbook rung recalculates clause-scoped approvals from recorded facts", () => {
