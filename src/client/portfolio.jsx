@@ -6,8 +6,6 @@ import {
   Brain,
   Sparkles,
   Search,
-  Download,
-  RefreshCw,
   ArrowUpRight,
   ShieldCheck,
 } from "lucide-react";
@@ -16,6 +14,7 @@ import { taskRoute } from "./navigation.js";
 import { accountLabel, matterReference, riskBand, valueSourceLabel } from "./insights-data.js";
 import { riskLayout } from "./risk-layout.js";
 import EvidenceGroups from "./review-exceptions.jsx";
+import ReviewMatrix from "./review-matrix.jsx";
 import "./portfolio.css";
 
 const QUADRANT_META = {
@@ -238,6 +237,7 @@ export default function PortfolioPage() {
   const { doc, openDoc, role, toast, route, navigate } = useDesk();
   const [portfolio, setPortfolio] = useState(null);
   const [matrices, setMatrices] = useState(null);
+  const [matrixAccounts, setMatrixAccounts] = useState([]);
   const [activeMatrixId, setActiveMatrixId] = useState("");
   const [families, setFamilies] = useState(null);
   const [precedence, setPrecedence] = useState(null);
@@ -271,7 +271,10 @@ export default function PortfolioPage() {
         });
     }
     loadTab("risk", "/api/portfolio", setPortfolio);
-    loadTab("matrix", "/api/matrix", (data) => setMatrices(data.matrices || []));
+    loadTab("matrix", "/api/matrix", (data) => {
+      setMatrices(data.matrices || []);
+      setMatrixAccounts(data.accounts || []);
+    });
     loadTab("families", `/api/families?id=${encodeURIComponent(doc?.id || "")}`, (data) => {
       setFamilies(data.families || []);
       setPrecedence(data.precedence || null);
@@ -279,60 +282,6 @@ export default function PortfolioPage() {
     loadTab("memory", "/api/memory", setMemoryData);
     return () => controller.abort();
   }, [doc?.id, revision]);
-
-  async function createNewMatrix() {
-    setBusy(true);
-    try {
-      const data = await response("/api/matrix", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ type: "create", name: newMatrixName || "Portfolio Matrix" }),
-      });
-      setMatrices((prev) => [data.matrix, ...prev]);
-      setActiveMatrixId(data.matrix.id);
-      toast(`Created matrix "${data.matrix.name}"`);
-    } catch (e) {
-      toast(e.message);
-    } finally {
-      setBusy(false);
-    }
-  }
-
-  async function auditCell(matrixId, docId, columnId, status) {
-    setBusy(true);
-    try {
-      const data = await response("/api/matrix", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ type: "audit", matrixId, docId, columnId, status }),
-      });
-      setMatrices((prev) => prev.map((m) => (m.id === data.matrix.id ? data.matrix : m)));
-      toast(`Marked cell ${status}`);
-    } catch (e) {
-      toast(e.message);
-    } finally {
-      setBusy(false);
-    }
-  }
-
-  async function rerunActiveMatrix(matrixId) {
-    setBusy(true);
-    try {
-      const data = await response("/api/matrix", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ type: "rerun", matrixId }),
-      });
-      setMatrices((prev) => prev.map((m) => (m.id === data.matrix.id ? data.matrix : m)));
-      toast(
-        `Re-ran matrix: ${data.summary.refreshedCount} refreshed, ${data.summary.preservedCount} locked/approved preserved`,
-      );
-    } catch (e) {
-      toast(e.message);
-    } finally {
-      setBusy(false);
-    }
-  }
 
   async function createNewFamily(e) {
     e.preventDefault();
@@ -429,7 +378,6 @@ export default function PortfolioPage() {
     }
   }
 
-  const activeMatrix = matrices?.find((m) => m.id === activeMatrixId) || matrices?.[0];
   const tabs = [
     ["risk", "Horizon & Risk Map", Activity, portfolio?.horizon?.urgent?.length],
     ["matrix", "Tabular Matrix", Table2, matrices?.length],
@@ -565,119 +513,19 @@ export default function PortfolioPage() {
         )}
 
         {tab === "matrix" && matrices && (
-          <div style={{ display: "grid", gap: 12 }}>
-            <div className="clmCard tinted">
-              <div className="clmInlineRow">
-                {matrices.length > 1 && (
-                  <select aria-label="Review matrix" value={activeMatrix.id} onChange={(e) => setActiveMatrixId(e.target.value)}>
-                    {matrices.map((m) => <option key={m.id} value={m.id}>{m.name} · {m.id}</option>)}
-                  </select>
-                )}
-                <input
-                  aria-label="New matrix name"
-                  value={newMatrixName}
-                  onChange={(e) => setNewMatrixName(e.target.value)}
-                  placeholder="New matrix name (e.g. Q4 Vendor Diligence)"
-                />
-                <button type="button" className="primary" disabled={busy || role === "viewer"} onClick={createNewMatrix}>
-                  <Table2 size={14} /> Build Matrix Across Workspace
-                </button>
-                {activeMatrix && (
-                  <>
-                    <button
-                      type="button"
-                      className="outline"
-                      disabled={busy || role === "viewer"}
-                      onClick={() => rerunActiveMatrix(activeMatrix.id)}
-                    >
-                      <RefreshCw size={14} /> Re-run All (Preserve Locked)
-                    </button>
-                    <a
-                      className="btn outline"
-                      href={`/api/matrix?matrixId=${encodeURIComponent(activeMatrix.id)}&format=csv`}
-                      download
-                    >
-                      <Download size={14} /> Export CSV
-                    </a>
-                  </>
-                )}
-              </div>
-            </div>
-            {activeMatrix ? (
-              <div className="clmTableWrap pfTable">
-                <table className="clmTable">
-                  <thead>
-                    <tr>
-                      <th>Contract / Matter</th>
-                      {activeMatrix.columns.map((c) => (
-                        <th key={c.id}>{c.label}</th>
-                      ))}
-                    </tr>
-                  </thead>
-                  <tbody>
-                    {activeMatrix.rows.map((row) => (
-                      <tr key={row.docId}>
-                        <td style={{ minWidth: 180 }}>
-                          <strong>{row.title}</strong>
-                          <div className="clmSub">{contractDetail(row)}</div>
-                          <OpenContract contract={row} />
-                        </td>
-                        {activeMatrix.columns.map((col) => {
-                          const cell = row.cells?.[col.id];
-                          const val = Array.isArray(cell?.value)
-                            ? cell.value.join(", ") || "—"
-                            : cell?.value == null
-                              ? "—"
-                              : String(cell.value);
-                          const st = cell?.status || "extracted";
-                          return (
-                            <td key={col.id} data-label={col.label} title={cell?.citation?.quote ? `Citation: "${cell.citation.quote}"` : ""}>
-                              <div style={{ fontWeight: 500, marginBottom: 4 }}>{val}</div>
-                              {cell?.contractValueSource && <div className="clmSub">{valueSourceLabel(cell.contractValueSource)}</div>}
-                              <div style={{ display: "flex", alignItems: "center", gap: 6 }}>
-                                <span
-                                  className={`clmPill ${
-                                    st === "locked" ? "locked" : st === "approved" ? "ok" : st === "flagged" ? "high" : "neutral"
-                                  }`}
-                                >
-                                  {st}
-                                </span>
-                                {role !== "viewer" && (
-                                  <button
-                                    type="button"
-                                    className="blueText"
-                                    disabled={busy}
-                                    style={{ padding: "1px 4px", fontSize: 11.5 }}
-                                    onClick={() =>
-                                      auditCell(
-                                        activeMatrix.id,
-                                        row.docId,
-                                        col.id,
-                                        st === "locked" ? "flagged" : "locked",
-                                      )
-                                    }
-                                  >
-                                    {st === "locked" ? "Flag" : "Lock"}
-                                  </button>
-                                )}
-                              </div>
-                            </td>
-                          );
-                        })}
-                      </tr>
-                    ))}
-                  </tbody>
-                </table>
-              </div>
-            ) : (
-              <div className="clmCard">
-                <p className="clmSub" style={{ margin: 0 }}>
-                  No matrix yet. Click <strong>Build Matrix Across Workspace</strong> to extract typed fields with
-                  verified character-span citations across every contract.
-                </p>
-              </div>
-            )}
-          </div>
+          <ReviewMatrix
+            matrices={matrices}
+            accounts={matrixAccounts}
+            role={role}
+            busy={busy}
+            setBusy={setBusy}
+            toast={toast}
+            newMatrixName={newMatrixName}
+            setNewMatrixName={setNewMatrixName}
+            activeMatrixId={activeMatrixId}
+            setActiveMatrixId={setActiveMatrixId}
+            setMatrices={setMatrices}
+          />
         )}
 
         {tab === "families" && families && (

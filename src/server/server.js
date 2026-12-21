@@ -63,11 +63,16 @@ import {
 } from "../domain/workflows.js";
 import { generatePacket, lintTemplate } from "../domain/assembly.js";
 import {
+  addMatrixColumn,
   auditMatrixCell,
   createMatrix,
   DEFAULT_MATRIX_COLUMNS,
   exportMatrixCsv,
+  exportMatrixXlsx,
+  matrixVisibleTo,
   rerunMatrix,
+  rerunMatrixCell,
+  shareMatrix,
 } from "../domain/matrix.js";
 import {
   buildFamilyTree,
@@ -1315,10 +1320,10 @@ export function createHandler(options) {
       }
       // Layer 5: Tabular Review Matrix
       if (req.method === "GET" && route === "/api/matrix") {
-        const matrices = getMatrices();
+        const matrices = getMatrices().filter((matrix) => matrixVisibleTo(matrix, actor));
         const matrixId = url.searchParams.get("matrixId");
+        const found = matrixId ? matrices.find((m) => m.id === matrixId) : null;
         if (matrixId && url.searchParams.get("format") === "csv") {
-          const found = matrices.find((m) => m.id === matrixId);
           check(found, "Matrix not found", 404);
           res.writeHead(200, {
             "Content-Type": "text/csv; charset=utf-8",
@@ -1326,9 +1331,24 @@ export function createHandler(options) {
           });
           return res.end(exportMatrixCsv(found));
         }
+        if (matrixId && url.searchParams.get("format") === "xlsx") {
+          check(found, "Matrix not found", 404);
+          const bytes = await exportMatrixXlsx(found);
+          res.writeHead(200, {
+            "Content-Type": "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+            "Content-Disposition": `attachment; filename="${found.id}.xlsx"`,
+          });
+          return res.end(Buffer.from(bytes));
+        }
+        const accounts = store.protectedMode
+          ? (store.meta?.users || [])
+              .filter((user) => user.role && user.role !== "disabled")
+              .map(({ username, name, role }) => ({ username, name, role }))
+          : [];
         return json({
           defaultColumns: DEFAULT_MATRIX_COLUMNS,
           matrices,
+          accounts,
         });
       }
       if (post && route === "/api/matrix") {
@@ -1336,6 +1356,11 @@ export function createHandler(options) {
         store.authorize(user, "round");
         const docs = [...store.documents()];
         let matrices = getMatrices();
+        const visibleIndex = (matrixId) => {
+          const idx = matrices.findIndex((m) => m.id === matrixId);
+          check(idx >= 0 && matrixVisibleTo(matrices[idx], user), "Matrix not found", 404);
+          return idx;
+        };
 
         if (body.type === "create" || !body.type) {
           const selectedDocs =
@@ -1346,6 +1371,9 @@ export function createHandler(options) {
             name: body.name || "Portfolio Review Matrix",
             columns: body.columns,
             docs: selectedDocs,
+            createdBy: user.username || user.name || "owner",
+            visibility: body.visibility,
+            sharedWith: body.sharedWith,
           });
           matrices = [matrix, ...matrices];
           store.writeCollection("matrices", matrices);
@@ -1353,8 +1381,7 @@ export function createHandler(options) {
           return json({ matrix });
         }
         if (body.type === "audit") {
-          const idx = matrices.findIndex((m) => m.id === body.matrixId);
-          check(idx >= 0, "Matrix not found", 404);
+          const idx = visibleIndex(body.matrixId);
           const updated = auditMatrixCell(matrices[idx], {
             docId: body.docId,
             columnId: body.columnId,
@@ -1369,8 +1396,20 @@ export function createHandler(options) {
           return json({ matrix: updated });
         }
         if (body.type === "rerun") {
-          const idx = matrices.findIndex((m) => m.id === body.matrixId);
-          check(idx >= 0, "Matrix not found", 404);
+          const idx = visibleIndex(body.matrixId);
+          if (body.docId && body.columnId) {
+            const doc = docs.find((item) => item.id === body.docId);
+            check(doc, "Document not found", 404);
+            const matrix = rerunMatrixCell(matrices[idx], doc, {
+              docId: body.docId,
+              columnId: body.columnId,
+              force: Boolean(body.force),
+            });
+            matrices = matrices.map((m, i) => (i === idx ? matrix : m));
+            store.writeCollection("matrices", matrices);
+            store.log(user, `Re-ran matrix cell · ${body.columnId}`, body.docId);
+            return json({ matrix, summary: { docCount: 1, refreshedCount: 1, preservedCount: 0 } });
+          }
           const { matrix, summary } = await rerunMatrix(matrices[idx], docs, {
             workflowRuntime: await runtime(),
             force: Boolean(body.force),
@@ -1379,6 +1418,27 @@ export function createHandler(options) {
           store.writeCollection("matrices", matrices);
           store.log(user, `Re-ran matrix · ${matrix.name}`, null);
           return json({ matrix, summary });
+        }
+        if (body.type === "column") {
+          const idx = visibleIndex(body.matrixId);
+          const matrix = addMatrixColumn(matrices[idx], docs, body.column || body);
+          matrices = matrices.map((m, i) => (i === idx ? matrix : m));
+          store.writeCollection("matrices", matrices);
+          store.log(user, `Added matrix column · ${matrix.columns.at(-1).label}`, null);
+          return json({ matrix });
+        }
+        if (body.type === "share") {
+          const idx = visibleIndex(body.matrixId);
+          check(
+            user.role === "owner" || matrices[idx].createdBy === (user.username || user.name),
+            "Only the matrix owner can change sharing.",
+            403,
+          );
+          const matrix = shareMatrix(matrices[idx], body, user.username || user.name);
+          matrices = matrices.map((m, i) => (i === idx ? matrix : m));
+          store.writeCollection("matrices", matrices);
+          store.log(user, `Updated matrix sharing · ${matrix.name}`, null);
+          return json({ matrix });
         }
         check(false, "Unknown matrix action.");
       }

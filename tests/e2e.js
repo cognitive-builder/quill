@@ -894,6 +894,37 @@ async function checkInspector(page) {
   console.log("TASKS, PLAYBOOK, PRECEDENT inspector and multi-span rule cards ✓");
 }
 
+async function checkReviewMatrix(page, docId) {
+  await page.goto(`${origin}/?view=portfolio&tab=matrix`);
+  await visible(page.getByRole("tab", { name: /Tabular Matrix/ }));
+  await visible(page.getByRole("button", { name: "Build Matrix Across Workspace" }));
+  const cells = page.locator(".mxCell");
+  if (!(await cells.count())) await click(page, "Build Matrix Across Workspace");
+  await visible(cells.first());
+  await cells.first().click();
+  const popover = page.getByRole("dialog", { name: /·/ });
+  await visible(popover.getByRole("heading", { name: "Cited contract passages" }));
+  await visible(popover.getByRole("heading", { name: "Cross-clause reasoning" }));
+  await visible(popover.getByRole("button", { name: "Re-run", exact: true }));
+  await visible(popover.getByRole("button", { name: /^(Lock|Unlock)$/ }));
+  await visible(popover.getByRole("button", { name: "Flag", exact: true }));
+  await visible(popover.getByRole("button", { name: "Approve", exact: true }));
+  const text = await popover.innerText();
+  assert.doesNotMatch(text, /market standard|off standard in \d+%/i);
+  if (await popover.getByRole("button", { name: "Unlock", exact: true }).count()) {
+    await click(popover, "Unlock");
+    await visible(popover.getByRole("button", { name: "Lock", exact: true }));
+  }
+  await popover.getByRole("button", { name: "Lock", exact: true }).click();
+  await visible(popover.getByRole("button", { name: "Unlock", exact: true }));
+  await popover.getByRole("button", { name: "Approve", exact: true }).click();
+  await visible(popover.getByText(/approved/i));
+  await click(popover, "Close");
+  await page.goto(`${origin}/?id=${docId}`);
+  await visible(page.locator(".desk .stage"));
+  console.log("Tabular review matrix popover with Re-run, Lock, Flag, and Approve ✓");
+}
+
 async function checkProvenance(page) {
   const log = page.getByLabel("Governed AI provenance");
   await visible(log.getByRole("button", { name: /^Provenance · \d+ governed actions?$/ }));
@@ -1375,6 +1406,7 @@ try {
   assert.equal((await read()).revision, 1);
   await checkIssues(a, 5);
   await checkProvenance(a);
+  await checkReviewMatrix(a, docId);
   if (process.env.QUILL_SCREENSHOT) await a.screenshot({ path: process.env.QUILL_SCREENSHOT });
 
   let pane;

@@ -1,0 +1,130 @@
+.mxWrap {
+  display: grid;
+  gap: 12px;
+}
+.mxLead {
+  margin: 10px 0 0;
+}
+@media (min-width: 721px) {
+  .mxTableWrap {
+    max-height: min(62vh, 640px);
+  }
+}
+.mxTable th small {
+  display: block;
+  margin-top: 3px;
+  font-weight: 500;
+  color: var(--muted);
+  letter-spacing: 0;
+}
+.mxTable td {
+  vertical-align: top;
+  min-width: 132px;
+}
+.mxCell {
+  display: grid;
+  gap: 4px;
+  width: 100%;
+  min-width: 0;
+  padding: 6px 7px;
+  border: 1px solid transparent;
+  border-radius: 8px;
+  background: transparent;
+  text-align: left;
+  color: inherit;
+  white-space: normal;
+}
+.mxValue {
+  font-weight: 560;
+  overflow-wrap: anywhere;
+}
+.mxCell:hover,
+.mxCell.active {
+  border-color: #c9d6f5;
+  background: #f6f8fe;
+}
+.mxCell.locked {
+  background: #f4f7fb;
+}
+.mxCell.flagged {
+  background: #fff6f4;
+}
+.mxCell.approved {
+  background: #f3faf6;
+}
+.mxTools {
+  display: grid;
+  gap: 12px;
+  grid-template-columns: repeat(auto-fit, minmax(280px, 1fr));
+}
+.mxShareList {
+  display: grid;
+  gap: 6px;
+  margin: 10px 0 0;
+  border: 0;
+  padding: 0;
+}
+.mxShareList label {
+  display: flex;
+  gap: 8px;
+  align-items: center;
+}
+.mxScrim {
+  position: fixed;
+  inset: 0;
+  background: rgb(16 24 40 / 38%);
+  display: grid;
+  place-items: center;
+  padding: 18px;
+  z-index: 40;
+}
+.mxPopover {
+  width: min(560px, 100%);
+  max-height: min(86vh, 720px);
+  overflow: auto;
+  background: #fff;
+  border-radius: 14px;
+  padding: 16px 18px 18px;
+  box-shadow: 0 18px 50px rgb(16 24 40 / 22%);
+  display: grid;
+  gap: 12px;
+}
+.mxPopoverHead {
+  display: flex;
+  justify-content: space-between;
+  gap: 12px;
+  align-items: start;
+}
+.mxPopoverValue {
+  margin: 0;
+  font-size: 18px;
+  font-weight: 640;
+}
+.mxPopover h3 {
+  margin: 0 0 6px;
+  font-size: 13px;
+}
+.mxPopover blockquote {
+  margin: 0 0 8px;
+  padding: 8px 10px;
+  border-left: 3px solid #315bdb;
+  background: #f6f8fe;
+}
+.mxPopover blockquote small {
+  display: block;
+  margin-top: 4px;
+  color: var(--muted);
+}
+.mxActions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+@media (max-width: 720px) {
+  .mxTable td {
+    min-width: 0;
+  }
+  .mxCell {
+    padding: 4px 0;
+  }
+}
