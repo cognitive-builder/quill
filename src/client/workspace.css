@@ -467,9 +467,20 @@
   gap: 6px;
   margin-top: 10px;
 }
+.wsStarterKeep {
+  margin-top: 12px;
+  padding-top: 8px;
+  border-top: 1px solid #edf0f6;
+}
+.wsStarterKeep > b {
+  display: block;
+  padding: 8px 0 0;
+}
 .wsScopeTabs button[aria-selected="true"] {
-  color: #2147c1;
-  background: #eef3ff;
+  color: #1639a8;
+  background: #d9e4ff;
+  box-shadow: inset 0 0 0 1px #7d9bff;
+  font-weight: 650;
 }
 .wsBadge {
   display: inline-flex;

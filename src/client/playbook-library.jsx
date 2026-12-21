@@ -111,7 +111,12 @@ export function Playbooks() {
     );
   }
   const visible = books.filter((book) => playbookVisibleInScope(book, scope, name, username));
-  const book = visible.find((item) => item.id === (route.book || doc.settings.playbookId)) || visible[0] || null;
+  const starters = books.filter((item) => item.starter);
+  const book =
+    visible.find((item) => item.id === (route.book || doc.settings.playbookId)) ||
+    (scope === "private" ? starters.find((item) => item.id === route.book) : null) ||
+    visible[0] ||
+    null;
   const importFile = async (event) => {
     const input = event.target.files[0];
     if (!input) return;
@@ -288,6 +293,31 @@ export function Playbooks() {
             </button>
           ))}
           {!visible.length && <p className="wsEmpty">No playbooks in this library view.</p>}
+          {scope === "private" && (
+            <div className="wsStarterKeep" aria-label="Starter templates">
+              <b>Starter templates</b>
+              <p className="wsEmpty">Starter templates stay shared.</p>
+              {starters.map((item) => (
+                <button
+                  key={item.id}
+                  className="wsRow"
+                  aria-pressed={item === book}
+                  onClick={() => navigate("playbooks", { book: item.id })}
+                >
+                  <BookOpen />
+                  <span className="wsText">
+                    <b>{item.name}</b>
+                    <small>
+                      v{item.version} · {item.playbook.rules.length} rules
+                    </small>
+                    <PlaybookBadges book={item} />
+                  </span>
+                  <ChevronRight />
+                </button>
+              ))}
+              {!starters.length && <p className="wsEmpty">No starter templates in this workspace.</p>}
+            </div>
+          )}
         </section>
         {book && (
           <section className="wsCard">
