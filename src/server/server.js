@@ -1521,6 +1521,7 @@ export function createHandler(options) {
         const riskMap = buildPortfolioRiskMap(docs, {
           vendors: getVendors(),
           businessUnits: getBusinessUnits(),
+          now: new Date(),
         });
         const horizon = buildHorizonBrief(docs);
         return json({ riskMap, horizon });

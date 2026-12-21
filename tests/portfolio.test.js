@@ -1,7 +1,16 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { answerPortfolioQuestion, buildHorizonBrief, buildPortfolioRiskMap, searchRepository } from "../src/domain/portfolio.js";
-import { riskLayout } from "../src/client/risk-layout.js";
+import {
+  answerPortfolioQuestion,
+  buildHorizonBrief,
+  buildPortfolioRiskMap,
+  isEscalateEarly,
+  queueForMatter,
+  searchRepository,
+  slaCountdown,
+  waitingOnParty,
+} from "../src/domain/portfolio.js";
+import { filterRiskPoints, riskLayout } from "../src/client/risk-layout.js";
 
 const now = "2026-05-04T12:00:00Z";
 
@@ -111,23 +120,35 @@ test("brief leads with unresolved hidden changes and spreads equal urgency acros
   assert.deepEqual(urgent.map((issue) => issue.affected[0].sourceId), ["c-diff", "d-diff", "legal", "legal", "finance"]);
 });
 
-test("risk markers separate coincident points without crossing thresholds on desktop and phone", () => {
-  const points = [0, 99_999, 100_000, 2_400_000].flatMap((contractValueUsd) =>
-    [0, 64, 65, 100, 100, 100].map((overallRiskScore) => ({ contractValueUsd, overallRiskScore })),
+test("log-scale bubbles place higher value to the right, higher risk upward, and keep markers on the plot", () => {
+  const points = [10_000, 100_000, 1_000_000, 2_400_000].flatMap((contractValueUsd) =>
+    [0, 50, 75, 100].map((overallRiskScore) => ({ contractValueUsd, overallRiskScore })),
   );
   for (const phone of [true, false]) {
-    const { markers, radius, splitX, splitY, pad, W, H } = riskLayout(points, phone);
+    const layout = riskLayout(points, phone);
+    const { markers, pad, W, H, escalateX, escalateY } = layout;
     assert.equal(markers.length, points.length);
     assert.deepEqual(markers, riskLayout(points, phone).markers);
-    for (const [i, { cx, cy }] of markers.entries()) {
-      assert.equal(cx >= splitX, points[i].contractValueUsd >= 100_000);
-      assert.equal(cy <= splitY, points[i].overallRiskScore >= 65);
-      assert.ok(cx - radius >= pad.l && cx + radius <= W - pad.r);
-      assert.ok(cy - radius >= pad.t && cy + radius <= H - pad.b);
-      for (const other of markers.slice(i + 1)) {
-        assert.ok(Math.hypot(cx - other.cx, cy - other.cy) > 2 * radius);
+    assert.ok(layout.maxVal > 1_000_000);
+    assert.ok(escalateX > pad.l && escalateX < W - pad.r);
+    assert.ok(escalateY > pad.t && escalateY < H - pad.b);
+    for (const [i, marker] of markers.entries()) {
+      assert.ok(marker.cx - marker.r >= pad.l - 0.5 && marker.cx + marker.r <= W - pad.r + 0.5);
+      assert.ok(marker.cy - marker.r >= pad.t - 0.5 && marker.cy + marker.r <= H - pad.b + 0.5);
+      if (i > 0 && points[i].contractValueUsd > points[i - 1].contractValueUsd) {
+        assert.ok(marker.cx > markers[i - 1].cx);
+      }
+      if (i > 0 && points[i].overallRiskScore > points[i - 1].overallRiskScore
+        && points[i].contractValueUsd === points[i - 1].contractValueUsd) {
+        assert.ok(marker.cy < markers[i - 1].cy);
       }
     }
+    const low = markers[0];
+    const high = markers.at(-1);
+    assert.ok(high.r > low.r);
+    const million = points.findIndex((p) => p.contractValueUsd === 1_000_000 && p.overallRiskScore === 75);
+    assert.ok(markers[million].cx >= escalateX - 0.5);
+    assert.ok(markers[million].cy <= escalateY + 0.5);
   }
 });
 
@@ -199,7 +220,7 @@ test("portfolio coverage is independent for value, score, modeled exposure and p
     const layout = riskLayout(map.points, compact);
     assert.deepEqual(layout.points.map((p) => p.docId), ["signal"]);
     assert.equal(layout.markers.length, 1);
-    assert.equal(layout.maxVal, 250_000);
+    assert.ok(layout.maxVal >= 1_200_000);
   }
 
   const ids = (filters) => searchRepository(docs, "", filters).results.map((r) => r.docId).sort();
@@ -241,4 +262,71 @@ test("Repeated titles remain individually reachable beyond the old search and ri
   assert.equal(result.total, 45);
   assert.deepEqual(result.results.map((r) => r.docId), docs.map((d) => d.id));
   assert.equal(searchRepository(docs, "fees", { limit: 2 }).results.length, 2);
+});
+
+test("escalate-early, SLA countdown, and Agents queue stay deterministic and workspace-grounded", () => {
+  assert.equal(isEscalateEarly(1_000_000, 90), false);
+  assert.equal(isEscalateEarly(1_000_001, 75), true);
+  assert.equal(isEscalateEarly(2_400_000, 74), false);
+  assert.equal(waitingOnParty("agents"), "Agents");
+  assert.equal(queueForMatter("internal_review", "agents"), "waiting_on_others");
+  assert.equal(queueForMatter("internal_review", "internal"), "needs_me");
+  assert.equal(queueForMatter("approval", "approvers"), "waiting_on_others");
+  assert.equal(queueForMatter("signature", "signatories"), "sent_signed");
+  assert.equal(queueForMatter("active", "none"), "sent_signed");
+  assert.deepEqual(slaCountdown("2026-05-05T12:00:00Z", "2026-05-04T12:00:00Z"), {
+    slaDaysLeft: 1,
+    slaCountdown: "1 d left",
+    slaOverdue: false,
+  });
+  assert.equal(slaCountdown("2026-05-04T18:00:00Z", "2026-05-04T12:00:00Z").slaCountdown, "Due today");
+  assert.equal(slaCountdown("2026-05-02T12:00:00Z", "2026-05-04T12:00:00Z").slaCountdown, "2 d overdue");
+
+  const docs = [
+    {
+      ...contract("escalate"),
+      dealVariables: { contractValueUsd: 2_400_000 },
+      lifecycle: { state: "approval", ballInCourt: "approvers", slaDueAt: "2026-05-05T12:00:00Z" },
+      clauses: [{ id: "p1", kind: "p", text: "Annual fees of $2,400,000. Provider accepts unlimited liability." }],
+    },
+    {
+      ...contract("agents"),
+      owner: "Alex Morgan",
+      dealVariables: { contractValueUsd: 480_000 },
+      lifecycle: { state: "internal_review", ballInCourt: "agents", slaDueAt: "2026-05-06T12:00:00Z" },
+    },
+    {
+      ...contract("mine"),
+      owner: "Alex Morgan",
+      dealVariables: { contractValueUsd: 86_000 },
+      lifecycle: { state: "internal_review", ballInCourt: "internal", slaDueAt: "2026-05-07T12:00:00Z" },
+    },
+    {
+      ...contract("signed"),
+      dealVariables: { contractValueUsd: 536_000 },
+      lifecycle: { state: "signature", ballInCourt: "signatories", slaDueAt: "2026-05-08T12:00:00Z" },
+    },
+  ];
+  const map = buildPortfolioRiskMap(docs, {
+    now: "2026-05-04T12:00:00Z",
+    businessUnits: [{ id: "bu-ap", name: "Assessment Platforms" }],
+    vendors: [{ id: "vnd-1", legalName: "Northstar", category: "Cloud hosting" }],
+  });
+  const escalate = map.points.find((p) => p.docId === "escalate");
+  const agents = map.points.find((p) => p.docId === "agents");
+  assert.equal(map.escalateEarly.label, "Escalate early (risk 75+ & > $1M)");
+  assert.equal(escalate.escalateEarly, true);
+  assert.equal(escalate.slaCountdown, "1 d left");
+  assert.equal(agents.waitingOn, "Agents");
+  assert.equal(agents.waitingOnLabel, "Waiting on: Agents");
+  assert.equal(agents.queue, "waiting_on_others");
+  assert.equal(map.queues.waiting_on_others, 2);
+  assert.equal(map.queues.needs_me, 1);
+  assert.equal(map.queues.sent_signed, 1);
+  assert.doesNotMatch(JSON.stringify(map), /market standard|off standard in \d+%/i);
+
+  const needsMe = filterRiskPoints(map.points, { queue: "needs_me" });
+  assert.deepEqual(needsMe.map((p) => p.docId), ["mine"]);
+  const waiting = filterRiskPoints(map.points, { queue: "waiting_on_others" });
+  assert.deepEqual(waiting.map((p) => p.docId).sort(), ["agents", "escalate"]);
 });

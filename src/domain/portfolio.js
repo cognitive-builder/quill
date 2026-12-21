@@ -32,6 +32,14 @@ function contractRef(doc) {
   };
 }
 
+export const ESCALATE_EARLY_RISK = 75;
+export const ESCALATE_EARLY_VALUE_USD = 1_000_000;
+export const ESCALATE_EARLY_LABEL = "Escalate early (risk 75+ & > $1M)";
+
+const CLOSED_QUEUE_STATES = new Set(["cancelled", "canceled", "terminated", "expired", "archived"]);
+const SENT_SIGNED_STATES = new Set(["signature", "active", "executed"]);
+const WAITING_ON_OTHERS = new Set(["agents", "counterparty", "external", "approvers", "signatories"]);
+
 function quadrantFor(valueUsd, riskScore) {
   if (!Number.isFinite(valueUsd) || !Number.isFinite(riskScore)) return null;
   const highValue = valueUsd >= 100_000;
@@ -42,6 +50,53 @@ function quadrantFor(valueUsd, riskScore) {
   return "standard";
 }
 
+export function isEscalateEarly(valueUsd, riskScore) {
+  return Number.isFinite(valueUsd) && Number.isFinite(riskScore)
+    && riskScore >= ESCALATE_EARLY_RISK
+    && valueUsd > ESCALATE_EARLY_VALUE_USD;
+}
+
+export function waitingOnParty(ballInCourt) {
+  const ball = String(ballInCourt || "internal").toLowerCase();
+  if (ball === "agents") return "Agents";
+  if (ball === "counterparty" || ball === "external") return "Counterparty";
+  if (ball === "approvers") return "Approvers";
+  if (ball === "signatories") return "Signatories";
+  if (ball === "none") return null;
+  return "Internal";
+}
+
+export function queueForMatter(lifecycleState, ballInCourt) {
+  const state = lifecycleState || "draft";
+  if (CLOSED_QUEUE_STATES.has(state)) return null;
+  if (SENT_SIGNED_STATES.has(state)) return "sent_signed";
+  if (WAITING_ON_OTHERS.has(String(ballInCourt || "").toLowerCase())) return "waiting_on_others";
+  return "needs_me";
+}
+
+function utcDay(value) {
+  const date = value instanceof Date ? value : new Date(value);
+  if (Number.isNaN(date.getTime())) return null;
+  return Date.UTC(date.getUTCFullYear(), date.getUTCMonth(), date.getUTCDate());
+}
+
+export function slaCountdown(slaDueAt, now = new Date()) {
+  if (!slaDueAt) return { slaDaysLeft: null, slaCountdown: null, slaOverdue: false };
+  const dueDay = utcDay(slaDueAt);
+  const nowDay = utcDay(now);
+  if (dueDay == null || nowDay == null) return { slaDaysLeft: null, slaCountdown: null, slaOverdue: false };
+  const slaDaysLeft = Math.round((dueDay - nowDay) / 86_400_000);
+  const slaOverdue = slaDaysLeft < 0;
+  const slaCountdownLabel = slaDaysLeft > 1
+    ? `${slaDaysLeft} d left`
+    : slaDaysLeft === 1
+      ? "1 d left"
+      : slaDaysLeft === 0
+        ? "Due today"
+        : `${Math.abs(slaDaysLeft)} d overdue`;
+  return { slaDaysLeft, slaCountdown: slaCountdownLabel, slaOverdue };
+}
+
 function valueFields({ contractValueUsd, contractValueSource }) {
   return { contractValueUsd, contractValueSource };
 }
@@ -50,10 +105,11 @@ function sumUsd(rows, key) {
   return rows.length ? rows.reduce((sum, row) => sum + Math.round(row[key] * 100), 0) / 100 : null;
 }
 
-export function buildPortfolioRiskMap(docs = [], { vendors = [], businessUnits = [] } = {}) {
+export function buildPortfolioRiskMap(docs = [], { vendors = [], businessUnits = [], now = new Date() } = {}) {
   const vendorById = new Map((vendors || []).map((v) => [v.id, v]));
   const buById = new Map((businessUnits || []).map((b) => [b.id, b]));
   const points = [];
+  const nowDate = now instanceof Date ? now : new Date(now);
 
   for (const doc of docs) {
     const { risk, metrics, hiddenCount, hiddenIssueId } = docRiskSummary(doc);
@@ -63,21 +119,33 @@ export function buildPortfolioRiskMap(docs = [], { vendors = [], businessUnits =
     const vendorId = vendor?.id || savedVendor || null;
     const changes = (doc.changes || []).filter((c) => c.status === "proposed" || c.status === "tracked");
     const walkAways = risk.clauseScores.filter((c) => c.rung === "walk_away");
+    const lifecycleState = doc.lifecycle?.state || "draft";
+    const ballInCourt = doc.lifecycle?.ballInCourt || "legal";
+    const slaDueAt = doc.lifecycle?.slaDueAt || null;
+    const waitingOn = waitingOnParty(ballInCourt);
+    const bu = buId ? buById.get(buId) : null;
     points.push({
       ...contractRef(doc),
       buId,
-      buName: buId ? buById.get(buId)?.name || buId : "Unassigned",
+      buName: buId ? bu?.name || buId : "Unassigned",
+      department: buId ? bu?.name || buId : "Unassigned",
+      functionName: vendor?.category || doc.dealVariables?.functionName || "Unassigned",
       vendorId,
       vendorName: vendor ? vendor.legalName || vendor.name || vendorId : null,
       vendorSource: !vendor ? null : savedVendor === vendor.id ? "recorded" : "inferred",
-      lifecycleState: doc.lifecycle?.state || "draft",
-      slaDueAt: doc.lifecycle?.slaDueAt || null,
-      ballInCourt: doc.lifecycle?.ballInCourt || "legal",
+      lifecycleState,
+      slaDueAt,
+      ballInCourt,
+      waitingOn,
+      waitingOnLabel: waitingOn ? `Waiting on: ${waitingOn}` : null,
+      queue: queueForMatter(lifecycleState, ballInCourt),
+      ...slaCountdown(slaDueAt, nowDate),
       ...valueFields(metrics),
       overallRiskScore: risk.overallScore,
       uncapped: metrics.uncapped,
       estimatedExposureUsd: risk.totalExposureUsd,
       quadrant: quadrantFor(metrics.contractValueUsd, risk.overallScore),
+      escalateEarly: isEscalateEarly(metrics.contractValueUsd, risk.overallScore),
       hiddenRedlineCount: hiddenCount,
       hiddenIssueId,
       openChangeCount: changes.length,
@@ -101,8 +169,16 @@ export function buildPortfolioRiskMap(docs = [], { vendors = [], businessUnits =
     standard: points.filter((p) => p.quadrant === "standard").length,
   };
 
+  const departments = [...new Set(points.map((p) => p.department).filter(Boolean))].sort();
+  const functions = [...new Set(points.map((p) => p.functionName).filter(Boolean))].sort();
+  const queues = {
+    needs_me: points.filter((p) => p.queue === "needs_me").length,
+    waiting_on_others: points.filter((p) => p.queue === "waiting_on_others").length,
+    sent_signed: points.filter((p) => p.queue === "sent_signed").length,
+  };
+
   return {
-    generatedAt: new Date().toISOString(),
+    generatedAt: nowDate.toISOString(),
     totalContracts: points.length,
     valuedCount: valued.length,
     inferredValueCount: valued.filter((p) => p.contractValueSource === "inferred").length,
@@ -113,8 +189,17 @@ export function buildPortfolioRiskMap(docs = [], { vendors = [], businessUnits =
     averageRiskScore: scored.length
       ? Math.round(scored.reduce((s, p) => s + p.overallRiskScore, 0) / scored.length)
       : null,
-    quadrants,
+    escalateEarlyCount: points.filter((p) => p.escalateEarly).length,
+    escalateEarly: {
+      riskScore: ESCALATE_EARLY_RISK,
+      valueUsd: ESCALATE_EARLY_VALUE_USD,
+      label: ESCALATE_EARLY_LABEL,
+    },
+    queues,
+    departments,
+    functions,
     points,
+    quadrants,
   };
 }
 
