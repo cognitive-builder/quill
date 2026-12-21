@@ -16,6 +16,7 @@ import Assignment from "./assignment.jsx";
 import { accountLabel } from "./insights-data.js";
 import { locationFor, taskRoute } from "./navigation.js";
 import { managesMatter, mayDecide } from "../domain/assignments.js";
+import { boardChipLabel } from "../domain/approval-board.js";
 import { HAPPY_PATH_STATES, STATE_LABELS, currentlyWithLabel } from "../domain/lifecycle.js";
 import { LogicConditionBadge, ElapsedBadge, decisionRecordLabel } from "./approval-chain.jsx";
 import { NegotiationTimeline } from "./timeline.jsx";
@@ -175,7 +176,8 @@ function MatterPicker({ id, tab }) {
 }
 
 function Board({ revision }) {
-  const { navigate, route, role, toast } = useDesk();
+  const { navigate, route, role, toast, name, username } = useDesk();
+  const viewer = { name, username };
   const board = useResource("/api/approvals/board", revision);
   const [busy, setBusy] = useState("");
   const [link, setLink] = useState(null);
@@ -295,7 +297,9 @@ function Board({ revision }) {
                 {col.holdingCount > 0 && (
                   <span className="clmSub">Holding {col.holdingCount} matter{col.holdingCount === 1 ? "" : "s"}</span>
                 )}
-                {visible.map((item) => (
+                {visible.map((item) => {
+                  const chip = boardChipLabel(item, viewer);
+                  return (
                   <article key={`${item.reviewId}:${item.stepId}`} className="boardCard">
                     <a
                       className="boardCardLink"
@@ -311,8 +315,8 @@ function Board({ revision }) {
                         <ArrowRight />
                       </span>
                     </a>
-                    {item.dependencyLabel && (
-                      <span className={`clmPill ${item.holding ? "warning" : "neutral"}`}>{item.dependencyLabel}</span>
+                    {chip && (
+                      <span className={`clmPill ${chip === "Yours to approve" ? "warning" : "neutral"}`}>{chip}</span>
                     )}
                     {item.lifecycleLabel && (
                       <span className="clmSub">
@@ -370,7 +374,8 @@ function Board({ revision }) {
                       </p>
                     )}
                   </article>
-                ))}
+                  );
+                })}
               </div>
             );
           })}
