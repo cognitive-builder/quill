@@ -87,7 +87,7 @@ test("a conflicting write during startup is preserved and the seed is not marked
 
 test("saved contracts have editable revisions, identifiable parties and real risk in all four quadrants", (t) => {
   const { docs, vendors, businessUnits } = seeded(t);
-  assert.ok(docs.length >= 15 && docs.length <= 22);
+  assert.ok(docs.length >= 15 && docs.length <= 25);
   assert.equal(new Set(docs.map((d) => d.title)).size, docs.length);
   assert.ok(new Set(docs.map((d) => d.owner)).size >= 4);
   assert.ok(new Set(docs.map((d) => d.vendorId)).size >= 8);

@@ -40,6 +40,7 @@ import WordChat from "../word/word-chat.jsx";
 import { placeholderWarnings } from "../domain/word-review.js";
 import { groupRuleEdits, inspectorCounts } from "../domain/inspector.js";
 import { InspectorSwitch, PlaybookInspector, PrecedentInspector } from "./inspector.jsx";
+import { FamilyReviewPanel } from "./contract-family.jsx";
 
 function Comment({ item }) {
   const { doc, focus, act, selected, role } = useDesk();
@@ -444,6 +445,7 @@ export default function Review() {
     firstPass,
     inspector = "TASKS",
     setInspector,
+    openDoc,
   } = useDesk();
   const [resolved, resolve] = useState(false),
     [past, history] = useState(false);
@@ -656,6 +658,7 @@ export default function Review() {
         />
         <Coverage />
       </div>
+      <FamilyReviewPanel doc={doc} reveal={reveal} openDoc={openDoc} />
       <InspectorSwitch inspector={inspectorMode} setInspector={setInspector} counts={counts} />
       {inspectorMode === "TASKS" && (
       <div className="tabs">

@@ -519,7 +519,7 @@ integration("overlapping provider calls do not serialize the tenant", async (t) 
 
 integration("re-extracting demo renewals keeps named owners on PostgreSQL", async (t) => {
   const call = await start(t, { ...workspace(t), demo: true });
-  assert.equal((await call("list")).length, 22);
+  assert.equal((await call("list")).length, 25);
   const { obligations } = await call("v1/obligations");
   const notices = obligations.filter((item) => item.category === "renewal");
   assert.equal(notices.length, 7);
@@ -583,7 +583,7 @@ integration("lists, reminders and citation warnings skip version objects, with a
   });
 
   const list = await call("list");
-  assert.equal(list.length, 22);
+  assert.equal(list.length, 25);
   await call("policies");
   const books = await call("playbooks");
   const payment = books.find((book) => book.id === "starter:msa")?.history?.rules?.payment;

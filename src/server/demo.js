@@ -6,6 +6,7 @@ import { applyApprovalDecision, evaluateApprovals } from "../domain/approvals.js
 import { renderTemplateText, textToClauses } from "../domain/assembly.js";
 import { defaultLifecycle, transitionLifecycle } from "../domain/lifecycle.js";
 import { extractObligations, updateObligationStatus } from "../domain/obligations.js";
+import { createFamily } from "../domain/families.js";
 import { starterMsa } from "../domain/playbook.js";
 import { resolveEffectivePolicy, seedBusinessUnits, seedVendors, validateVendorProfile } from "../domain/vendors.js";
 import { createWorkflowSession, seedWorkflows } from "../domain/workflows.js";
@@ -22,6 +23,24 @@ const matters = [
     title: "Exam Hosting MSA", value: 2_160_000, state: "active", age: 331, cycle: 9,
     saas: true, notice: 30, cap: 6,
     scope: "Provider shall host the assessment platform in two US regions and reserve capacity for 80,000 simultaneous candidates. Recovery must take less than four hours.",
+  },
+  {
+    id: "exam-hosting-dpa", vendor: "northstar-cloud", bu: "AP", owner: "Maya Chen",
+    title: "Exam Hosting DPA", value: 48_000, state: "active", age: 320, cycle: 4,
+    months: 12, cap: 6, familyRole: "dpa",
+    scope: "Provider shall process candidate personal data only to host and score examinations for Client.",
+  },
+  {
+    id: "exam-hosting-sow", vendor: "northstar-cloud", bu: "AP", owner: "Maya Chen",
+    title: "Exam Hosting SOW #1", value: 480_000, state: "internal_review", age: 3, cycle: 4,
+    months: 6, cap: 3, familyRole: "sow", governingLaw: "California",
+    scope: "Provider shall onboard 18 additional assessment programs and deliver a cutover plan before the autumn exam window.",
+  },
+  {
+    id: "exam-hosting-amd", vendor: "northstar-cloud", bu: "AP", owner: "Maya Chen",
+    title: "Amendment #1 to Exam Hosting SOW", value: 480_000, state: "internal_review", age: 1, cycle: 2,
+    months: 6, cap: 12, familyRole: "amendment",
+    scope: "The parties amend Exam Hosting SOW #1 to extend onboarding support through the autumn exam window.",
   },
   {
     id: "recruiting", vendor: "clearbridge-talent", bu: "OPS", owner: "Samira Patel",
@@ -209,11 +228,17 @@ function intake(deal, doc, businessUnit, vendor, workflows, at) {
 
 function contract(deal, vendor, variables, session) {
   const { effectiveDate, termMonths, governingLaw, includesRegulatedData } = variables;
+  const familyIntro = {
+    dpa: `This Data Processing Addendum (the “DPA”) is effective as of ${effectiveDate} (the “Effective Date”) between ${client} (“Client”) and ${vendor.legalName} (“Provider”) and supplements the Exam Hosting MSA.`,
+    sow: `This Statement of Work (the “SOW”) is effective as of ${effectiveDate} (the “Effective Date”) between ${client} (“Client”) and ${vendor.legalName} (“Provider”) and is issued under the Exam Hosting MSA.`,
+    amendment: `This Amendment (the “Amendment”) is effective as of ${effectiveDate} (the “Effective Date”) between ${client} (“Client”) and ${vendor.legalName} (“Provider”) and amends Exam Hosting SOW #1.`,
+  };
   const clauses = [
     { id: "title", kind: "title", text: deal.title },
     {
       id: "intro", kind: "p",
-      text: `This agreement (the “Agreement”) is effective as of ${effectiveDate} (the “Effective Date”) between ${client} (“Client”) and ${vendor.legalName} (“Provider”).`,
+      text: familyIntro[deal.familyRole] ||
+        `This agreement (the “Agreement”) is effective as of ${effectiveDate} (the “Effective Date”) between ${client} (“Client”) and ${vendor.legalName} (“Provider”).`,
     },
   ];
   let number = 0;
@@ -263,6 +288,14 @@ function contract(deal, vendor, variables, session) {
     : "Each party shall defend and indemnify the other party against third-party claims resulting from its own breach of this Agreement.");
   section("cure", "Remedies", `A party in material breach must cure the breach within ${deal.cure || 30} days after written notice. The other party may terminate this Agreement if the breach remains uncured.`);
   section("law", "Governing law", `This Agreement is governed by the laws of the State of ${governingLaw}. Any amendment must be in writing and signed by both parties.`);
+  if (deal.familyRole === "amendment") {
+    section("precedence", "Order of precedence",
+      "In the event of a conflict, this Amendment shall control over the MSA and the Statement of Work.");
+  }
+  if (deal.familyRole === "dpa") {
+    section("dpa-notice", "Security incident notice",
+      "Provider shall notify Client within 48 hours of any personal data security incident or GDPR breach.");
+  }
   section("signatures", "Signatures", `${client}    |    ${vendor.legalName}`);
   const comments = deal.note ? [{
     id: "intake-note", clauseId: deal.note[0], text: deal.note[1], author: session.createdBy, createdAt: session.createdAt,
@@ -284,7 +317,7 @@ function buildMatter(deal, businessUnit, vendor, workflows, at) {
       // Synthetic billing events. The invoice target in an order form is
       // not proof that a customer actually received the invoice.
       ...(state === "active" && { invoiceDate: at(entered).slice(0, 10), invoiceReceivedDate: at(entered + 1).slice(0, 10) }),
-      governingLaw: vendor.jurisdiction === "Virginia" ? "New York" : vendor.jurisdiction,
+      governingLaw: deal.governingLaw || (vendor.jurisdiction === "Virginia" ? "New York" : vendor.jurisdiction),
       includesRegulatedData: vendor.infoSec.dpaRequired,
       paperOrigin: deal.ourPaper ? "our_paper" : "counterparty",
       businessRequester: businessUnit.vendorManager,
@@ -405,8 +438,24 @@ export function seedDemoWorkspace(store, now = new Date()) {
   const obligations = records.flatMap(({ doc }) => commitments(doc, at));
   if (store.files().length) return false;
   for (const { doc } of records) writeNew(store, store.docFile(doc.id), doc);
+  const hostingBu = units.find((bu) => bu.code === "AP");
+  const families = [
+    createFamily({
+      id: "fam-exam-hosting",
+      name: "Northstar Cloud · Exam Hosting",
+      counterparty: "Northstar Cloud Services, LLC",
+      vendorId: "vnd-northstar-cloud",
+      buId: hostingBu?.id || null,
+      members: [
+        { docId: "demo-exam-hosting", docType: "msa" },
+        { docId: "demo-exam-hosting-dpa", docType: "dpa", parentDocId: "demo-exam-hosting" },
+        { docId: "demo-exam-hosting-sow", docType: "sow", parentDocId: "demo-exam-hosting-dpa" },
+        { docId: "demo-exam-hosting-amd", docType: "amendment", parentDocId: "demo-exam-hosting-sow" },
+      ],
+    }),
+  ];
   const collections = {
-    "business-units": units, vendors, workflows, "workflow-sessions": sessions, obligations,
+    "business-units": units, vendors, workflows, "workflow-sessions": sessions, obligations, families,
     "demo-seed": { version: 1, completedAt: at(0), documentCount: records.length },
   };
   for (const [name, data] of Object.entries(collections)) writeNew(store, store.collectionFile(name), data);
