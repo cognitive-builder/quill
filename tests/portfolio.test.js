@@ -2,6 +2,8 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import {
   answerPortfolioQuestion,
+  briefCalendarDay,
+  briefDateLabel,
   buildHorizonBrief,
   buildPortfolioRiskMap,
   CLOSE_DATE_NEAR_DAYS,
@@ -223,6 +225,10 @@ test("Horizon queues use only recorded close dates, overdue SLAs, stall clocks, 
     },
   ];
   const brief = buildHorizonBrief(docs, { now, obligations });
+  assert.equal(brief.briefDate, "2026-05-04");
+  assert.equal(brief.briefDateLabel, "Monday, May 4, 2026");
+  assert.equal(brief.briefTimeZone, "America/New_York");
+  assert.equal(brief.queues.closeDates[0].daysUntilClose, 6);
   assert.equal(CLOSE_DATE_NEAR_DAYS, 14);
   assert.equal(EXTERNAL_STALL_DAYS, 5);
   assert.equal(RENEWAL_OPT_OUT_DAYS, 30);
@@ -243,6 +249,49 @@ test("Horizon queues use only recorded close dates, overdue SLAs, stall clocks, 
   assert.equal(brief.queues.renewalOptOuts[0].dueDate, "2026-05-20");
   assert.equal(brief.coverage.renewalDateMissing, 1);
   assert.doesNotMatch(JSON.stringify(brief.queues), /market standard|off standard in \d+%/i);
+});
+
+test("Horizon brief date and day counts use one America/New_York calendar day", () => {
+  const evening = "2026-12-21T02:00:00Z";
+  assert.equal(briefCalendarDay(evening), "2026-12-20");
+  assert.equal(briefDateLabel("2026-12-20"), "Sunday, December 20, 2026");
+  assert.equal(briefCalendarDay("2026-12-24"), "2026-12-24");
+  const brief = buildHorizonBrief([
+    {
+      id: "close-soon",
+      title: "Nearing close",
+      lifecycle: { state: "approval" },
+      dealVariables: { estimatedCloseDate: "2026-12-24" },
+    },
+    {
+      id: "stalled",
+      title: "Stalled draft",
+      lifecycle: { state: "counterparty_review", ballInCourt: "counterparty", enteredStateAt: "2026-12-14T02:00:00Z" },
+      rounds: [{ id: "r1", createdAt: "2026-12-14T02:00:00Z", returns: [] }],
+    },
+    {
+      id: "overdue-approval",
+      title: "Overdue approval",
+      lifecycle: { state: "approval" },
+      approvals: [{
+        id: "fin-1", status: "pending", approverRole: "finance",
+        requestedAt: "2026-12-18T12:00:00Z", slaDueAt: "2026-12-20T02:00:00Z",
+      }],
+    },
+  ], {
+    now: evening,
+    obligations: [{
+      id: "obl-renewal", docId: "close-soon", category: "renewal",
+      status: "open", autoRenew: true, dueDate: "2026-12-27", renewalDate: "2027-01-26",
+    }],
+  });
+  assert.equal(brief.briefDate, "2026-12-20");
+  assert.equal(brief.briefDateLabel, "Sunday, December 20, 2026");
+  assert.equal(brief.queues.closeDates[0].daysUntilClose, 4);
+  assert.match(brief.queues.closeDates[0].summary, /4 d left/);
+  assert.equal(brief.queues.stalledExternal[0].stalledDays, 7);
+  assert.equal(brief.queues.overdueApprovals[0].slaCountdown, "1 d overdue");
+  assert.equal(brief.queues.renewalOptOuts[0].daysUntilDue, 7);
 });
 
 test("missing recorded dates stay omitted and extracted renewals never invent a cutoff", () => {

@@ -211,10 +211,55 @@ const normalizeLabel = (text) => String(text).trim().replace(/\s+/g, " ").toLowe
 export const CLOSE_DATE_NEAR_DAYS = 14;
 export const EXTERNAL_STALL_DAYS = 5;
 export const RENEWAL_OPT_OUT_DAYS = 30;
+export const BRIEF_TIME_ZONE = "America/New_York";
+
+function calendarDayMs(day) {
+  if (typeof day !== "string" || !/^\d{4}-\d{2}-\d{2}$/.test(day)) return null;
+  const [year, month, date] = day.split("-").map(Number);
+  return Date.UTC(year, month - 1, date);
+}
+
+export function briefCalendarDay(value = new Date(), timeZone = BRIEF_TIME_ZONE) {
+  if (typeof value === "string" && /^\d{4}-\d{2}-\d{2}$/.test(value.trim())) return value.trim();
+  const date = value instanceof Date ? value : new Date(value);
+  if (Number.isNaN(date.getTime())) return null;
+  return new Intl.DateTimeFormat("en-CA", {
+    timeZone,
+    year: "numeric",
+    month: "2-digit",
+    day: "2-digit",
+  }).format(date);
+}
+
+export function addBriefCalendarDays(day, days) {
+  const ms = calendarDayMs(day);
+  if (ms == null || !Number.isFinite(days)) return null;
+  return new Date(ms + days * 86_400_000).toISOString().slice(0, 10);
+}
+
+export function briefDateLabel(day) {
+  const ms = calendarDayMs(day);
+  if (ms == null) return null;
+  return new Date(ms + 12 * 3_600_000).toLocaleDateString("en-US", {
+    weekday: "long",
+    month: "long",
+    day: "numeric",
+    year: "numeric",
+    timeZone: "UTC",
+  });
+}
+
+function briefCountdownLabel(daysLeft) {
+  if (daysLeft == null) return null;
+  if (daysLeft > 1) return `${daysLeft} d left`;
+  if (daysLeft === 1) return "1 d left";
+  if (daysLeft === 0) return "Due today";
+  return `${Math.abs(daysLeft)} d overdue`;
+}
 
 function calendarDaysUntil(value, now) {
-  const dueDay = utcDay(value);
-  const nowDay = utcDay(now);
+  const dueDay = calendarDayMs(briefCalendarDay(value));
+  const nowDay = calendarDayMs(briefCalendarDay(now));
   if (dueDay == null || nowDay == null) return null;
   return Math.round((dueDay - nowDay) / 86_400_000);
 }
@@ -252,6 +297,7 @@ function renewalRows(docs, obligations, now) {
 export function buildHorizonBrief(docs = [], { now = new Date(), obligations } = {}) {
   const nowDate = now instanceof Date ? now : new Date(now);
   const nowMs = nowDate.getTime();
+  const briefDate = briefCalendarDay(nowDate);
   const groups = new Map();
   const urgentIds = new Set();
   const reviewDocs = [];
@@ -321,14 +367,15 @@ export function buildHorizonBrief(docs = [], { now = new Date(), obligations } =
     if (hiddenCount > 0) {
       const latestReturn = (doc.rounds || []).at(-1)?.returns?.at(-1);
       const returnedAt = latestReturn?.createdAt || null;
+      const returnedDay = returnedAt ? briefCalendarDay(returnedAt) : null;
       flag(doc, "hidden_redline", "critical", "Unresolved hidden redlines",
         `${hiddenCount} unresolved hidden counterparty redline${hiddenCount === 1 ? "" : "s"} in the returned draft.`,
         null, { task: "hidden_redline", sourceId: hiddenIssueId, hiddenRedlineCount: hiddenCount });
       returnedRounds.push(queueItem(doc, {
         hiddenRedlineCount: hiddenCount,
         returnedAt,
-        summary: returnedAt
-          ? `${hiddenCount} unresolved untracked change${hiddenCount === 1 ? "" : "s"} on the round returned ${returnedAt.slice(0, 10)}.`
+        summary: returnedDay
+          ? `${hiddenCount} unresolved untracked change${hiddenCount === 1 ? "" : "s"} on the round returned ${returnedDay}.`
           : `${hiddenCount} unresolved untracked change${hiddenCount === 1 ? "" : "s"} on the latest returned round. Return date not recorded.`,
         task: "hidden_redline",
         sourceId: hiddenIssueId,
@@ -359,13 +406,14 @@ export function buildHorizonBrief(docs = [], { now = new Date(), obligations } =
           { task: "approval", sourceId: step.id, overdue: slaOverdue });
       }
       if (slaOverdue) {
-        const countdown = slaCountdown(step.slaDueAt, nowDate);
+        const slaDaysLeft = calendarDaysUntil(step.slaDueAt, nowDate);
+        const countdown = briefCountdownLabel(slaDaysLeft);
         overdueApprovals.push(queueItem(doc, {
           stepId: step.id,
           approver: step.approverLabel || step.approverRole || step.assignee || null,
           slaDueAt: step.slaDueAt,
-          slaCountdown: countdown.slaCountdown,
-          summary: `${step.approverLabel || step.approverRole || "Approval"} · ${countdown.slaCountdown || "overdue"}`,
+          slaCountdown: countdown,
+          summary: `${step.approverLabel || step.approverRole || "Approval"} · ${countdown || "overdue"}`,
           task: "approval",
           sourceId: step.id,
           overdue: true,
@@ -468,6 +516,9 @@ export function buildHorizonBrief(docs = [], { now = new Date(), obligations } =
 
   return {
     generatedAt: new Date(nowMs).toISOString(),
+    briefDate,
+    briefDateLabel: briefDateLabel(briefDate),
+    briefTimeZone: BRIEF_TIME_ZONE,
     queues,
     queueCount,
     coverage: { closeDateMissing, stallDurationMissing, renewalDateMissing },

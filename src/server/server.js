@@ -229,7 +229,7 @@ function requestCatalog(url) {
   return {
     includeObligations: route.startsWith("/api/v1/contracts/") ||
       ["/api/notifications", "/api/v1/obligations", "/api/assignments",
-      "/api/matter-access", "/api/access", "/api/lifecycle"].includes(route),
+      "/api/matter-access", "/api/access", "/api/lifecycle", "/api/portfolio"].includes(route),
   };
 }
 

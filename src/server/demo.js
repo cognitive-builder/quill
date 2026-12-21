@@ -10,6 +10,7 @@ import { createFamily } from "../domain/families.js";
 import { starterMsa } from "../domain/playbook.js";
 import { resolveEffectivePolicy, seedBusinessUnits, seedVendors, validateVendorProfile } from "../domain/vendors.js";
 import { createWorkflowSession, seedWorkflows } from "../domain/workflows.js";
+import { briefCalendarDay } from "../domain/portfolio.js";
 import { create, update } from "./state.js";
 
 const client = "Meridian Global, Inc.";
@@ -313,12 +314,15 @@ function buildMatter(deal, businessUnit, vendor, workflows, at) {
     dealVariables: {
       contractValueUsd: deal.value,
       termMonths: deal.months || 12,
-      effectiveDate: at(deal.start ?? entered).slice(0, 10),
+      effectiveDate: briefCalendarDay(at(deal.start ?? entered)),
       // Synthetic billing events. The invoice target in an order form is
       // not proof that a customer actually received the invoice.
-      ...(state === "active" && { invoiceDate: at(entered).slice(0, 10), invoiceReceivedDate: at(entered + 1).slice(0, 10) }),
+      ...(state === "active" && {
+        invoiceDate: briefCalendarDay(at(entered)),
+        invoiceReceivedDate: briefCalendarDay(at(entered + 1)),
+      }),
       governingLaw: deal.governingLaw || (vendor.jurisdiction === "Virginia" ? "New York" : vendor.jurisdiction),
-      ...(deal.close != null && { estimatedCloseDate: at(deal.close).slice(0, 10) }),
+      ...(deal.close != null && { estimatedCloseDate: briefCalendarDay(at(deal.close)) }),
       includesRegulatedData: vendor.infoSec.dpaRequired,
       paperOrigin: deal.ourPaper ? "our_paper" : "counterparty",
       businessRequester: businessUnit.vendorManager,
@@ -404,7 +408,7 @@ function buildMatter(deal, businessUnit, vendor, workflows, at) {
 function commitments(doc, at) {
   if (doc.lifecycle.state !== "active") return [];
   return extractObligations(doc, { now: new Date(doc.lifecycle.enteredStateAt) }).map((item) => {
-    if (item.category === "payment" && item.dueDate && item.dueDate < at(0).slice(0, 10)) {
+    if (item.category === "payment" && item.dueDate && item.dueDate < briefCalendarDay(at(0))) {
       const [paid] = updateObligationStatus([item], item.id, { status: "completed", actor: item.owner });
       return { ...paid, updatedAt: `${item.dueDate}T12:00:00.000Z` };
     }

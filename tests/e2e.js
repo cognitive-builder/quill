@@ -936,6 +936,25 @@ async function checkHorizonMorningBrief(page) {
   const briefText = await page.locator(".pfHorizon").innerText();
   assert.doesNotMatch(briefText, /market standard|off standard in \d+%/i);
   const { horizon } = await (await fetch(`${origin}/api/portfolio`)).json();
+  const briefDay = new Intl.DateTimeFormat("en-CA", {
+    timeZone: "America/New_York", year: "numeric", month: "2-digit", day: "2-digit",
+  }).format(new Date());
+  const briefLabel = new Date(`${briefDay}T12:00:00Z`).toLocaleDateString("en-US", {
+    weekday: "long", month: "long", day: "numeric", year: "numeric", timeZone: "UTC",
+  });
+  assert.equal(horizon.briefTimeZone, "America/New_York");
+  assert.equal(horizon.briefDate, briefDay);
+  assert.equal(horizon.briefDateLabel, briefLabel);
+  assert.match(briefText, new RegExp(briefLabel.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")));
+  const dayMs = (day) => Date.parse(`${day}T00:00:00Z`);
+  for (const row of horizon.queues.closeDates) {
+    const expected = Math.round((dayMs(row.estimatedCloseDate) - dayMs(horizon.briefDate)) / 86_400_000);
+    assert.equal(row.daysUntilClose, expected, `${row.title} close-date count must match ${horizon.briefDate}`);
+  }
+  for (const row of horizon.queues.renewalOptOuts) {
+    const expected = Math.round((dayMs(row.dueDate) - dayMs(horizon.briefDate)) / 86_400_000);
+    assert.equal(row.daysUntilDue, expected, `${row.title} opt-out count must match ${horizon.briefDate}`);
+  }
   assert.ok(horizon.queues.closeDates.length >= 1, "Demo should record at least one nearing close date");
   assert.ok(horizon.queues.stalledExternal.length >= 1, "Demo should include an external draft stalled more than 5 days");
   assert.ok(horizon.queues.returnedRounds.length >= 1, "Demo should include a returned round with untracked changes");

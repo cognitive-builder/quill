@@ -117,9 +117,7 @@ const HORIZON_QUEUES = [
 function MorningQueues({ horizon }) {
   const queues = horizon.queues || {};
   const coverage = horizon.coverage || {};
-  const today = new Date(horizon.generatedAt || Date.now()).toLocaleDateString("en-US", {
-    weekday: "long", month: "long", day: "numeric", year: "numeric", timeZone: "America/New_York",
-  });
+  const today = horizon.briefDateLabel || "Brief date not recorded";
   return (
     <div className="pfHorizon">
       <div className="clmCardHead">
