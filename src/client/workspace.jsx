@@ -5,6 +5,7 @@ import {
   BookOpen,
   Building2,
   CalendarClock,
+  Activity,
   ChartNoAxesCombined,
   CheckCheck,
   ChevronRight,
@@ -48,6 +49,7 @@ import { Playbooks } from "./playbook-library.jsx";
 import Handbook from "./handbook.jsx";
 import PolicyToggles from "./policy-toggles.jsx";
 import DraftingCanvas from "./drafting.jsx";
+import UsagePage from "./usage.jsx";
 
 const groups = [
   [
@@ -78,6 +80,7 @@ const groups = [
       ["workflows", "Workflows", Network, Intake],
       ["portfolio", "Portfolio", TrendingUp, Portfolio],
       ["obligations", "Obligations", CalendarClock, Operations],
+      ["usage", "Usage", Activity, UsagePage],
       ["reports", "Reports", ChartNoAxesCombined, Operations],
       ["admin", "Administration", Settings2, Administration],
     ],
@@ -188,7 +191,7 @@ export function Sidebar({ compact = false }) {
 export function Workspace() {
   const { route, navigate, setNavOpen, ask, assistantOpen, openRepoSearch } = useDesk();
   const [, label, , Page] = pages.find(([key]) => key === route.view) || ["", "Page not found"];
-  const ownTitle = ["home", "dashboard", "contracts", "work", "handbook"].includes(route.view);
+  const ownTitle = ["home", "dashboard", "contracts", "work", "handbook", "usage"].includes(route.view);
   useEffect(() => {
     document.title = `${label} · Quill`;
     document.querySelector(".wsScroll")?.scrollTo(0, 0);

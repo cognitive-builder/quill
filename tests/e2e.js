@@ -1612,6 +1612,7 @@ try {
     "Approvals",
     "Playbooks",
     "Obligations",
+    "Usage",
     "Reports",
     "Administration",
     "Ask Quill",

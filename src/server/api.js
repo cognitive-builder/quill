@@ -17,6 +17,7 @@ import {
   updateObligationStatus,
 } from "../domain/obligations.js";
 import { computeLegalOpsRoi } from "../domain/analytics.js";
+import { computeUsageDashboard } from "../domain/usage.js";
 import {
   exportProvenanceJson,
   exportProvenanceMarkdown,
@@ -434,6 +435,20 @@ export async function handleV1Api({
       baselineCycleDays: baseline,
     });
     return json({ apiVersion: "v1", roi });
+  }
+
+  // GET /api/v1/analytics/usage
+  if (req.method === "GET" && route === "/api/v1/analytics/usage") {
+    const usageLogAvailable = !store.protectedMode || actor?.role === "owner";
+    const usage = computeUsageDashboard([...store.documents()], {
+      usageLog: usageLogAvailable ? store.readUsage() : [],
+      workflowSessions: getWorkflowSessions(),
+      businessUnits: getBusinessUnits(),
+    });
+    return json({
+      apiVersion: "v1",
+      usage: { ...usage, usageLogAvailable, usageLog: usageLogAvailable ? usage.usageLog : [] },
+    });
   }
 
   // GET /api/v1/provenance

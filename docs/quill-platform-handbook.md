@@ -59,7 +59,7 @@ These paths ran with AI unset:
 | Playbook library and Word/TXT/JSON import | Starter MSA / NDA / DPA; import works with AI off |
 | Tabular matrix | Deterministic extraction and cited cells |
 | Deal Desk Copilot | Deterministic five-step trace after the intended matter is open |
-| Intake, Approvals, Vendors, Workflows, Obligations | Workspace records |
+| Intake, Approvals, Vendors, Workflows, Obligations, Usage | Workspace records |
 | Administration workspace policy | Readable toggles for SLA, escalation, paper deflection, governing law, Privacy / SOX routing, and privilege headers |
 | `/word.html` pane | Same review inspector; Word itself was not connected |
 
@@ -120,7 +120,7 @@ Main navigation on this walk:
 
 **Workspace:** Home · Dashboard · Ask Quill · Handbook · My Work  
 **Contracts:** Contracts · Review Desk · Intake · Approvals · Vendors  
-**Operations:** Playbooks · Workflows · Portfolio · Obligations · Reports · Administration  
+**Operations:** Playbooks · Workflows · Portfolio · Obligations · Usage · Reports · Administration  
 
 Header: **Search contracts** (`⌘ K`), **Ask Quill**, notifications.
 
@@ -333,7 +333,11 @@ Open the intended matter before you run Copilot so the citation and the memory l
 
 **Obligations**: **Post-Signature Obligations & Renewal Alerts**. **Extract & Schedule Watch** uses accepted terms and confirmed dates. Missing or conflicting inputs stay unresolved. This walk: **10 triggered** standing alerts, including Exam Hosting MSA opt-out deadline 2026-12-24.
 
-### 5.18 Reports
+### 5.18 Usage
+
+**Usage** shows usage and review outcomes from recorded workspace activity: contracts, stored playbook or first-pass reviews, saved versions, comments, rounds, intake sessions, stored change and approval statuses, recorded contract values, completed cycles with recorded dates, and playbook alignment from scored clauses. AI usage events appear when the usage log is available. Empty sections say when no recorded activity exists. These counts are not a business ROI result.
+
+### 5.19 Reports
 
 **Reports** shows workspace tiles computed from recorded fields: Avg Turnaround Cycle, BU SLA Compliance, Playbook alignment, Self-Service Deflection, and a BU × Clause Family Deviation Heatmap. The page states that turnaround and SLA use only contracts with a dated start and a recorded signature, execution, or activation, and that the heatmap is “derived strictly from workspace records.”
 
@@ -341,7 +345,7 @@ Read those tiles as counts from this demo workspace. They are not a business ROI
 
 **Hash-Chained Provenance** on the same page is the workspace provenance view.
 
-### 5.19 Administration
+### 5.20 Administration
 
 1. Open **Administration**.
 2. **Workspace access**: Local demo · unprotected.
@@ -353,7 +357,7 @@ Read those tiles as counts from this demo workspace. They are not a business ROI
 
 Protected-mode Administration also covers people, retention, activity, and cited-AI toggles. See [ACCESS.md](ACCESS.md).
 
-### 5.20 Word add-in
+### 5.21 Word add-in
 
 `/word.html` on this walk showed **Word is not connected.** and **Sync • Web Desk**, with the same Review Entire Document / Review Tracked Changes / Review Changes Since Version scope and the TASKS / PLAYBOOK / PRECEDENT inspector. A browser tab on `/word.html` is not Word.
 
@@ -462,7 +466,7 @@ If those names disagree, close Copilot, reopen the intended matter, and run it a
 - Demo mode is unencrypted and unauthenticated. Use fictional data only.
 - Quill does not send email.
 - Word sync has no atomic lock across Word and Quill. Unsupported structures pause instead of flattening the body.
-- Reports tiles and Dashboard alignment percentages are workspace calculations from recorded fields.
+- Usage, Reports tiles, and Dashboard alignment percentages are workspace calculations from recorded fields.
 
 ---
 

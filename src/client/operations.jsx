@@ -71,7 +71,7 @@ function RoiSummary({ roi }) {
           <div className="kpiVal">{avgCycleDays == null ? "—" : `${avgCycleDays}d`}</div>
           <span className="kpiMeta">
             {slaTracked ? `${slaTracked} of ${totals.contracts} contracts` : "No completed cycles with recorded dates"}
-            {slaTracked > 0 && roi.baselineCycleDays != null && ` · ${roi.baselineCycleDays}d baseline`}
+            {slaTracked > 0 && " · recorded start and completion dates"}
           </span>
         </div>
         <RateCard title="BU SLA Compliance" value={slaCompliancePct} tone={slaCompliancePct >= 85 ? "emerald" : "amber"}>
@@ -114,7 +114,7 @@ export default function OperationsPage() {
       {reports && (
         <div className="clmTabs" role="tablist" aria-label="Reports">
           {[
-            ["roi", "Legal Ops ROI", BarChart3],
+            ["roi", "Review outcomes", BarChart3],
             ["provenance", "Hash-Chained Provenance", ShieldCheck],
           ].map(([key, label, TabIcon]) => (
             <button
