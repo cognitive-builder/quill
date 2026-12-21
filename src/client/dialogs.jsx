@@ -18,6 +18,7 @@ import { readDocx } from "../domain/docx.js";
 import { Settings, Brief, Project } from "./guidance.jsx";
 import Handoff from "./handoff.jsx";
 import Rounds from "./rounds.jsx";
+import TimelineDialog from "./timeline.jsx";
 import { Issue, Rules, Rename } from "./issues.jsx";
 import ExtractPreview from "./extract-preview.jsx";
 import WordSetup from "../word/word-setup.jsx";
@@ -574,6 +575,8 @@ export default function Dialogs() {
       return <Handoff />;
     case "rounds":
       return <Rounds />;
+    case "timeline":
+      return <TimelineDialog />;
     case "rename":
       return <Rename />;
     case "settings":

@@ -18,6 +18,7 @@ import { locationFor, taskRoute } from "./navigation.js";
 import { managesMatter, mayDecide } from "../domain/assignments.js";
 import { HAPPY_PATH_STATES, STATE_LABELS, currentlyWithLabel } from "../domain/lifecycle.js";
 import { LogicConditionBadge, ElapsedBadge } from "./approval-chain.jsx";
+import { NegotiationTimeline } from "./timeline.jsx";
 import { resolveEffectivePolicy } from "../domain/vendors.js";
 import "./workflow-pages.css";
 
@@ -567,7 +568,7 @@ function ActivateContractDialog({ gate, approvalsOpen, busy, blocked, onClose, o
 }
 
 function Lifecycle({ id, data, approvalsOpen, canEdit, busy, run }) {
-  const { navigate } = useDesk();
+  const { navigate, doc } = useDesk();
   const units = useResource("/api/business-units");
   const vendors = useResource("/api/vendors");
   const [unit, setUnit] = useState(data.businessUnit?.id || "");
@@ -746,6 +747,11 @@ function Lifecycle({ id, data, approvalsOpen, canEdit, busy, run }) {
           </button>
         </div>
       </div>
+      {doc?.id === id && (
+        <div className="clmCard">
+          <NegotiationTimeline doc={doc} />
+        </div>
+      )}
       {confirming && (
         <ActivateContractDialog
           gate={gate}

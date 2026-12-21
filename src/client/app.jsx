@@ -27,6 +27,7 @@ import {
   FileUp,
   PanelRight,
   GitCompareArrows,
+  Clock3,
   ShieldCheck,
   MousePointer2,
   NotebookText,
@@ -121,7 +122,7 @@ function App({ role = "owner", protectedMode = false, name: login, username, man
   function close() {
     // Dismissing a linked return should not reopen it on reload or insert
     // another history entry between the review and its originating queue.
-    if (reviewing && route.panel === "rounds") {
+    if (reviewing && (route.panel === "rounds" || route.panel === "timeline")) {
       navigate("review", { id: requestedId, clause: selected }, { replace: true });
       const restore = () =>
         (document.querySelector(".sections button.selected") ||
@@ -277,6 +278,7 @@ function App({ role = "owner", protectedMode = false, name: login, username, man
   }, [requestedId]);
   useEffect(() => {
     if (reviewing && route.panel === "rounds" && doc?.id === requestedId) show({ type: "rounds" });
+    if (reviewing && route.panel === "timeline" && doc?.id === requestedId) show({ type: "timeline" });
   }, [route, doc?.id]);
   useEffect(() => {
     let live = true;
@@ -774,6 +776,10 @@ function Header() {
           <GitCompareArrows />
           Review returned changes
         </button>
+        <button onClick={() => show({ type: "timeline" })}>
+          <Clock3 />
+          Negotiation timeline
+        </button>
         <button onClick={() => show({ type: "brief" })}>
           <NotebookText />
           Brief & clause Q&A
@@ -986,6 +992,10 @@ function Outline() {
           <button onClick={() => show({ type: "rounds" })}>
             <GitCompareArrows />
             Returned drafts
+          </button>
+          <button onClick={() => show({ type: "timeline" })}>
+            <Clock3 />
+            Negotiation timeline
           </button>
           <button disabled={role === "viewer"} onClick={upload}>
             <FileUp />

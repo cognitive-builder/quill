@@ -1212,6 +1212,34 @@ async function checkClauseScopedApprovals(page) {
   console.log("Clause-scoped approval chain, logic conditions, and elapsed assignment time ✓");
 }
 
+async function checkNegotiationTimeline(page) {
+  await page.goto(`${origin}/?id=demo-accessibility`);
+  await visible(page.locator(".desk .stage"));
+  await visible(page.getByRole("button", { name: "Internal Review", exact: true }));
+  await visible(page.getByText("Currently with Internal"));
+  await page.getByRole("main").getByRole("button", { name: "Negotiation timeline", exact: true }).click();
+  const timeline = page.getByRole("dialog", { name: "Negotiation timeline" });
+  await visible(timeline.getByRole("heading", { name: "Negotiation timeline" }));
+  await visible(timeline.getByText("Times and cycle lengths come only from records already stored on this matter."));
+  await visible(timeline.getByText(/Sent · Round 1/).first());
+  await visible(timeline.getByText(/Returned ·/).first());
+  await visible(timeline.getByText("Internal comment", { exact: true }));
+  await visible(timeline.getByText(/Lifecycle ·/).first());
+  await visible(timeline.getByRole("button", { name: "View cycle time tracker" }));
+  assert.equal(await timeline.getByText(/Last seen/i).count(), 0);
+  assert.equal(await timeline.getByText(/dispute history/i).count(), 0);
+  await click(timeline, "Close");
+  await page.goto(`${origin}/?view=approvals&id=demo-accessibility&tab=lifecycle`);
+  await visible(page.getByRole("heading", { name: "Internal Review", exact: true }));
+  await visible(page.getByText("Currently with Internal"));
+  await visible(page.getByRole("heading", { name: "Negotiation timeline" }));
+  await visible(page.getByText(/Sent · Round 1/).first());
+  await page.goto(`${origin}/?id=sample`);
+  await visible(page.locator(".desk .stage"));
+  await visible(page.getByRole("button", { name: "Draft", exact: true }));
+  console.log("Negotiation timeline of recorded turns, versions, and lifecycle events ✓");
+}
+
 async function checkContractHierarchy(page) {
   await page.goto(`${origin}/?view=portfolio&tab=families`);
   await visible(page.getByRole("tab", { name: /Contract Families/ }));
@@ -1979,6 +2007,7 @@ try {
   await checkPortfolioRiskMap(a);
   await checkContractLifecycle(a);
   await checkClauseScopedApprovals(a);
+  await checkNegotiationTimeline(a);
   await checkContractHierarchy(a);
   await checkProvenance(a);
   await checkNegotiationPosture(a);

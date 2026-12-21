@@ -4,6 +4,7 @@ import { focusedDiff, readDocx } from "../domain/docx.js";
 import { issueListText } from "../domain/redlines.js";
 import { isHiddenReturnIssue, isResolvedReturnIssue } from "../domain/rounds.js";
 import { Modal, useDesk, shortTime, word } from "./ui.jsx";
+import { NegotiationTimeline } from "./timeline.jsx";
 import "./rounds.css";
 
 const modes = { redline: "Redline", clean: "Clean", original: "Original" };
@@ -732,6 +733,7 @@ export default function Rounds() {
                 Only decisions change your draft.
               </div>
             )}
+            <NegotiationTimeline doc={doc} compact />
             <RoundHistory round={round} result={result} />
             <small>
               Paragraph matching is approximate. Verify the source passages before deciding. Formatting and
