@@ -15,7 +15,7 @@
   gap: 13px;
 }
 .ho-controls {
-  max-height: min(52dvh, 520px);
+  max-height: min(62dvh, 620px);
   overflow: auto;
   padding-right: 4px;
 }
@@ -103,6 +103,17 @@
   border-radius: 8px;
   border: 1px solid #cad9ff;
   background: #f5f8ff;
+}
+.coverEmailBox .line {
+  align-items: center;
+  min-height: 44px;
+  gap: 12px;
+}
+.coverEmailBox .line b,
+.coverEmailBox .line button {
+  overflow-wrap: normal;
+  word-break: normal;
+  white-space: nowrap;
 }
 .coverEmailBox pre {
   margin: 6px 0 0;
