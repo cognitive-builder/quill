@@ -19,6 +19,7 @@ import {
   leaksInternal,
   summarizeRedlines,
 } from "../domain/redlines.js";
+import { counterpartyRationale } from "../domain/word-review.js";
 import { stripProjectRuntime } from "../domain/projects.js";
 import { normalizeStyle, postureLabel } from "../domain/posture.js";
 
@@ -611,7 +612,18 @@ export function update(current, a, author, role = "owner", workspacePolicies = c
         if (a.status === "accepted") p.text = c.after;
         if (a.status === "tracked") {
           c.appliedBy = author;
-          if ((c.autoComment ?? doc.settings.autoComment) && c.reason) {
+          if (a.comment) {
+            const rationale = counterpartyRationale(doc, c);
+            requireValue(rationale, "Write a counterparty-safe comment first.");
+            requireValue(
+              !leaksInternal(rationale, doc),
+              "Internal notes cannot be posted to Counterparty or Word.",
+            );
+            const audience = ["word", "external"].includes(a.audience) ? a.audience : "word";
+            const n = { ...note(rationale), audience };
+            doc.comments.unshift({ ...n, clauseId: c.clauseId, resolved: false, replies: [] });
+            c.undo.note = n.id;
+          } else if ((c.autoComment ?? doc.settings.autoComment) && c.reason) {
             const n = note(c.reason);
             doc.comments.push({ ...n, clauseId: c.clauseId, resolved: false, replies: [] });
             c.undo.note = n.id;

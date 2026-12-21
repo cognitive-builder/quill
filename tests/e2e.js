@@ -297,8 +297,82 @@ async function checkReviewScope(page) {
     "Review Changes Since Version",
   ]);
   await visible(pane.getByRole("alert").filter({ hasText: "Hidden/Untracked Redline Alert" }));
+  await visible(pane.getByRole("button", { name: /^Chat/ }));
+  await visible(pane.getByText(/Sync •/));
   await pane.close();
   console.log("3-mode review scope, Word pane scope, and Hidden/Untracked Redline Alert ✓");
+}
+
+async function checkWordAddinUpgrade(page) {
+  await page.setViewportSize({ width: 1440, height: 900 });
+  await page.goto(`${origin}/?view=review&id=sample`);
+  await page.getByRole("button", { name: /Word add-in/ }).click();
+  const setup = dialog(page);
+  await heading(setup, "Last step: Install in Word");
+  await visible(setup.getByText("Takes under 30 seconds."));
+  await visible(setup.getByRole("link", { name: "Finish setup in Word for Desktop" }));
+  await visible(setup.getByRole("link", { name: "Finish setup in Word 365 Online" }));
+  await visible(setup.getByRole("button", { name: "Use Quill in your browser" }));
+  await click(setup, "Close");
+
+  const imported = await post("action?id=sample", {
+    author: "Review lead",
+    action: {
+      type: "import",
+      doc: {
+        title: "Placeholder Hosting MSA",
+        clauses: [
+          { id: "title", kind: "title", text: "Placeholder Hosting MSA" },
+          {
+            id: "intro",
+            kind: "p",
+            text: 'This Master Services Agreement is entered into by Northstar Labs, Inc. ("Client") and Meridian Studio LLC ("Provider").',
+          },
+          { id: "h2", kind: "heading", text: "2. Fees and Payment" },
+          {
+            id: "p2",
+            kind: "p",
+            text: "Client shall pay all undisputed invoices within fifteen (15) days of receipt.",
+          },
+          { id: "h3", kind: "heading", text: "3. Term" },
+          { id: "p3", kind: "p", text: "This Agreement lasts for [Agreement Term]." },
+          { id: "h6", kind: "heading", text: "6. Limitation of Liability" },
+          {
+            id: "p6",
+            kind: "p",
+            text: "Each party’s aggregate liability under this Agreement shall not exceed the fees paid in the twelve (12) months preceding the claim.",
+          },
+        ],
+      },
+    },
+  });
+  await post(`action?id=${imported.id}`, {
+    author: "Review lead",
+    action: { type: "run", expectedRevision: imported.revision, settings: imported.settings },
+  });
+  const pane = await open(`${origin}/word.html?id=${imported.id}`, 340, 800);
+  await visible(pane.getByText("Word is not connected."));
+  await visible(pane.getByText(/Sync •/));
+  await visible(pane.getByLabel("Drop extra context files"));
+  await visible(pane.getByLabel("Review scope", { exact: true }));
+  await pane.getByRole("button", { name: /^Chat/ }).click();
+  await visible(pane.getByText("Unfilled placeholders"));
+  await pane.getByLabel("Ask about this contract").fill("What is the liability cap?");
+  await pane.getByRole("button", { name: "Send question" }).click();
+  await visible(pane.getByRole("button", { name: /\[1\]/ }));
+  await pane.getByRole("button", { name: /^Suggestions/ }).click();
+  await visible(pane.getByRole("button", { name: "Review batch" }));
+  await click(pane, "Review batch");
+  const batch = dialog(pane);
+  await heading(batch, "Batch review");
+  await visible(batch.getByText("CURRENT", { exact: true }));
+  await visible(batch.getByText("PROPOSED", { exact: true }));
+  await click(batch, "Close");
+  const paymentIssue = pane.getByRole("button", { name: /Extend payment terms/ });
+  if (await paymentIssue.count()) await paymentIssue.click();
+  await visible(pane.getByRole("button", { name: "Approve and add comment" }));
+  await pane.close();
+  console.log("Word add-in 30-second setup, Chat citations, batch modal, and approve-and-comment ✓");
 }
 
 async function checkDealRiskScoring(page) {
@@ -1380,6 +1454,7 @@ try {
   await checkNegotiationPosture(a);
   await checkDealRiskScoring(a);
   await checkReviewScope(a);
+  await checkWordAddinUpgrade(a);
   const mixedId = await checkMixedReturn(a);
   await checkReviewExceptions(a, mixedId);
   assert.deepEqual(errors, []);

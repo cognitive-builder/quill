@@ -2,7 +2,6 @@ import { useState, useEffect, useRef } from "react";
 import { diffArrays } from "diff";
 import {
   BookOpen,
-  Download,
   Upload,
   ExternalLink,
   Copy,
@@ -21,6 +20,8 @@ import Handoff from "./handoff.jsx";
 import Rounds from "./rounds.jsx";
 import { Issue, Rules, Rename } from "./issues.jsx";
 import ExtractPreview from "./extract-preview.jsx";
+import WordSetup from "../word/word-setup.jsx";
+import WordBatch from "../word/word-batch.jsx";
 
 function Write({ comment }) {
   const { doc, modal, act, setTab, filterBy, focus, setDrawer } = useDesk();
@@ -588,35 +589,9 @@ export default function Dialogs() {
     case "compare":
       return <Compare />;
     case "word":
-      return (
-        <Modal title="Quill for Microsoft Word">
-          <div className="form">
-            <p>
-              Use the same review in Microsoft 365 with the native Office.js add-in. Word is optional for
-              browser collaboration.
-            </p>
-            <ol>
-              <li>
-                Run <code>npm run cert</code> and <code>npm run word</code> from the project folder. See
-                docs/WORD.md for certificate and sideload instructions.
-              </li>
-              <li>In Word, upload the manifest from the Add-ins menu and open Quill.</li>
-              <li>
-                Choose Review open document to start a new review, or create a copy in a blank Word document.
-                Check the connected document name before editing.
-              </li>
-            </ol>
-            <a className="btn primary" href="/manifest.xml" download>
-              <Download size={16} />
-              Download manifest
-            </a>
-            <button className="outline" onClick={() => show({ type: "share" })}>
-              <Users />
-              Try two browser reviewers
-            </button>
-          </div>
-        </Modal>
-      );
+      return <WordSetup />;
+    case "batch":
+      return <WordBatch />;
     default:
       return (
         <Modal title="Review with Quill">

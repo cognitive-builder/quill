@@ -156,3 +156,165 @@ dialog.wordRecovery {
   white-space: normal;
   font-size: 12px;
 }
+.wordBar.dropping {
+  outline: 2px dashed #3159d7;
+  outline-offset: -3px;
+}
+.wordRow {
+  flex-wrap: wrap;
+}
+.wordSync {
+  color: #6b7280;
+  font-size: 11px;
+  font-weight: 620;
+  white-space: nowrap;
+}
+.wordSync.live {
+  color: #14634e;
+}
+.wordDrop {
+  border: 1px dashed #b7c6e6;
+  border-radius: 8px;
+  padding: 6px 8px;
+  color: #425676;
+  font-size: 11.5px;
+  text-align: center;
+  background: #f8faff;
+}
+.wordSetupLead {
+  font-size: 15px;
+  color: #415583;
+}
+.wordSetupAction {
+  width: 100%;
+  justify-content: center;
+}
+.wordChat {
+  display: grid;
+  gap: 10px;
+  padding: 4px 0 8px;
+}
+.wordPlaceholderWarn {
+  flex: none;
+  border: 1px solid #f0d2a8;
+  background: #fff8ee;
+  border-radius: 9px;
+  padding: 8px 10px;
+}
+.wordPlaceholderWarn ul {
+  margin: 6px 0 0;
+  padding-left: 16px;
+}
+.wordChatStart,
+.wordChatTurn {
+  display: grid;
+  gap: 6px;
+}
+.wordChatStart svg {
+  color: #3159d7;
+}
+.pane .cards:has(.wordChat) {
+  display: flex;
+  flex-direction: column;
+}
+.pane .wordChat {
+  flex: 1;
+  min-height: 0;
+}
+.pane .wordChatLog {
+  overflow: auto;
+  min-height: 120px;
+}
+.wordChatPrompts {
+  display: grid;
+  gap: 6px;
+}
+.wordChatPrompts button,
+.wordCitations button {
+  text-align: left;
+  white-space: normal;
+}
+.wordCitations {
+  margin: 0;
+  padding-left: 18px;
+  display: grid;
+  gap: 6px;
+}
+.wordCitations q {
+  display: block;
+  font: 13px/1.4 var(--serif);
+  color: #374668;
+}
+.wordChatForm {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+.wordChatForm input {
+  flex: 1;
+  min-width: 0;
+  height: 36px;
+}
+.wordChatForm button {
+  width: 36px;
+  height: 36px;
+  padding: 0;
+  justify-content: center;
+}
+.wordBatchList {
+  display: grid;
+  gap: 10px;
+  max-height: 58dvh;
+  overflow: auto;
+}
+.wordBatchRow {
+  border: 1px solid var(--line);
+  border-radius: 9px;
+  padding: 10px;
+  background: #f8faff;
+}
+.wordBatchPick {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+.wordBatchCols {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 8px;
+  margin-top: 8px;
+}
+dialog.wide .wordBatchCols,
+.wordBatchCols {
+  grid-template-columns: 1fr 1fr;
+}
+.wordBatchCols section {
+  background: white;
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  padding: 8px;
+}
+.wordBatchCols small {
+  display: block;
+  font-weight: 700;
+  letter-spacing: 0.04em;
+  color: #415583;
+  margin-bottom: 4px;
+}
+.wordBatchCols p {
+  margin: 0;
+  font: 13px/1.45 var(--serif);
+  white-space: pre-wrap;
+}
+.pane .tabs {
+  overflow-x: auto;
+  justify-content: flex-start;
+}
+.pane .issue .actions {
+  flex-wrap: wrap;
+}
+@media (max-width: 280px) {
+  .wordBatchCols {
+    grid-template-columns: 1fr;
+  }
+}

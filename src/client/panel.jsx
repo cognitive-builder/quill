@@ -35,6 +35,8 @@ import { valueSourceLabel } from "./insights-data.js";
 import { hiddenRedlines, reviewScopeLabel, scopeSettings } from "../domain/rounds.js";
 import { ReviewScope } from "./review-scope.jsx";
 import { FirstPassTrace, ScopeDisclosure } from "./first-pass.jsx";
+import WordChat from "../word/word-chat.jsx";
+import { placeholderWarnings } from "../domain/word-review.js";
 
 function Comment({ item }) {
   const { doc, focus, act, selected, role } = useDesk();
@@ -222,6 +224,27 @@ function Suggestion({ item: c, decide, active, riskItem }) {
                   <Check />
                   {pending ? "Track edit" : "Accept"}
                 </button>
+                {word && pending && (
+                  <button
+                    className="outline"
+                    onClick={() =>
+                      act(
+                        {
+                          type: "decide",
+                          ids: [c.id],
+                          status: "tracked",
+                          comment: true,
+                          audience: "word",
+                          expectedRevision: doc.revision,
+                        },
+                        "Tracked edit and added comment",
+                      )
+                    }
+                  >
+                    <Check />
+                    Approve and add comment
+                  </button>
+                )}
                 <button className="outline" onClick={() => decide([c], pending ? "dismissed" : "rejected")}>
                   {pending ? "Dismiss" : "Reject"}
                 </button>
@@ -443,10 +466,12 @@ export default function Review() {
     Changes: tracked.length,
     Comments: threads.length,
     Checks: checksCount,
+    ...(word ? { Chat: placeholderWarnings(doc).length } : {}),
   };
   const proposals = tab === "Suggestions",
     changes = tab === "Changes",
-    checks = tab === "Checks";
+    checks = tab === "Checks",
+    chat = tab === "Chat";
   const items = proposals
     ? suggestions.filter((c) => filter === "All priorities" || c.priority === filter)
     : changes
@@ -455,7 +480,7 @@ export default function Review() {
             .filter((c) => !["proposed", "tracked"].includes(c.status))
             .sort((a, b) => (b.timeline?.at(-1)?.revision || 0) - (a.timeline?.at(-1)?.revision || 0))
         : tracked
-      : checks
+      : checks || chat
         ? []
         : doc.comments.filter((c) => !!c.resolved === resolved);
   const idx = items.findIndex((c) => c.id === highlightId);
@@ -659,17 +684,23 @@ export default function Review() {
               {consistency.definedTerms.length} defined terms · {consistency.checkedReferences} refs checked
             </small>
           </div>
+        ) : chat ? (
+          <div className="row">
+            <small className="checksMeta">Cited answers from this contract. AI stays off unless enabled.</small>
+          </div>
         ) : (
           <button onClick={() => resolve(!resolved)}>
             <CheckCheck />
             {resolved ? "Open threads" : "Resolved threads"}
           </button>
         )}
-        <div className="row stepper">
-          <span aria-live="polite">{items.length ? `${current + 1}/${items.length}` : "0/0"}</span>
-          <Icon icon={ChevronUp} label="Previous" onClick={() => cycle(-1)} disabled={!items.length} />
-          <Icon icon={ChevronDown} label="Next" onClick={() => cycle(1)} disabled={!items.length} />
-        </div>
+        {!chat && (
+          <div className="row stepper">
+            <span aria-live="polite">{items.length ? `${current + 1}/${items.length}` : "0/0"}</span>
+            <Icon icon={ChevronUp} label="Previous" onClick={() => cycle(-1)} disabled={!items.length} />
+            <Icon icon={ChevronDown} label="Next" onClick={() => cycle(1)} disabled={!items.length} />
+          </div>
+        )}
       </div>
       {hidden.count > 0 && (
         <div className="hiddenRedlineAlert" role="alert">
@@ -691,7 +722,9 @@ export default function Review() {
         </div>
       )}
       <div ref={list} className="cards">
-        <FirstPassTrace trace={firstPass || (doc.firstPassTrace ? { ...doc.firstPassTrace, status: "complete" } : null)} />
+        {!chat && (
+          <FirstPassTrace trace={firstPass || (doc.firstPassTrace ? { ...doc.firstPassTrace, status: "complete" } : null)} />
+        )}
         {(checks || proposals || changes) && uncappedCitations.map((citation) => (
           <article key={citation.clauseId} className="checkCard high">
             <div className="line">
@@ -703,7 +736,9 @@ export default function Review() {
             <p>Check which party bears the risk, its scope and any exceptions. Exposure cannot be estimated.</p>
           </article>
         ))}
-        {checks ? (
+        {chat ? (
+          <WordChat />
+        ) : checks ? (
           <div className="checksPanel">
             <section className="checksSection">
               <div className="line">
@@ -1029,7 +1064,7 @@ export default function Review() {
             )}
           </>
         )}
-        {!checks && <ScopeDisclosure doc={doc} disclosure={scopeDisclosure} reveal={reveal} />}
+        {!checks && !chat && <ScopeDisclosure doc={doc} disclosure={scopeDisclosure} reveal={reveal} />}
       </div>
       {lastUndo.length > 0 && role !== "viewer" && (
         <div className="undoBar line">
@@ -1070,6 +1105,11 @@ export default function Review() {
                   <ClipboardList />
                   Rules
                 </button>
+                {word && (
+                  <button className="outline" disabled={!decisions.length} onClick={() => show({ type: "batch" })}>
+                    Review batch
+                  </button>
+                )}
                 <button
                   className="primary"
                   disabled={!decisions.length}
@@ -1080,6 +1120,10 @@ export default function Review() {
                   {decisions.length === 1 ? "edit" : "edits"}
                 </button>
               </>
+            ) : chat ? (
+              <button className="outline" onClick={() => setTab("Suggestions")}>
+                Back to suggestions
+              </button>
             ) : changes ? (
               <>
                 <button className="outline" onClick={() => propose(selected)}>
