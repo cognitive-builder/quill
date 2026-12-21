@@ -2,6 +2,7 @@ import { claimedAdvice } from "./brief.js";
 import { adoptDefinedTerms, translateFindingTerms } from "./consistency.js";
 import { span, spell, statements } from "./durations.js";
 import { normalizeStyle, walkAwayHit } from "./posture.js";
+import { applyGoverningLawPolicy } from "./workspace-policy.js";
 
 export const defaults = {
   party: "Client",
@@ -612,7 +613,7 @@ export function analyze(doc, settings = {}) {
   return results.map((row) =>
     String(row.ruleId || "").startsWith("custom:")
       ? row
-      : softenLightNitpicks(translateFindingTerms(doc, row), options),
+      : applyGoverningLawPolicy(softenLightNitpicks(translateFindingTerms(doc, row), options), options),
   );
 }
 

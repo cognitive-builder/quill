@@ -60,6 +60,7 @@ These paths ran with AI unset:
 | Tabular matrix | Deterministic extraction and cited cells |
 | Deal Desk Copilot | Deterministic five-step trace after the intended matter is open |
 | Intake, Approvals, Vendors, Workflows, Obligations | Workspace records |
+| Administration workspace policy | Readable toggles for SLA, escalation, paper deflection, governing law, Privacy / SOX routing, and privilege headers |
 | `/word.html` pane | Same review inspector; Word itself was not connected |
 
 These paths need a configured provider and owner opt-in:
@@ -346,8 +347,9 @@ Read those tiles as counts from this demo workspace. They are not a business ROI
 2. **Workspace access**: Local demo · unprotected.
 3. **Ask Quill**: Local citations · no provider configured.
 4. **Microsoft Word**: Connect the review add-in.
-5. **Native Model Context Protocol (MCP) Server**: JSON-RPC 2.0 · Read-Only Verified Tools. Tools listed: `quill_check_consistency`, `quill_check_hygiene`, `quill_evaluate_playbook`, `quill_brief_qa`, `quill_matrix_extract`, `quill_prefill_workflow`, `quill_verify_provenance`. Streamable HTTP: `POST /api/mcp` (or `POST /mcp`). Stdio CLI: `npm run mcp`.
-6. **HMAC-SHA256 Signed Lifecycle Webhooks**: `POST /api/v1/webhooks`.
+5. **Workspace policy**: turnaround SLA, early-escalation thresholds, third-party-paper deflection, vetted Fallback 1 governing-law acceptance, Privacy / DPO and Finance / SOX routing, and privilege headers on internal notes. Saved settings apply to deterministic review and escalation with AI off.
+6. **Native Model Context Protocol (MCP) Server**: JSON-RPC 2.0 · Read-Only Verified Tools. Tools listed: `quill_check_consistency`, `quill_check_hygiene`, `quill_evaluate_playbook`, `quill_brief_qa`, `quill_matrix_extract`, `quill_prefill_workflow`, `quill_verify_provenance`. Streamable HTTP: `POST /api/mcp` (or `POST /mcp`). Stdio CLI: `npm run mcp`.
+7. **HMAC-SHA256 Signed Lifecycle Webhooks**: `POST /api/v1/webhooks`.
 
 Protected-mode Administration also covers people, retention, activity, and cited-AI toggles. See [ACCESS.md](ACCESS.md).
 

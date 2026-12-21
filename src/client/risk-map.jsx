@@ -1,7 +1,7 @@
 import { useEffect, useMemo, useState } from "react";
 import { ArrowUpRight } from "lucide-react";
 import { accountLabel, riskBand, valueSourceLabel } from "./insights-data.js";
-import { ESCALATE_EARLY_RISK, filterRiskPoints, riskLayout } from "./risk-layout.js";
+import { filterRiskPoints, riskLayout } from "./risk-layout.js";
 
 const QUEUE_TABS = [
   ["all", "All matters"],
@@ -89,7 +89,7 @@ function SelectedBubbleCard({ point, openDoc }) {
   );
 }
 
-function BubbleChart({ points, selectedId, onSelect, openDoc }) {
+function BubbleChart({ points, selectedId, onSelect, openDoc, zone }) {
   const [compact, setCompact] = useState(() => globalThis.innerWidth <= 720);
   const [active, setActive] = useState(0);
   useEffect(() => {
@@ -98,8 +98,8 @@ function BubbleChart({ points, selectedId, onSelect, openDoc }) {
     phone.addEventListener("change", resize);
     return () => phone.removeEventListener("change", resize);
   }, []);
-  const layout = riskLayout(points, compact);
-  const { W, H, pad, innerW, innerH, ticks, riskTicks, escalateX, escalateY, markers, points: plotted } = layout;
+  const layout = riskLayout(points, compact, zone);
+  const { W, H, pad, innerW, innerH, ticks, riskTicks, escalateX, escalateY, markers, points: plotted, escalateRisk, escalateValue } = layout;
   if (!plotted.length) {
     return <div className="clmSub">No contracts in this filter have both a risk score and a contract value to plot.</div>;
   }
@@ -134,7 +134,7 @@ function BubbleChart({ points, selectedId, onSelect, openDoc }) {
           <g>
             <rect x={zoneX} y={pad.t} width={zoneW} height={zoneH} fill="#fde8ea" />
             <text x={pad.l + innerW} y={14} fontSize="10" fill="#9f2d38" textAnchor="end">
-              Escalate early (risk {ESCALATE_EARLY_RISK}+ &amp; &gt; $1M)
+              {zone?.label || `Escalate early (risk ${escalateRisk}+ & > $${Number(escalateValue).toLocaleString("en-US")})`}
             </text>
           </g>
         )}
@@ -288,7 +288,7 @@ export default function PortfolioRiskMap({ map, openDoc }) {
       </div>
 
       <div className="rmStage">
-        <BubbleChart points={filtered} selectedId={selected?.docId} onSelect={setSelectedId} openDoc={openDoc} />
+        <BubbleChart points={filtered} selectedId={selected?.docId} onSelect={setSelectedId} openDoc={openDoc} zone={map.escalateEarly} />
         <SelectedBubbleCard point={selected} openDoc={openDoc} />
       </div>
 

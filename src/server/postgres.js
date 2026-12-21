@@ -220,6 +220,7 @@ class PostgresStorage {
       store.collectionFile("provenance"),
       store.collectionFile("memory"),
       store.collectionFile("playbook-releases"),
+      store.collectionFile("workspace-policy"),
     ];
     let catalog;
     if (recordsOnly) catalog = await rows(`${records} AND record_key=ANY($2)`, [...auth, ...recordsOnly]);

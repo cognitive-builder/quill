@@ -57,7 +57,7 @@ function completedCycle(doc, nowMs, targetBusinessDays) {
 
 export function computeLegalOpsRoi(
   docs = [],
-  { businessUnits = [], workflowSessions = [], memoryStore = null, baselineCycleDays = 14, now = new Date() } = {},
+  { businessUnits = [], workflowSessions = [], memoryStore = null, baselineCycleDays = 14, now = new Date(), globalPolicy = null } = {},
 ) {
   const nowMs = now instanceof Date ? now.getTime() : Date.parse(now);
   const buMap = new Map((businessUnits || []).map((b) => [b.id, b]));
@@ -86,7 +86,7 @@ export function computeLegalOpsRoi(
       buStats.set(key, {
         buId: key,
         buName: bu?.name || (buId ? buId : "Unassigned"),
-        slaTargetDays: resolveEffectivePolicy(undefined, bu).turnaroundTargetBusinessDays,
+        slaTargetDays: resolveEffectivePolicy(globalPolicy || undefined, bu).turnaroundTargetBusinessDays,
         contractCount: 0,
         cycleDays: [],
         clauses,

@@ -95,6 +95,7 @@ export function stripProjectRuntime(settings = {}) {
   delete next.attachments;
   delete next.projectContext;
   delete next.projectInstructions;
+  delete next.workspacePolicy;
   return next;
 }
 

@@ -45,6 +45,7 @@ import Governance from "./governance.jsx";
 import Intake from "./intake.jsx";
 import { Playbooks } from "./playbook-library.jsx";
 import Handbook from "./handbook.jsx";
+import PolicyToggles from "./policy-toggles.jsx";
 
 const groups = [
   [
@@ -521,6 +522,7 @@ function Administration() {
           <ChevronRight />
         </button>
       </div>
+      <PolicyToggles />
       <MatterAccess />
       <Operations />
     </div>

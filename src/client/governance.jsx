@@ -918,6 +918,7 @@ function VendorDirectory() {
   const { route, navigate } = useDesk();
   const vendors = useResource("/api/vendors");
   const units = useResource("/api/business-units");
+  const workspacePolicy = useResource("/api/workspace-policy");
   const [search, setSearch] = useState("");
   const [unitId, setUnitId] = useState("");
   const [criticality, setCriticality] = useState("");
@@ -956,7 +957,7 @@ function VendorDirectory() {
         ) : (
           <div className="wpProfiles">
             {units.data.map((unit) => {
-              const policy = resolveEffectivePolicy(undefined, unit);
+              const policy = resolveEffectivePolicy(workspacePolicy.data?.policy, unit);
               return (
                 <article key={unit.id} className="clmCard">
                   <div className="clmCardHead">

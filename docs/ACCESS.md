@@ -29,7 +29,7 @@ Use **Workspace access** in the document menu or select the role badge. Under **
 | -------- | ---------------------------------------------------------------------------------------------------------------------------------------------- |
 | Viewer   | Read accessible matters, internal threads, versions and saved policies. No document writes.                                                 |
 | Reviewer | Also review, edit and decide document changes, sync Word, import, create samples, manage rounds and act on assigned work. |
-| Owner    | Also approve escalated edits, assign work, save policies, rename matters and manage accounts, retention, activity and cited AI. |
+| Owner    | Also approve escalated edits, assign work, save policies, rename matters and manage accounts, retention, activity, cited AI, and workspace policy toggles. |
 
 Everyone is internal to this workspace. “Private” means internal to the matter, not hidden from other workspace accounts. Internal notes are not meant for export. Read access does not prevent copying. Imported files and Word can supply their own revision or comment labels; these are not verified identities. Live workspace actions and presence use the signed-in account.
 

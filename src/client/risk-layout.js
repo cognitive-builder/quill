@@ -11,7 +11,7 @@ function finitePositive(value) {
   return Number.isFinite(value) && value > 0;
 }
 
-export function logTicks(minVal, maxVal) {
+export function logTicks(minVal, maxVal, escalateValue = ESCALATE_EARLY_VALUE_USD) {
   const ticks = [];
   const start = Math.floor(Math.log10(Math.max(minVal, 1)));
   const end = Math.ceil(Math.log10(Math.max(maxVal, minVal * 10)));
@@ -19,8 +19,8 @@ export function logTicks(minVal, maxVal) {
     const value = 10 ** exp;
     if (value >= minVal * 0.999 && value <= maxVal * 1.001) ticks.push(value);
   }
-  if (!ticks.includes(ESCALATE_EARLY_VALUE_USD) && ESCALATE_EARLY_VALUE_USD >= minVal && ESCALATE_EARLY_VALUE_USD <= maxVal) {
-    ticks.push(ESCALATE_EARLY_VALUE_USD);
+  if (!ticks.includes(escalateValue) && escalateValue >= minVal && escalateValue <= maxVal) {
+    ticks.push(escalateValue);
     ticks.sort((a, b) => a - b);
   }
   return ticks;
@@ -44,7 +44,9 @@ export function filterRiskPoints(points, { queue, department, functionName } = {
   });
 }
 
-export function riskLayout(contracts, compact) {
+export function riskLayout(contracts, compact, zone = {}) {
+  const escalateRisk = Number.isFinite(zone.riskScore) ? zone.riskScore : ESCALATE_EARLY_RISK;
+  const escalateValue = Number.isFinite(zone.valueUsd) ? zone.valueUsd : ESCALATE_EARLY_VALUE_USD;
   const points = contracts.filter((p) => finitePositive(p.contractValueUsd) && Number.isFinite(p.overallRiskScore));
   const W = compact ? 340 : 720;
   const H = compact ? 340 : 380;
@@ -54,7 +56,7 @@ export function riskLayout(contracts, compact) {
   const dataMin = points.reduce((min, p) => Math.min(min, p.contractValueUsd), Infinity);
   const dataMax = points.reduce((max, p) => Math.max(max, p.contractValueUsd), 0);
   const minVal = Math.min(Number.isFinite(dataMin) ? dataMin : VALUE_FLOOR, VALUE_FLOOR);
-  const maxVal = Math.max(dataMax, ESCALATE_EARLY_VALUE_USD * 1.2, minVal * 10);
+  const maxVal = Math.max(dataMax, escalateValue * 1.2, minVal * 10);
   const logMin = Math.log10(minVal);
   const logMax = Math.log10(maxVal);
   const logSpan = logMax - logMin || 1;
@@ -87,10 +89,12 @@ export function riskLayout(contracts, compact) {
     logMax,
     points,
     markers,
-    ticks: logTicks(minVal, maxVal).map((value) => ({ value, x: xOf(value) })),
-    riskTicks: [0, 50, ESCALATE_EARLY_RISK, 100].map((score) => ({ score, y: yOf(score) })),
-    escalateX: xOf(ESCALATE_EARLY_VALUE_USD),
-    escalateY: yOf(ESCALATE_EARLY_RISK),
+    ticks: logTicks(minVal, maxVal, escalateValue).map((value) => ({ value, x: xOf(value) })),
+    riskTicks: [0, 50, escalateRisk, 100].map((score) => ({ score, y: yOf(score) })),
+    escalateX: xOf(escalateValue),
+    escalateY: yOf(escalateRisk),
+    escalateRisk,
+    escalateValue,
     xOf,
     yOf,
   };
