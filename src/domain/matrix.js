@@ -1,14 +1,23 @@
 // Multi-document Tabular Review Matrix engine (Layer 5).
 // Supports typed columns, verified per-cell citations, human audit states
-// (approved, flagged, locked), durable batch re-runs, and formula-safe CSV export.
+// (approved, flagged, locked), durable batch re-runs, and formula-safe CSV/XLSX export.
 
 import { randomUUID } from "node:crypto";
+import JSZip from "jszip";
 import { detectParties } from "./brief.js";
 import { extractDealMetrics } from "./risk.js";
 import { contractDates, renewalTerms, termStatements } from "./terms.js";
 
 export const MATRIX_COLUMN_TYPES = ["text", "date", "boolean", "single_tag", "multi_tag"];
 export const MATRIX_CELL_STATUSES = ["extracted", "approved", "flagged", "locked"];
+export const MATRIX_VISIBILITY = ["workspace", "private", "shared"];
+export const COLUMN_TYPE_LABELS = {
+  text: "Text",
+  date: "Date",
+  boolean: "Boolean",
+  single_tag: "Single-Tag",
+  multi_tag: "Multi-Tag",
+};
 
 export const DEFAULT_MATRIX_COLUMNS = [
   { id: "counterparty", label: "Counterparty", type: "text", builtin: true },
@@ -255,15 +264,123 @@ function extractCustomColumn(doc, column) {
   return { value: quote, confidence: 0.74, citation };
 }
 
+function quoteText(citation) {
+  return citation?.quote ? `“${citation.quote}”` : "";
+}
+
+function displayValue(value) {
+  if (Array.isArray(value)) return value.length ? value.join(", ") : "none";
+  if (value == null || value === "") return "not stated";
+  if (typeof value === "boolean") return value ? "true" : "false";
+  return String(value);
+}
+
+function relatedCitations(doc, columnId, primary) {
+  const extra = [];
+  if (columnId === "liability_cap" || columnId === "risk_tags") {
+    const value = extractBuiltin(doc, "contract_value");
+    if (value?.citation) extra.push(value.citation);
+  }
+  if (columnId === "renewal_notice_days" || columnId === "risk_tags") {
+    const renewal = extractBuiltin(doc, "auto_renewal");
+    if (renewal?.citation) extra.push(renewal.citation);
+  }
+  const seen = new Set(primary ? [`${primary.clauseId}:${primary.start}:${primary.end}`] : []);
+  return extra
+    .map((citation) => verifyCitation(doc, citation))
+    .filter((citation) => {
+      if (!citation) return false;
+      const key = `${citation.clauseId}:${citation.start}:${citation.end}`;
+      if (seen.has(key)) return false;
+      seen.add(key);
+      return true;
+    });
+}
+
+export function explainMatrixCell(doc, column, extracted) {
+  const citation = verifyCitation(doc, extracted?.citation);
+  const related = relatedCitations(doc, column.id, citation);
+  const value = extracted?.value ?? (column.type === "multi_tag" ? [] : null);
+  const cited = quoteText(citation);
+  const relatedQuotes = related.map((item) => quoteText(item)).filter(Boolean);
+  const missing = value == null || value === "" || (Array.isArray(value) && !value.length && column.id !== "risk_tags");
+
+  if (column.id === "counterparty") {
+    return cited
+      ? `Counterparty is ${displayValue(value)} from the cited party wording ${cited}.`
+      : `Counterparty is ${displayValue(value)} from matter metadata because no matching party span was verified.`;
+  }
+  if (column.id === "effective_date") {
+    return cited
+      ? `Effective date ${displayValue(value)} is taken from the cited commencement wording ${cited}.`
+      : "No effective-date wording was verified in the reviewed clauses.";
+  }
+  if (column.id === "contract_value") {
+    if (extracted?.contractValueSource === "metadata") {
+      return `Contract value ${displayValue(value)} is the recorded deal figure on this matter. Quill does not invent a market amount.`;
+    }
+    return cited
+      ? `Contract value ${displayValue(value)} is taken from the cited fee wording ${cited}.`
+      : "No contract-value figure was stated in the reviewed clauses or matter metadata.";
+  }
+  if (column.id === "auto_renewal") {
+    if (value == null) return "The reviewed clauses do not state whether the agreement renews automatically.";
+    return cited
+      ? `Auto-renewal is ${displayValue(value)} because the cited renewal wording ${cited}.`
+      : `Auto-renewal is ${displayValue(value)} from the renewal terms on this contract.`;
+  }
+  if (column.id === "renewal_notice_days") {
+    const renewal = relatedQuotes[0] ? ` Related renewal wording: ${relatedQuotes[0]}.` : "";
+    return cited
+      ? `Notice window ${displayValue(value)} is taken from the cited non-renewal wording ${cited}.${renewal}`
+      : `No notice-window wording was verified.${renewal}`;
+  }
+  if (column.id === "liability_cap") {
+    const fee = relatedQuotes[0] ? ` Related fee wording: ${relatedQuotes[0]}.` : "";
+    if (missing) return `No liability-cap wording was verified.${fee}`;
+    return cited
+      ? `Liability wording is ${displayValue(value)}, taken from ${cited}.${fee} These figures come only from this contract.`
+      : `Liability wording is ${displayValue(value)}.${fee}`;
+  }
+  if (column.id === "governing_law") {
+    return cited
+      ? `Governing law is ${displayValue(value)} from the cited choice-of-law wording ${cited}.`
+      : "No governing-law wording was verified in the reviewed clauses.";
+  }
+  if (column.id === "risk_tags") {
+    const extras = relatedQuotes.length ? ` Related clauses: ${relatedQuotes.join(" ")}.` : "";
+    if (!Array.isArray(value) || !value.length) {
+      return `No listed risk flags matched the reviewed clauses.${extras}`;
+    }
+    return cited
+      ? `Risk flags ${displayValue(value)} come from cited contract wording ${cited}.${extras}`
+      : `Risk flags ${displayValue(value)} come from reviewed clauses on this contract.${extras}`;
+  }
+
+  const prompt = column.prompt || column.pattern || column.label;
+  if (missing) {
+    return cited
+      ? `No ${COLUMN_TYPE_LABELS[column.type] || "text"} value was confirmed for “${column.label}”. Nearest cited wording: ${cited}.`
+      : `No clause matched the ${column.label} column prompt “${prompt}”.`;
+  }
+  return cited
+    ? `${column.label} is ${displayValue(value)} from cited wording ${cited} after matching the column prompt “${prompt}”.`
+    : `${column.label} is ${displayValue(value)} from the reviewed clauses.`;
+}
+
 export function extractMatrixCell(doc, column) {
   const now = new Date().toISOString();
   const result = column.builtin ? extractBuiltin(doc, column.id) : extractCustomColumn(doc, column);
   const extracted = result || extractCustomColumn(doc, column);
+  const citation = verifyCitation(doc, extracted.citation);
+  const citations = [citation, ...relatedCitations(doc, column.id, citation)].filter(Boolean);
   return {
     value: extracted.value ?? (column.type === "multi_tag" ? [] : null),
     ...("contractValueSource" in extracted && { contractValueSource: extracted.contractValueSource }),
     confidence: extracted.confidence ?? 0.5,
-    citation: verifyCitation(doc, extracted.citation),
+    citation,
+    citations,
+    explanation: explainMatrixCell(doc, column, { ...extracted, citation }),
     status: "extracted",
     extractedAt: now,
     auditedBy: null,
@@ -289,9 +406,37 @@ export function normalizeColumn(col) {
   };
 }
 
-export function createMatrix({ id, name, columns, docs = [], existing = null } = {}) {
+export function normalizeShare({ visibility, sharedWith } = {}) {
+  const vis = MATRIX_VISIBILITY.includes(visibility) ? visibility : "workspace";
+  const names = Array.isArray(sharedWith)
+    ? [...new Set(sharedWith.map((name) => String(name).trim()).filter(Boolean))].slice(0, 40)
+    : [];
+  return { visibility: vis, sharedWith: vis === "shared" ? names : [] };
+}
+
+export function matrixVisibleTo(matrix, actor) {
+  if (!actor?.protectedMode) return true;
+  if (actor.role === "owner") return true;
+  const vis = matrix?.visibility || "workspace";
+  if (vis === "workspace") return true;
+  const username = actor.username;
+  if (username && matrix?.createdBy === username) return true;
+  if (vis === "private") return false;
+  if (vis === "shared") return Boolean(username && (matrix.sharedWith || []).includes(username));
+  return true;
+}
+
+function preservedCell(cell, force) {
+  return !force && cell && (cell.status === "locked" || cell.status === "approved");
+}
+
+export function createMatrix({ id, name, columns, docs = [], existing = null, createdBy = null, visibility, sharedWith } = {}) {
   const now = new Date().toISOString();
   const cols = (columns?.length ? columns : DEFAULT_MATRIX_COLUMNS).map(normalizeColumn);
+  const share = normalizeShare({
+    visibility: visibility ?? existing?.visibility,
+    sharedWith: sharedWith ?? existing?.sharedWith,
+  });
   const prevRowsByDoc = new Map((existing?.rows || []).map((r) => [r.docId, r]));
 
   const rows = docs.map((doc) => {
@@ -299,7 +444,7 @@ export function createMatrix({ id, name, columns, docs = [], existing = null } =
     const cells = {};
     for (const col of cols) {
       const prevCell = prevRow?.cells?.[col.id];
-      if (prevCell && (prevCell.status === "locked" || prevCell.status === "approved")) {
+      if (preservedCell(prevCell, false)) {
         cells[col.id] = prevCell;
       } else {
         cells[col.id] = extractMatrixCell(doc, col);
@@ -321,6 +466,9 @@ export function createMatrix({ id, name, columns, docs = [], existing = null } =
     name: String(name || existing?.name || "Portfolio Review Matrix").trim().slice(0, 120),
     columns: cols,
     rows,
+    visibility: share.visibility,
+    sharedWith: share.sharedWith,
+    createdBy: existing?.createdBy || createdBy || null,
     createdAt: existing?.createdAt || now,
     updatedAt: now,
   };
@@ -369,7 +517,7 @@ export async function rerunMatrix(matrix, docs, { workflowRuntime = null, force 
     const cells = {};
     for (const col of matrix.columns || []) {
       const prevCell = prevRow?.cells?.[col.id];
-      if (!force && prevCell && (prevCell.status === "locked" || prevCell.status === "approved")) {
+      if (preservedCell(prevCell, force)) {
         cells[col.id] = prevCell;
         preservedCount += 1;
       } else {
@@ -445,4 +593,147 @@ export function exportMatrixCsv(matrix) {
     lines.push(vals.map(escapeCsvCell).join(","));
   }
   return lines.join("\r\n");
+}
+
+export function rerunMatrixCell(matrix, doc, { docId, columnId, force = false } = {}) {
+  const column = (matrix.columns || []).find((col) => col.id === columnId);
+  if (!column) throw Object.assign(new Error(`Matrix column not found: ${columnId}`), { status: 404 });
+  if (!doc || doc.id !== docId) throw Object.assign(new Error(`Matrix document not found: ${docId}`), { status: 404 });
+  const now = new Date().toISOString();
+  let found = false;
+  const rows = (matrix.rows || []).map((row) => {
+    if (row.docId !== docId) return row;
+    const prev = row.cells?.[columnId];
+    if (!prev) return row;
+    found = true;
+    if (prev.status === "locked" && !force) {
+      throw Object.assign(new Error("Locked cells stay unchanged until they are unlocked."), { status: 409 });
+    }
+    return {
+      ...row,
+      cells: { ...row.cells, [columnId]: extractMatrixCell(doc, column) },
+    };
+  });
+  if (!found) throw Object.assign(new Error(`Matrix cell not found: ${docId}/${columnId}`), { status: 404 });
+  return { ...matrix, rows, updatedAt: now };
+}
+
+export function addMatrixColumn(matrix, docs, column) {
+  const next = normalizeColumn(column);
+  if ((matrix.columns || []).some((col) => col.id === next.id)) {
+    throw Object.assign(new Error(`Matrix column already exists: ${next.id}`), { status: 409 });
+  }
+  const docsById = new Map((docs || []).map((doc) => [doc.id, doc]));
+  const now = new Date().toISOString();
+  const rows = (matrix.rows || []).map((row) => {
+    const doc = docsById.get(row.docId);
+    return {
+      ...row,
+      cells: {
+        ...row.cells,
+        [next.id]: doc
+          ? extractMatrixCell(doc, next)
+          : {
+              value: next.type === "multi_tag" ? [] : null,
+              citation: null,
+              citations: [],
+              explanation: "The source contract is not available in this workspace view.",
+              status: "extracted",
+              extractedAt: now,
+              auditedBy: null,
+              auditedAt: null,
+              notes: "",
+            },
+      },
+    };
+  });
+  return { ...matrix, columns: [...(matrix.columns || []), next], rows, updatedAt: now };
+}
+
+export function shareMatrix(matrix, share, actor) {
+  const next = normalizeShare(share);
+  return {
+    ...matrix,
+    ...next,
+    createdBy: matrix.createdBy || actor || null,
+    updatedAt: new Date().toISOString(),
+  };
+}
+
+function xmlEscape(value) {
+  return String(value)
+    .replace(/&/g, "&amp;")
+    .replace(/</g, "&lt;")
+    .replace(/>/g, "&gt;")
+    .replace(/"/g, "&quot;");
+}
+
+function columnLetter(index) {
+  let n = index + 1;
+  let label = "";
+  while (n > 0) {
+    const rem = (n - 1) % 26;
+    label = String.fromCharCode(65 + rem) + label;
+    n = Math.floor((n - 1) / 26);
+  }
+  return label;
+}
+
+function xlsxCell(value, row, col) {
+  let str = Array.isArray(value) ? value.join("; ") : value == null ? "" : String(value);
+  if (/^[=+\-@\t\r]/.test(str)) str = `'${str}`;
+  return `<c r="${columnLetter(col)}${row}" t="inlineStr"><is><t>${xmlEscape(str)}</t></is></c>`;
+}
+
+export async function exportMatrixXlsx(matrix) {
+  const headers = ["Document ID", "Matter", ...(matrix.columns || []).map((c) => c.label)];
+  const rows = [
+    headers,
+    ...(matrix.rows || []).map((row) => [
+      row.docId,
+      row.matter || row.title,
+      ...(matrix.columns || []).map((col) => row.cells?.[col.id]?.value),
+    ]),
+  ];
+  const sheetRows = rows
+    .map((vals, rowIndex) => `<row r="${rowIndex + 1}">${vals.map((val, colIndex) => xlsxCell(val, rowIndex + 1, colIndex)).join("")}</row>`)
+    .join("");
+  const zip = new JSZip();
+  zip.file(
+    "[Content_Types].xml",
+    `<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
+<Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types">
+  <Default Extension="rels" ContentType="application/vnd.openxmlformats-package.relationships+xml"/>
+  <Default Extension="xml" ContentType="application/xml"/>
+  <Override PartName="/xl/workbook.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet.main+xml"/>
+  <Override PartName="/xl/worksheets/sheet1.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.worksheet+xml"/>
+</Types>`,
+  );
+  zip.folder("_rels").file(
+    ".rels",
+    `<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
+<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">
+  <Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/officeDocument" Target="xl/workbook.xml"/>
+</Relationships>`,
+  );
+  zip.folder("xl").file(
+    "workbook.xml",
+    `<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
+<workbook xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main" xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships">
+  <sheets><sheet name="Review matrix" sheetId="1" r:id="rId1"/></sheets>
+</workbook>`,
+  );
+  zip.folder("xl").folder("_rels").file(
+    "workbook.xml.rels",
+    `<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
+<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">
+  <Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/worksheet" Target="worksheets/sheet1.xml"/>
+</Relationships>`,
+  );
+  zip.folder("xl").folder("worksheets").file(
+    "sheet1.xml",
+    `<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
+<worksheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main"><sheetData>${sheetRows}</sheetData></worksheet>`,
+  );
+  return zip.generateAsync({ type: "uint8array" });
 }

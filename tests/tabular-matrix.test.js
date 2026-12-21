@@ -4,12 +4,18 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import http from "node:http";
+import JSZip from "jszip";
 import {
+  addMatrixColumn,
   auditMatrixCell,
   createMatrix,
   DEFAULT_MATRIX_COLUMNS,
   exportMatrixCsv,
+  exportMatrixXlsx,
+  matrixVisibleTo,
   rerunMatrix,
+  rerunMatrixCell,
+  shareMatrix,
 } from "../src/domain/matrix.js";
 import { createWorkflowRuntime } from "../src/server/workflow-runtime.js";
 import { createHandler } from "../src/server/server.js";
@@ -207,9 +213,130 @@ test("Layer 5 Matrix HTTP API: create, audit, rerun, and CSV export", async () =
       `${base}/api/matrix?matrixId=${encodeURIComponent(createRes.matrix.id)}&format=csv`,
     ).then((r) => r.text());
     assert.ok(csvText.includes("Verified Party"));
+
+    const approveRes = await fetch(`${base}/api/matrix`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        type: "audit",
+        matrixId: createRes.matrix.id,
+        docId,
+        columnId: "governing_law",
+        status: "approved",
+      }),
+    }).then((r) => r.json());
+    assert.equal(approveRes.matrix.rows[0].cells.governing_law.status, "approved");
+
+    const flagRes = await fetch(`${base}/api/matrix`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        type: "audit",
+        matrixId: createRes.matrix.id,
+        docId,
+        columnId: "auto_renewal",
+        status: "flagged",
+      }),
+    }).then((r) => r.json());
+    assert.equal(flagRes.matrix.rows[0].cells.auto_renewal.status, "flagged");
+
+    const cellRerun = await fetch(`${base}/api/matrix`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        type: "rerun",
+        matrixId: createRes.matrix.id,
+        docId,
+        columnId: "auto_renewal",
+      }),
+    }).then((r) => r.json());
+    assert.equal(cellRerun.matrix.rows[0].cells.auto_renewal.status, "extracted");
+    assert.equal(cellRerun.matrix.rows[0].cells.counterparty.status, "locked");
+
+    const lockedRerun = await fetch(`${base}/api/matrix`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        type: "rerun",
+        matrixId: createRes.matrix.id,
+        docId,
+        columnId: "counterparty",
+      }),
+    });
+    assert.equal(lockedRerun.status, 409);
+
+    const xlsxRes = await fetch(
+      `${base}/api/matrix?matrixId=${encodeURIComponent(createRes.matrix.id)}&format=xlsx`,
+    );
+    assert.equal(xlsxRes.ok, true);
+    const xlsxBytes = new Uint8Array(await xlsxRes.arrayBuffer());
+    const zip = await JSZip.loadAsync(xlsxBytes);
+    const sheet = await zip.file("xl/worksheets/sheet1.xml").async("string");
+    assert.match(sheet, /Verified Party/);
   } finally {
     serve.dispose();
     server.close();
     fs.rmSync(folder, { recursive: true, force: true });
   }
+});
+
+test("matrix cells carry verified citations and contract-only reasoning with AI off", () => {
+  const matrix = createMatrix({ name: "Cited audit", docs: [docA] });
+  const cell = matrix.rows[0].cells.liability_cap;
+  assert.ok(cell.citation?.quote);
+  assert.match(cell.explanation, /Liability wording/);
+  assert.match(cell.explanation, /\$450,000|fees/i);
+  assert.doesNotMatch(cell.explanation, /market standard|off standard in \d+%/i);
+  assert.ok(cell.citations.length >= 1);
+  for (const citation of cell.citations) {
+    const clause = docA.clauses.find((item) => item.id === citation.clauseId);
+    assert.equal(clause.text.slice(citation.start, citation.end), citation.quote);
+  }
+});
+
+test("per-cell Re-run refreshes unlocked cells and refuses locked cells", () => {
+  let matrix = createMatrix({ name: "Cell rerun", docs: [docA] });
+  matrix = auditMatrixCell(matrix, {
+    docId: "doc-a",
+    columnId: "governing_law",
+    status: "flagged",
+    value: "Needs counsel",
+  });
+  matrix = rerunMatrixCell(matrix, docA, { docId: "doc-a", columnId: "governing_law" });
+  assert.equal(matrix.rows[0].cells.governing_law.status, "extracted");
+  assert.equal(matrix.rows[0].cells.governing_law.value, "Delaware");
+
+  matrix = auditMatrixCell(matrix, { docId: "doc-a", columnId: "governing_law", status: "locked" });
+  assert.throws(
+    () => rerunMatrixCell(matrix, docA, { docId: "doc-a", columnId: "governing_law" }),
+    /Locked cells stay unchanged/,
+  );
+});
+
+test("typed columns, XLSX export, and private or individual sharing", async () => {
+  let matrix = createMatrix({ name: "Typed", docs: [docA], createdBy: "alex" });
+  matrix = addMatrixColumn(matrix, [docA], {
+    label: "AI training prohibition",
+    type: "single_tag",
+    prompt: "training",
+    options: ["Explicitly Prohibited", "Silent / Missing", "Permitted"],
+  });
+  assert.equal(matrix.columns.at(-1).type, "single_tag");
+  assert.equal(matrix.rows[0].cells.ai_training_prohibition.status, "extracted");
+
+  const bytes = await exportMatrixXlsx(matrix);
+  const zip = await JSZip.loadAsync(bytes);
+  const sheet = await zip.file("xl/worksheets/sheet1.xml").async("string");
+  assert.match(sheet, /Northstar Cloud Inc/);
+  assert.match(sheet, /Delaware/);
+
+  const privateMatrix = shareMatrix(matrix, { visibility: "private" }, "alex");
+  assert.equal(matrixVisibleTo(privateMatrix, { protectedMode: true, role: "reviewer", username: "maya" }), false);
+  assert.equal(matrixVisibleTo(privateMatrix, { protectedMode: true, role: "reviewer", username: "alex" }), true);
+  assert.equal(matrixVisibleTo(privateMatrix, { protectedMode: true, role: "owner", username: "owner" }), true);
+
+  const shared = shareMatrix(matrix, { visibility: "shared", sharedWith: ["maya"] }, "alex");
+  assert.equal(matrixVisibleTo(shared, { protectedMode: true, role: "reviewer", username: "maya" }), true);
+  assert.equal(matrixVisibleTo(shared, { protectedMode: true, role: "reviewer", username: "sam" }), false);
+  assert.equal(matrixVisibleTo(shared, { protectedMode: false, role: "owner" }), true);
 });
