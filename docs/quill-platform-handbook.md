@@ -55,6 +55,7 @@ These paths ran with AI unset:
 | Hidden/Untracked Redline Alert | Returned draft comparison |
 | Memory & Playbook Gaps | Gap counts, past decisions, counterparty profiles |
 | Ask Quill | Local citations; market questions abstain |
+| Handbook reader | Glossary, procedures, and scenarios from this file |
 | Playbook library and Word/TXT/JSON import | Starter MSA / NDA / DPA; import works with AI off |
 | Tabular matrix | Deterministic extraction and cited cells |
 | Deal Desk Copilot | Deterministic five-step trace after the intended matter is open |
@@ -116,7 +117,7 @@ Terms below are labels or concepts the product uses on this commit.
 
 Main navigation on this walk:
 
-**Workspace:** Home · Dashboard · Ask Quill · My Work  
+**Workspace:** Home · Dashboard · Ask Quill · Handbook · My Work  
 **Contracts:** Contracts · Review Desk · Intake · Approvals · Vendors  
 **Operations:** Playbooks · Workflows · Portfolio · Obligations · Reports · Administration  
 
@@ -293,10 +294,11 @@ The report states: “Counts come from completed reviews in this workspace. Play
 
 1. Open **Ask Quill** from the sidebar, or the header panel.
 2. Confirm **Local mode** and “Verify answers against the source text.”
-3. Choose Document, Clause, Portfolio, or Attachment.
+3. Choose Document, Clause, Portfolio, Attachment, or Handbook.
 4. Ask a question, or use a suggested question.
-5. Open a citation to inspect the quoted accepted text. Pending wording is not answer evidence.
+5. Open a citation to inspect the quoted accepted text. Pending wording is not answer evidence. A handbook citation opens the matching handbook section.
 6. Asking a question does not edit a contract.
+7. Open **Handbook** from the sidebar, or from Ask Quill, to read the glossary, procedures, and scenarios.
 
 This walk, Portfolio scope, `Which contracts renew automatically?`: “13 of 25 accessible contracts provide for automatic renewal. 12 explicitly rule it out.” Groups: **Auto-renewal 13** and **No auto-renewal 12**. Each hit quotes the accepted renewal clause.
 
@@ -453,6 +455,7 @@ If those names disagree, close Copilot, reopen the intended matter, and run it a
 
 - Rules match a limited set of English constructs. A pass applies only to the matched pattern. This is not a legal opinion and not a market benchmark.
 - Ask Quill quotes recorded passages. Market and advice questions abstain.
+- Handbook answers quote this handbook. If the handbook does not cover the question, Ask Quill says so.
 - DOCX import covers main-body text, common headings, paragraph-level revisions, and comments. Export rebuilds a package; it is not layout-preserving. Verify in Word before sharing.
 - Demo mode is unencrypted and unauthenticated. Use fictional data only.
 - Quill does not send email.
