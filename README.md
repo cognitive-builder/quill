@@ -74,9 +74,9 @@ Open **http://localhost:4173**. Keep the terminal running. This starts a local P
 
 For the file-backed demo, run `node server.js` without `QUILL_DATABASE_URL`. Set `PORT` to change the HTTP port. Never open the HTML files as `file://`.
 
-Example DOCX files: `examples/original.docx`, `examples/marked-up.docx`.
+Example files: `examples/original.docx`, `examples/marked-up.docx`, `examples/Aster Grove revisions.docx`, `examples/intake-order-form.pdf`, `examples/intake-order-form.png`, and `examples/intake-order-form.jpg`. Upload `Aster Grove revisions.docx` on Aster Grove after a sent round to reproduce the hidden 99.9% to 99.5% return. PDF intake reads embedded text. PNG and JPEG intake need local Tesseract.
 
-The default **empty** local demo folder starts with synthetic contracts, approvals and deadlines. Existing data is never reset on startup. For a fresh walkthrough without touching prior work, point `QUILL_DATA` at a new folder:
+The default **empty** local demo folder starts with synthetic contracts, approvals, deadlines, and the **Q4 Enterprise Review Matrix**. Existing data is never reset on startup. For a fresh walkthrough without touching prior work, point `QUILL_DATA` at a new folder:
 
 ```sh
 QUILL_DATA="$(mktemp -d)" QUILL_DEMO=1 PORT=4180 node server.js

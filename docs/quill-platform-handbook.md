@@ -260,11 +260,11 @@ Direct link: `/?id=demo-exam-hosting-sow`.
 
 ### 5.12 Tabular matrix
 
-A fresh seed has no matrix.
+A fresh seed includes **Q4 Enterprise Review Matrix** across the demo contracts.
 
 1. Open **Portfolio → Tabular Matrix**.
-2. Name the matrix. This walk used the default **Q4 Enterprise Review Matrix**.
-3. Click **Build Matrix Across Workspace**.
+2. Confirm the seeded matrix is already built. To make another matrix, keep the default name or type a new one and click **Build Matrix Across Workspace**.
+3. Use the seeded **Q4 Enterprise Review Matrix** for the walk.
 4. Columns on this walk: Contract / Matter, Counterparty Text, Effective Date Date, Contract Value Text, Auto-Renewal Boolean, Notice Window (Days) Text, Liability Cap Text, Governing Law Single-Tag, Risk Flags Multi-Tag.
 5. Click a cell. Read **Cited contract passages** and **Cross-clause reasoning**. Then Re-run, Lock, Flag, or Approve.
 6. **Re-run All (Preserve Locked)** keeps locked and approved cells. **Export CSV** or **Export XLSX**.
@@ -437,7 +437,7 @@ You should see a portfolio count with source quotes, then a refusal to invent ma
 ### Scenario G — Matrix cell citation
 
 1. Open **Portfolio → Tabular Matrix**.
-2. Build **Q4 Enterprise Review Matrix** if the tab says **No matrix yet**.
+2. Open the seeded **Q4 Enterprise Review Matrix**. A fresh seed already includes it.
 3. Open the **Northstar Cloud · Exam Hosting MSA** Contract Value cell.
 4. Confirm the cited `USD 2,160,000` passage and the sentence that Quill does not invent a market amount.
 
