@@ -113,6 +113,12 @@ test("the board, lifecycle and BU SLA agree for every routed demo step; re-extra
   assert.ok(dashboard.total > 0);
   assert.equal(roi.playbookAdherence.totalClausesEvaluated, dashboard.total);
   assert.equal(roi.playbookAdherence.withinPlaybookClauses, dashboard.within);
+  const { usage } = await call("v1/analytics/usage");
+  assert.equal(usage.dataProvenance, "derived_strictly_from_workspace_records");
+  assert.equal(usage.totals.contracts, 25);
+  assert.equal(usage.recordedActivity, true);
+  assert.equal(usage.playbookAdherence.totalClausesEvaluated, dashboard.total);
+  assert.equal("daysSavedVsBaseline" in usage, false);
 });
 
 test("Ask Quill, Portfolio and Deal Desk find exactly the same 13 renewals out of 25", async (t) => {

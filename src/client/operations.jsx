@@ -70,12 +70,13 @@ function RoiSummary({ roi }) {
           <small>Avg Turnaround Cycle</small>
           <div className="kpiVal">{avgCycleDays == null ? "—" : `${avgCycleDays}d`}</div>
           <span className="kpiMeta">
-            {slaTracked ? `${slaTracked} of ${totals.contracts} contracts` : "No completed cycles with recorded dates"}
-            {slaTracked > 0 && roi.baselineCycleDays != null && ` · ${roi.baselineCycleDays}d baseline`}
+            {slaTracked
+              ? `${slaTracked} of ${totals.contracts} contracts have a recorded start and completion`
+              : "No completed cycles with recorded dates"}
           </span>
         </div>
-        <RateCard title="BU SLA Compliance" value={slaCompliancePct} tone={slaCompliancePct >= 85 ? "emerald" : "amber"}>
-          {slaTracked ? `${slaMet} of ${slaTracked} tracked cycles met target` : "No tracked cycles"}
+        <RateCard title="BU SLA compliance" value={slaCompliancePct} tone={slaCompliancePct >= 85 ? "emerald" : "amber"}>
+          {slaTracked ? `${slaMet} of ${slaTracked} tracked cycles met the business-unit target` : "No tracked cycles"}
         </RateCard>
         <RateCard
           title="Playbook alignment"
@@ -83,12 +84,12 @@ function RoiSummary({ roi }) {
           tone={withinPlaybookPct >= 75 ? "emerald" : withinPlaybookPct >= 45 ? "amber" : "rose"}
         >
           {totalClausesEvaluated
-            ? `${withinPlaybookClauses} of ${totalClausesEvaluated} scored clauses within policy`
+            ? `${withinPlaybookClauses} of ${totalClausesEvaluated} scored clauses are within policy`
             : "No scored clauses"}
         </RateCard>
-        <RateCard title="Self-Service Deflection" value={roi.deflectionRatePct} tone="blue">
+        <RateCard title="Self-service deflection" value={roi.deflectionRatePct} tone="blue">
           {totals.intakeTracked
-            ? `${totals.selfServiceDeflected} of ${totals.intakeTracked} intake decisions`
+            ? `${totals.selfServiceDeflected} of ${totals.intakeTracked} recorded intake decisions routed to self-service`
             : "No recorded intake decisions"}
         </RateCard>
       </div>
@@ -114,7 +115,7 @@ export default function OperationsPage() {
       {reports && (
         <div className="clmTabs" role="tablist" aria-label="Reports">
           {[
-            ["roi", "Legal Ops ROI", BarChart3],
+            ["roi", "Review outcomes", BarChart3],
             ["provenance", "Hash-Chained Provenance", ShieldCheck],
           ].map(([key, label, TabIcon]) => (
             <button
