@@ -1,6 +1,7 @@
 import { useEffect, useState } from "react";
 import {
   ArrowRight,
+  BookMarked,
   BookOpen,
   Building2,
   CalendarClock,
@@ -43,6 +44,7 @@ import Operations from "./operations.jsx";
 import Governance from "./governance.jsx";
 import Intake from "./intake.jsx";
 import { Playbooks } from "./playbook-library.jsx";
+import Handbook from "./handbook.jsx";
 
 const groups = [
   [
@@ -51,6 +53,7 @@ const groups = [
       ["home", "Home", House, Home],
       ["dashboard", "Dashboard", LayoutDashboard, Dashboard],
       ["assistant", "Ask Quill", Sparkles, Assistant],
+      ["handbook", "Handbook", BookMarked, Handbook],
       ["work", "My Work", ListChecks, MyWork],
     ],
   ],
@@ -139,7 +142,7 @@ export function Sidebar({ compact = false }) {
             <Icon label="Workspace navigation" icon={PanelLeft} onClick={() => setNavOpen(true)} />
             {pages
               .filter(([key]) =>
-                ["home", "contracts", "review", "approvals", "playbooks", "portfolio"].includes(key),
+                ["home", "contracts", "review", "approvals", "playbooks", "portfolio", "handbook"].includes(key),
               )
               .map(item)}
             <Icon
@@ -180,7 +183,7 @@ export function Sidebar({ compact = false }) {
 export function Workspace() {
   const { route, navigate, setNavOpen, ask, assistantOpen, openRepoSearch } = useDesk();
   const [, label, , Page] = pages.find(([key]) => key === route.view) || ["", "Page not found"];
-  const ownTitle = ["home", "dashboard", "contracts", "work"].includes(route.view);
+  const ownTitle = ["home", "dashboard", "contracts", "work", "handbook"].includes(route.view);
   useEffect(() => {
     document.title = `${label} · Quill`;
     document.querySelector(".wsScroll")?.scrollTo(0, 0);

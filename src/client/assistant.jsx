@@ -2,6 +2,7 @@ import { useEffect, useId, useRef, useState } from "react";
 import {
   ArrowUp,
   ArrowUpRight,
+  BookMarked,
   BookOpen,
   CalendarClock,
   CheckCheck,
@@ -56,6 +57,13 @@ const scopes = {
     "Summarize the key terms in this file.",
     "What does it say about fees?",
     "Which deadlines are mentioned?",
+  ],
+  handbook: [
+    "Handbook",
+    BookMarked,
+    "What is a playbook?",
+    "How do I send the redline?",
+    "What is Local mode?",
   ],
 };
 const promptIcons = [ListChecks, Scale, CalendarClock];
@@ -201,9 +209,29 @@ function AnswerMode({ ai, busy, configure, open, toggle }) {
 }
 
 function Evidence({ item, number, distinguish, turn, active, doc }) {
-  const { openDoc } = useDesk();
+  const { openDoc, navigate, setAssistantOpen } = useDesk();
   const notice = useId();
   const title = item.title || item.docId;
+  if (item.handbook)
+    return (
+      <div className="aqEvidence">
+        <button
+          className="aqSource"
+          aria-current={active || undefined}
+          onClick={() => {
+            setAssistantOpen(false);
+            navigate("handbook", { section: item.sectionId });
+          }}
+          title="Show this handbook section"
+        >
+          <span>
+            <b>{number}</b> {[item.title, item.heading, item.term].filter(Boolean).join(" · ")} <ArrowUpRight />
+          </span>
+          <small>Handbook citation</small>
+        <span className="aqQuote">{item.quote.replace(/\*\*/g, "").replace(/\|/g, " ").replace(/\s+/g, " ").trim()}</span>
+      </button>
+    </div>
+  );
   if (item.attachmentId)
     return (
       <details className="aqSource">
@@ -276,7 +304,7 @@ function Turn({ turn, latest, go, doc }) {
     <div className="aqTurn">
       <small>
         {scopes[scope][0]}
-        {scope !== "portfolio" && ` · ${title}`}
+        {scope !== "portfolio" && scope !== "handbook" && ` · ${title}`}
       </small>
       <p className="aqQuestion">{question}</p>
       <div className="row aqByline">
@@ -303,11 +331,14 @@ function Turn({ turn, latest, go, doc }) {
               <MessageSquare /> Draft internal comment
             </button>
           )}
-          {scope !== "portfolio" && (
+          {scope !== "portfolio" && scope !== "handbook" && (
             <button onClick={() => go("approvals", { id: docId, tab: "approvals" })}>
               <CheckCheck /> View approvals
             </button>
           )}
+          <button onClick={() => go("handbook")}>
+            <BookMarked /> Open handbook
+          </button>
           <button onClick={() => go("playbooks")}>
             <BookOpen /> Browse playbooks
           </button>
@@ -339,7 +370,7 @@ function ContextPicker({
           </button>
         ))}
       </div>
-      {needContract && (
+      {needContract && target.scope !== "handbook" && (
         <select
           aria-label="Contract"
           value={contracts.some((item) => item.id === chosenId) ? chosenId : ""}
@@ -360,6 +391,10 @@ function ContextPicker({
         {scope === "portfolio" ? (
           <>
             <Files size={15} /> Workspace portfolio
+          </>
+        ) : scope === "handbook" ? (
+          <>
+            <BookMarked size={15} /> Quill platform handbook
           </>
         ) : doc ? (
           <>
@@ -501,14 +536,14 @@ function Conversation({ panel }) {
 
   const initial = assistantTransfer?.target?.scope
     ? assistantTransfer.target.scope
-    : last?.scope === "portfolio" || (matterId && sameDoc)
+    : last?.scope === "portfolio" || last?.scope === "handbook" || (matterId && sameDoc)
       ? last.scope
       : range
         ? "clause"
         : matterId
           ? "document"
           : "portfolio";
-  const target = picked || context(initial, sameDoc ? last : null);
+  const target = picked || context(initial, sameDoc || last?.scope === "handbook" ? last : null);
   const project = useResource(
     asked && target.scope === "attachment" && modal?.type !== "project"
       ? `/api/project?id=${encodeURIComponent(asked.id)}`
@@ -522,8 +557,8 @@ function Conversation({ panel }) {
     ai.data &&
     !busy &&
     question.trim() &&
-    askId &&
-    (target.scope === "portfolio" || asked) &&
+    (target.scope === "handbook" || askId) &&
+    (target.scope === "portfolio" || target.scope === "handbook" || asked) &&
     (target.scope !== "attachment" ||
       project.data?.attachments?.some((file) => file.id === target.attachmentId)) &&
     (target.scope !== "clause" ||
@@ -626,7 +661,9 @@ function Conversation({ panel }) {
       const next = await post("/api/assistant", {
         type: "ask",
         threadId: thread?.id,
-        docId: target.scope === "portfolio" ? askId : asked.id,
+        ...(target.scope !== "handbook" && {
+          docId: target.scope === "portfolio" ? askId : asked.id,
+        }),
         ...target,
         question: question.trim(),
       });
@@ -812,6 +849,9 @@ function Conversation({ panel }) {
             toggle={() => setMenu(menu === "mode" ? "" : "mode")}
           />
           <small>Verify answers against the source text.</small>
+          <button onClick={() => go("handbook")}>
+            Handbook <ArrowUpRight />
+          </button>
           <button onClick={() => go("portfolio", { tab: "copilot" })}>
             Deal Desk Copilot <ArrowUpRight />
           </button>

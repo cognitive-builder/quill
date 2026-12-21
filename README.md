@@ -44,7 +44,7 @@ Quill helps legal and commercial teams inspect a draft, apply playbook-driven pr
 
 ## Workflow
 
-The browser opens **Home**. The daily brief, upcoming notices, approvals, recent contracts and returned drafts link to the underlying work. **Dashboard** is a separate portfolio view with drill-downs; **My Work** is the task queue. Use `Ctrl`/`⌘` + `K` to find contracts. The main navigation is a set of bookmarkable pages: reload and browser Back/Forward preserve the page and URL filters. Existing `/?id=…` review links and `/word.html` still open the editor directly. In Review Desk, expand the compact navigation to switch workspaces.
+The browser opens **Home**. The daily brief, upcoming notices, approvals, recent contracts and returned drafts link to the underlying work. **Dashboard** is a separate portfolio view with drill-downs; **My Work** is the task queue. **Handbook** opens the platform handbook in the workspace. Use `Ctrl`/`⌘` + `K` to find contracts. The main navigation is a set of bookmarkable pages: reload and browser Back/Forward preserve the page and URL filters. Existing `/?id=…` review links and `/word.html` still open the editor directly. In Review Desk, expand the compact navigation to switch workspaces.
 
 1. **Inspect** — Open the sample, import a DOCX, or open a PDF or PNG/JPEG. PDF and image intake shows an extraction preview; confirm the text before it becomes the matter. Select paragraphs or outline entries; review proposals and tracked markup.
 2. **Decide** — Verify rule evidence, then track, accept, reject, or dismiss. Use a second browser seat via **Share** to exercise multi-reviewer flow on the same local server.
@@ -81,7 +81,7 @@ QUILL_DATA="$(mktemp -d)" QUILL_DEMO=1 PORT=4180 node server.js
 
 ### Ask Quill
 
-Open **Ask Quill** from the sidebar for the full conversation, or from the top bar / Review Desk for the assistant panel. Scope a question to a document, a clause or selection, the portfolio, or a linked project attachment. Open a citation to inspect its wording. Actions require an explicit click; asking a question does not edit a contract. History stores up to 20 conversations of 20 turns per protected account, including questions, answers and quoted sources. The unprotected demo has one shared history. Delete a conversation from history to remove it.
+Open **Ask Quill** from the sidebar for the full conversation, or from the top bar / Review Desk for the assistant panel. Scope a question to a document, a clause or selection, the portfolio, a linked project attachment, or the platform handbook. Open a citation to inspect its wording. A handbook question quotes the matching handbook section. If the handbook does not cover the question, Ask Quill says so. Handbook reading and handbook citations work with `QUILL_AI_KEY` unset. Actions require an explicit click; asking a question does not edit a contract. History stores up to 20 conversations of 20 turns per protected account, including questions, answers and quoted sources. The unprotected demo has one shared history. Delete a conversation from history to remove it.
 
 For a single automatic-renewal question, select **Auto-renewal** or **No auto-renewal** to inspect the exact accepted provisions in each group. Missing, conditional or contradictory terms are listed separately for review. Counts cover all accessible contracts scanned; up to 100 links per group are shown. Open a source to see the highlighted quotation and any pending change separately. Pending wording isn't answer evidence. A saved answer keeps its original quote and revision; ask again if the source has changed.
 
@@ -183,7 +183,7 @@ Verified on Linux for two-browser collaboration, scoped rules, conflict and role
 
 ## Documentation
 
-- [docs/quill-platform-handbook.md](docs/quill-platform-handbook.md) — glossary, step-by-step capabilities, and demo-portfolio walkthroughs
+- [docs/quill-platform-handbook.md](docs/quill-platform-handbook.md) — glossary, step-by-step capabilities, and demo-portfolio walkthroughs. The same handbook is in the web app under **Handbook**.
 - [docs/architecture/README.md](docs/architecture/README.md) — 6-layer AI-native CLM reference architecture, unified domain model, implementation plan, and ADRs
 - [docs/WORD.md](docs/WORD.md) — Word add-in runbook
 - [docs/ACCESS.md](docs/ACCESS.md) — Local workspace access, roles, encryption, retention
