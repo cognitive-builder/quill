@@ -8,6 +8,7 @@ import { once } from "node:events";
 import {
   canTransition,
   checkActivationGate,
+  currentlyWithLabel,
   normalizeLifecycle,
   transitionLifecycle,
 } from "../src/domain/lifecycle.js";
@@ -32,20 +33,21 @@ function cleanDoc(extra = {}) {
 test("Contract FSM enforces valid transitions, reversible actions, and ballInCourt", () => {
   assert.equal(canTransition("draft", "internal_review"), true);
   assert.equal(canTransition("draft", "active"), false);
+  assert.equal(canTransition("signature", "active"), true);
 
   let doc = cleanDoc();
   doc.lifecycle = normalizeLifecycle(doc);
   assert.equal(doc.lifecycle.state, "draft");
   assert.equal(doc.lifecycle.ballInCourt, "internal");
+  assert.equal(currentlyWithLabel(doc.lifecycle.ballInCourt, doc.lifecycle.state), "Internal");
 
   doc.lifecycle = transitionLifecycle(doc, { to: "internal_review", actor: "Alex" });
   assert.equal(doc.lifecycle.state, "internal_review");
 
   doc.lifecycle = transitionLifecycle(doc, { to: "approval", actor: "Alex" });
   assert.equal(doc.lifecycle.state, "approval");
-  assert.equal(doc.lifecycle.ballInCourt, "approvers");
+  assert.equal(doc.lifecycle.ballInCourt, "internal");
 
-  // Reversible action: cancel_approval moves approval -> internal_review cleanly
   doc.lifecycle = transitionLifecycle(doc, {
     reversibleAction: "cancel_approval",
     actor: "Alex",
@@ -54,40 +56,73 @@ test("Contract FSM enforces valid transitions, reversible actions, and ballInCou
   assert.equal(doc.lifecycle.state, "internal_review");
   assert.equal(doc.lifecycle.history.at(-1).reversibleAction, "cancel_approval");
 
-  // Back to approval -> cannot move to signature while approvals remain open
   doc.lifecycle = transitionLifecycle(doc, { to: "approval", actor: "Alex" });
   assert.throws(
     () =>
       transitionLifecycle(doc, {
-        to: "signature",
+        to: "counterparty_review",
+        approvals: [{ id: "a1", status: "pending" }],
+      }),
+    /required approval/,
+  );
+  assert.throws(
+    () =>
+      transitionLifecycle(doc, {
+        to: "ready_for_signature",
         approvals: [{ id: "a1", status: "pending" }],
       }),
     /required approval/,
   );
 
-  // Move to signature -> revoke_signature -> back to internal_review -> redraft -> draft
-  doc.lifecycle = transitionLifecycle(doc, { to: "signature", approvals: [{ id: "a1", status: "approved" }] });
-  assert.equal(doc.lifecycle.ballInCourt, "signatories");
+  doc.lifecycle = transitionLifecycle(doc, { to: "counterparty_review", approvals: [{ id: "a1", status: "approved" }] });
+  assert.equal(doc.lifecycle.ballInCourt, "external");
+  assert.equal(currentlyWithLabel(doc.lifecycle.ballInCourt, doc.lifecycle.state), "External");
+
+  doc.lifecycle = transitionLifecycle(doc, {
+    to: "ready_for_signature",
+    approvals: [{ id: "a1", status: "approved" }],
+  });
+  doc.lifecycle = transitionLifecycle(doc, { to: "out_for_signature", approvals: [{ id: "a1", status: "approved" }] });
+  assert.equal(doc.lifecycle.ballInCourt, "external");
   doc.lifecycle = transitionLifecycle(doc, { reversibleAction: "revoke_signature", actor: "Alex" });
-  assert.equal(doc.lifecycle.state, "internal_review");
+  assert.equal(doc.lifecycle.state, "ready_for_signature");
   doc.lifecycle = transitionLifecycle(doc, { reversibleAction: "redraft", actor: "Alex" });
   assert.equal(doc.lifecycle.state, "draft");
 });
 
-test("Activate Contract gate blocks on hygiene placeholders unless owner provides explicit override reason", () => {
+test("legacy signature records load as Signed and keep Agents as a ball-in-court value", () => {
+  const legacy = cleanDoc({
+    lifecycle: { state: "signature", ballInCourt: "signatories", history: [] },
+  });
+  const normalized = normalizeLifecycle(legacy);
+  assert.equal(normalized.state, "signed");
+  assert.equal(normalized.ballInCourt, "external");
+
+  const agents = cleanDoc({
+    lifecycle: { state: "internal_review", ballInCourt: "agents", history: [] },
+  });
+  assert.equal(normalizeLifecycle(agents).ballInCourt, "agents");
+  assert.equal(currentlyWithLabel("agents", "internal_review"), "Agents");
+});
+
+test("Activate Contract requires Signed state and explicit confirmation", () => {
   const dirty = cleanDoc({
     clauses: [
       { id: "p1", kind: "p", text: "Term is [Agreement Term] and audit date is TBD." },
     ],
   });
-  dirty.lifecycle = { ...normalizeLifecycle(dirty), state: "signature" };
+  dirty.lifecycle = { ...normalizeLifecycle(dirty), state: "signed" };
   const gate = checkActivationGate(dirty, { verifiedMetadata: true });
   assert.equal(gate.canActivate, false);
   assert.ok(gate.blockers.some((b) => /hygiene/i.test(b)));
 
-  assert.throws(() => transitionLifecycle(dirty, { to: "active", role: "reviewer" }), /Activate Contract blocked/);
+  assert.throws(() => transitionLifecycle(dirty, { to: "active", role: "reviewer" }), /confirmation/);
   assert.throws(
-    () => transitionLifecycle(dirty, { to: "active", role: "owner", overrideGate: true, reason: "" }),
+    () => transitionLifecycle(dirty, { to: "active", role: "reviewer", confirmActivate: true }),
+    /Activate Contract blocked/,
+  );
+  assert.throws(
+    () => transitionLifecycle(dirty, { to: "active", role: "owner", overrideGate: true, confirmActivate: true, reason: "" }),
     /audit reason/,
   );
 
@@ -95,6 +130,7 @@ test("Activate Contract gate blocks on hygiene placeholders unless owner provide
     to: "active",
     role: "owner",
     overrideGate: true,
+    confirmActivate: true,
     reason: "Signed PDF executed off-system; placeholders resolved in wet-ink annex.",
   });
   assert.equal(overridden.state, "active");
@@ -134,6 +170,7 @@ test("HTTP /api/lifecycle persists metadata and transitions and starts durable a
   });
   assert.equal(r.status, 200);
   assert.equal(r.data.lifecycle.state, "internal_review");
+  assert.equal(r.data.lifecycle.ballInCourt, "internal");
 
   r = await post("lifecycle?id=sample", { to: "approval" });
   assert.equal(r.status, 200);

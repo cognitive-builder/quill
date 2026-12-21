@@ -1,4 +1,4 @@
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import {
   ArrowRight,
   Bell,
@@ -16,7 +16,7 @@ import Assignment from "./assignment.jsx";
 import { accountLabel } from "./insights-data.js";
 import { locationFor, taskRoute } from "./navigation.js";
 import { managesMatter, mayDecide } from "../domain/assignments.js";
-import { STATE_LABELS } from "../domain/lifecycle.js";
+import { HAPPY_PATH_STATES, STATE_LABELS, currentlyWithLabel } from "../domain/lifecycle.js";
 import { resolveEffectivePolicy } from "../domain/vendors.js";
 import "./workflow-pages.css";
 
@@ -311,9 +311,11 @@ function Matter({ id, revision, tab }) {
         navigate(...taskRoute("approval", id, result.stepId));
       }
       toast(message);
+      return true;
     } catch (e) {
       toast(e.message);
       setError(e.message);
+      return false;
     } finally {
       setBusy(false);
     }
@@ -496,14 +498,69 @@ function Decision({ step, canEdit, busy, run, accounts, ownerUsername }) {
   );
 }
 
-const stages = ["draft", "internal_review", "approval", "signature", "active"];
+const stages = HAPPY_PATH_STATES;
 const nextStage = {
   draft: ["internal_review", "Start internal review"],
   internal_review: ["approval", "Start approval"],
-  counterparty_review: ["approval", "Start approval"],
-  approval: ["signature", "Move to signature stage"],
-  signature: ["active", "Activate contract"],
+  approval: ["counterparty_review", "Send to counterparty"],
+  counterparty_review: ["ready_for_signature", "Mark ready for signature"],
+  ready_for_signature: ["out_for_signature", "Mark out for signature"],
+  out_for_signature: ["signed", "Record as signed"],
+  signed: ["active", "Activate Contract"],
 };
+const secondaryStage = {
+  internal_review: ["counterparty_review", "Send to counterparty"],
+  approval: ["ready_for_signature", "Mark ready for signature"],
+  counterparty_review: ["internal_review", "Return to internal review"],
+};
+
+function ActivateContractDialog({ gate, approvalsOpen, busy, blocked, onClose, onConfirm }) {
+  const ref = useRef(null);
+  useEffect(() => {
+    const dlg = ref.current;
+    dlg.showModal();
+    return () => dlg.close();
+  }, []);
+  return (
+    <dialog
+      ref={ref}
+      className="activateDialog"
+      aria-labelledby="activate-contract-title"
+      onCancel={onClose}
+      onClick={(e) => {
+        if (e.target === ref.current) onClose();
+      }}
+    >
+      <div className="dialogBody">
+        <div className="line modalTitle">
+          <h2 id="activate-contract-title">Activate Contract</h2>
+        </div>
+        <p>
+          Confirm that this signed matter should become Active. Quill will record the activation,
+          extract obligations from the accepted terms, and start any renewal watch. This does not
+          send a signature request.
+        </p>
+        <ul>
+          <li>Metadata verified: {gate.verifiedMetadata ? "Yes" : "No"}</li>
+          <li>Hygiene passed: {gate.hygienePassed ? "Yes" : "No"}</li>
+          <li>Approvals complete: {gate.approvalsComplete && !approvalsOpen ? "Yes" : "No"}</li>
+          <li>Consistency clean: {gate.consistencyClean ? "Yes" : "No"}</li>
+        </ul>
+        {gate.blockers.map((blocker) => (
+          <p key={blocker} className="wpError">{blocker}</p>
+        ))}
+        <div className="wpActions">
+          <button type="button" className="primary" disabled={busy || blocked} onClick={onConfirm}>
+            Confirm activation
+          </button>
+          <button type="button" className="outline" disabled={busy} onClick={onClose}>
+            Keep signed
+          </button>
+        </div>
+      </div>
+    </dialog>
+  );
+}
 
 function Lifecycle({ id, data, approvalsOpen, canEdit, busy, run }) {
   const { navigate } = useDesk();
@@ -517,10 +574,15 @@ function Lifecycle({ id, data, approvalsOpen, canEdit, busy, run }) {
   const [tags, setTags] = useState((data.tags || []).join(", "));
   const { lifecycle, gate } = data;
   const { state } = lifecycle;
-  const current = stages.indexOf(state === "counterparty_review" ? "internal_review" : state);
+  const current = stages.indexOf(state);
   const [to, label] = nextStage[state] || [];
+  const [altTo, altLabel] = secondaryStage[state] || [];
+  const withWhom = currentlyWithLabel(lifecycle.ballInCourt, state);
+  const [confirming, setConfirming] = useState(false);
   const blocked =
-    (to === "active" && !gate.canActivate) || (["active", "signature"].includes(to) && approvalsOpen);
+    (to === "active" && !gate.canActivate)
+    || (["ready_for_signature", "out_for_signature", "signed"].includes(to) && (approvalsOpen || !gate.approvalsComplete))
+    || (state === "approval" && to === "counterparty_review" && (approvalsOpen || !gate.approvalsComplete));
   const disabled = busy || !canEdit;
   function save(e) {
     e.preventDefault();
@@ -543,9 +605,13 @@ function Lifecycle({ id, data, approvalsOpen, canEdit, busy, run }) {
       <div className="clmCard">
         <div className="clmCardHead">
           <h2>{STATE_LABELS[state]}</h2>
+          {withWhom && (
+            <span className={`clmPill ${lifecycle.ballInCourt === "external" ? "warning" : lifecycle.ballInCourt === "agents" ? "ok" : "info"}`}>
+              Currently with {withWhom}
+            </span>
+          )}
           <span className="clmSub">
-            Next action: {words(lifecycle.ballInCourt)}
-            {lifecycle.slaDueAt && ` · Due ${shortTime(lifecycle.slaDueAt)}`}
+            {lifecycle.slaDueAt ? `Due ${shortTime(lifecycle.slaDueAt)}` : "No open turnaround clock"}
           </span>
         </div>
         {current >= 0 && (
@@ -557,16 +623,21 @@ function Lifecycle({ id, data, approvalsOpen, canEdit, busy, run }) {
                 aria-current={i === current ? "step" : undefined}
               >
                 <span className="stepDot">{i < current ? "✓" : i + 1}</span>
-                {i === current ? STATE_LABELS[state] : STATE_LABELS[stage]}
+                {STATE_LABELS[stage]}
               </div>
             ))}
           </div>
         )}
-        {["approval", "signature"].includes(state) && (
-          <p className="clmSub">Signature is a tracking stage only. Signing takes place outside Quill.</p>
+        {["cancelled", "terminated", "expired"].includes(state) && (
+          <p className="clmSub">This matter is in a terminal state: {STATE_LABELS[state]}.</p>
+        )}
+        {["ready_for_signature", "out_for_signature", "signed"].includes(state) && (
+          <p className="clmSub">
+            Signature is a tracking stage only. Signing takes place outside Quill. Quill does not send a signature request.
+          </p>
         )}
         <div className="wpActions">
-          {canEdit && to && (
+          {canEdit && to && to !== "active" && (
             <button
               type="button"
               className="primary"
@@ -576,27 +647,115 @@ function Lifecycle({ id, data, approvalsOpen, canEdit, busy, run }) {
               {label} <ArrowRight />
             </button>
           )}
-          {canEdit && ["approval", "signature"].includes(state) && (
+          {canEdit && to === "active" && (
+            <button
+              type="button"
+              className="primary"
+              disabled={busy || blocked}
+              onClick={() => setConfirming(true)}
+            >
+              Activate Contract <ArrowRight />
+            </button>
+          )}
+          {canEdit && altTo && (
+            <button
+              type="button"
+              className="outline"
+              disabled={busy || ((altTo === "ready_for_signature" || (state === "approval" && altTo === "counterparty_review")) && (approvalsOpen || !gate.approvalsComplete))}
+              onClick={() => run("lifecycle", { to: altTo }, `Moved to ${STATE_LABELS[altTo]}`)}
+            >
+              {altLabel}
+            </button>
+          )}
+          {canEdit && state === "approval" && (
             <button
               type="button"
               className="outline"
               disabled={busy}
-              onClick={() =>
-                run(
-                  "lifecycle",
-                  { reversibleAction: state === "approval" ? "cancel_approval" : "revoke_signature" },
-                  "Returned to internal review",
-                )
-              }
+              onClick={() => run("lifecycle", { reversibleAction: "cancel_approval" }, "Approval cancelled")}
             >
-              <RotateCcw /> {state === "approval" ? "Cancel approval" : "Return to internal review"}
+              <RotateCcw /> Cancel approval
             </button>
+          )}
+          {canEdit && ["out_for_signature", "signed"].includes(state) && (
+            <button
+              type="button"
+              className="outline"
+              disabled={busy}
+              onClick={() => run("lifecycle", { reversibleAction: "revoke_signature" }, "Signature state revoked")}
+            >
+              <RotateCcw /> Revoke signature state
+            </button>
+          )}
+          {canEdit && ["internal_review", "approval", "counterparty_review", "ready_for_signature"].includes(state) && (
+            <button
+              type="button"
+              className="outline"
+              disabled={busy}
+              onClick={() => run("lifecycle", { reversibleAction: "redraft" }, "Returned to draft")}
+            >
+              <RotateCcw /> Redraft
+            </button>
+          )}
+          {canEdit && !["signed", "active", "cancelled", "terminated", "expired"].includes(state) && (
+            <button
+              type="button"
+              className="outline"
+              disabled={busy}
+              onClick={() => run("lifecycle", { to: "cancelled" }, "Contract cancelled")}
+            >
+              Cancel contract
+            </button>
+          )}
+          {canEdit && state === "cancelled" && (
+            <button
+              type="button"
+              className="outline"
+              disabled={busy}
+              onClick={() => run("lifecycle", { reversibleAction: "restore_draft" }, "Restored to draft")}
+            >
+              Restore to draft
+            </button>
+          )}
+          {canEdit && state === "active" && (
+            <>
+              <button
+                type="button"
+                className="outline"
+                disabled={busy}
+                onClick={() => run("lifecycle", { to: "terminated" }, "Contract terminated")}
+              >
+                Terminate
+              </button>
+              <button
+                type="button"
+                className="outline"
+                disabled={busy}
+                onClick={() => run("lifecycle", { to: "expired" }, "Contract expired")}
+              >
+                Mark expired
+              </button>
+            </>
           )}
           <button type="button" onClick={() => navigate("approvals", { id, tab: "approvals" })}>
             View decisions <ArrowRight />
           </button>
         </div>
       </div>
+      {confirming && (
+        <ActivateContractDialog
+          gate={gate}
+          approvalsOpen={approvalsOpen}
+          busy={busy}
+          blocked={blocked}
+          onClose={() => setConfirming(false)}
+          onConfirm={async () => {
+            if (await run("lifecycle", { to: "active", confirmActivate: true }, "Contract activated")) {
+              setConfirming(false);
+            }
+          }}
+        />
+      )}
       {!units.data || !vendors.data ? (
         <LoadState source={!units.data ? units : vendors} />
       ) : (

@@ -38,6 +38,7 @@ import Assistant from "./assistant.jsx";
 import Review from "./panel.jsx";
 import { FirstPassTrace } from "./first-pass.jsx";
 import Dialogs from "./dialogs.jsx";
+import { STATE_LABELS, currentlyWithLabel, normalizeLifecycle } from "../domain/lifecycle.js";
 import RepositorySearchDialog from "./repository-search.jsx";
 import { readDocx } from "../domain/docx.js";
 import { starterMsa } from "../domain/playbook.js";
@@ -797,6 +798,26 @@ function Header() {
           <CircleHelp /> Quick guide
         </button>
       </Menu>
+      {(() => {
+        const lifecycle = normalizeLifecycle(doc);
+        const withWhom = currentlyWithLabel(lifecycle.ballInCourt, lifecycle.state);
+        return (
+          <div className="matterLifecycle" aria-label="Contract lifecycle">
+            <button
+              type="button"
+              className="clmPill info lifecyclePill"
+              onClick={() => navigate("approvals", { id: doc.id, tab: "lifecycle" })}
+            >
+              {STATE_LABELS[lifecycle.state] || "Draft"}
+            </button>
+            {withWhom && (
+              <span className={`clmPill ${lifecycle.ballInCourt === "external" ? "warning" : lifecycle.ballInCourt === "agents" ? "ok" : "neutral"}`}>
+                Currently with {withWhom}
+              </span>
+            )}
+          </div>
+        );
+      })()}
       <Icon
         icon={PanelLeft}
         className="wsMenuBtn"

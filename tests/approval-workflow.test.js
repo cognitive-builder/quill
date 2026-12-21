@@ -60,7 +60,7 @@ async function openMatter(t, vendorId = "vnd-vanguard-learning", contractValueUs
 
 test("HTTP signature and activation recheck current terms, including metadata in the transition itself", async (t) => {
   const { request, decide, mint } = await openMatter(t);
-  await request("lifecycle", { to: "signature" }, 409); // never explicitly evaluated
+  await request("lifecycle", { to: "ready_for_signature" }, 409); // never explicitly evaluated
   const { approvals: [finance] } = await request("approvals", { type: "evaluate" });
   const token = await mint(finance.id);
   await request("action", {
@@ -70,11 +70,11 @@ test("HTTP signature and activation recheck current terms, including metadata in
   assert.equal(first.workflow.result.outcome, "all_approved");
   await request("approvals/email", { token, decision: "revision_requested" }, 409);
   const dealVariables = { contractValueUsd: 3_000_000 };
-  await request("lifecycle", { to: "signature", dealVariables }, 409);
+  await request("lifecycle", { to: "ready_for_signature", dealVariables }, 409);
   assert.equal((await request("lifecycle")).dealVariables.contractValueUsd, 1_500_000);
   const changed = await request("lifecycle", { dealVariables });
   assert.equal(changed.gate.approvalsComplete, false);
-  await request("lifecycle", { to: "signature" }, 409);
+  await request("lifecycle", { to: "ready_for_signature" }, 409);
   const second = await request("approvals", { type: "evaluate" });
   assert.equal(second.approvals[1].previousStatus, "approved");
   assert.notEqual(second.approvals[0].id, finance.id);
@@ -83,21 +83,26 @@ test("HTTP signature and activation recheck current terms, including metadata in
   assert.equal(second.workflow.result, null);
   assert.equal(second.workflow.timers[0].fireAt, second.approvals[0].slaDueAt);
   await decide(second.approvals[0].id);
-  await request("lifecycle", { to: "signature" });
-  const blocked = await request("lifecycle", { to: "active", dealVariables: { termMonths: 36 } }, 409);
+  await request("lifecycle", { to: "ready_for_signature" });
+  await request("lifecycle", { to: "out_for_signature" });
+  await request("lifecycle", { to: "signed" });
+  const blocked = await request("lifecycle", { to: "active", confirmActivate: true, dealVariables: { termMonths: 36 } }, 409);
   assert.match(blocked.error, /approval step/);
   await request("lifecycle", {
-    to: "active", dealVariables: { termMonths: 36 }, overrideGate: true, reason: "Signed PDF on file",
+    to: "active", confirmActivate: true, dealVariables: { termMonths: 36 }, overrideGate: true, reason: "Signed PDF on file",
   }, 409);
-  assert.equal((await request("lifecycle", { to: "active" })).lifecycle.state, "active");
+  await request("lifecycle", { to: "active" }, 409);
+  assert.equal((await request("lifecycle", { to: "active", confirmActivate: true })).lifecycle.state, "active");
 });
 
 test("manual transitions remain available when no approval is required", async (t) => {
   const { request } = await openMatter(t, "vnd-vanguard-learning", 25_000);
   assert.deepEqual((await request("approvals")).approvals, []);
-  await request("lifecycle", { to: "signature" });
-  await request("lifecycle", { to: "active", dealVariables: { contractValueUsd: 2_000_000 } }, 409);
-  await request("lifecycle", { to: "active" });
+  await request("lifecycle", { to: "ready_for_signature" });
+  await request("lifecycle", { to: "out_for_signature" });
+  await request("lifecycle", { to: "signed" });
+  await request("lifecycle", { to: "active", confirmActivate: true, dealVariables: { contractValueUsd: 2_000_000 } }, 409);
+  await request("lifecycle", { to: "active", confirmActivate: true });
 });
 
 test("withdrawing proposed wording cannot revive an earlier request or email link", async (t) => {
@@ -164,7 +169,7 @@ for (const channel of ["web", "email_link"]) {
     assert.equal(workflow.result, null);
     const replay = createWorkflowRuntime({ kind: "local", folder });
     assert.deepEqual(replay.getWorkflow(workflow.workflowId), workflow);
-    await request("lifecycle", { to: "signature" }, 409);
+    await request("lifecycle", { to: "ready_for_signature" }, 409);
     await request("lifecycle", { reversibleAction: "cancel_approval" });
     await request("lifecycle", { to: "approval", dealVariables: { liabilityCapMonths: 18 } });
     const fresh = await request("approvals", { type: "evaluate" });
@@ -177,7 +182,7 @@ for (const channel of ["web", "email_link"]) {
     assert.equal(approved.workflow.result.outcome, "all_approved");
     assert.equal(events.at(-1).remainingOpen, 0);
     assert.ok((await request("v1/provenance")).verification.valid);
-    await request("lifecycle", { to: "signature" });
+    await request("lifecycle", { to: "ready_for_signature" });
   });
 }
 
@@ -188,7 +193,7 @@ test("a later approval cannot clear another reviewer's revision; resolving it re
   await decide(first.id, "revision_requested");
   for (const step of others) await decide(step.id);
   assert.equal((await request("approvals")).workflow.state.remainingOpen, 1);
-  await request("lifecycle", { to: "signature" }, 409);
+  await request("lifecycle", { to: "ready_for_signature" }, 409);
   // An approve click from an older tab must not clear an intervening refusal.
   await decide(first.id, "approved", 409);
   const resolution = { type: "decide", stepId: first.id, decision: "approved", resolveRevision: true };

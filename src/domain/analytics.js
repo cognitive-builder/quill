@@ -41,9 +41,10 @@ function percent(count, total) {
 
 function completedCycle(doc, nowMs, targetBusinessDays) {
   const history = doc?.lifecycle?.history || [];
-  const end = history.findLast((h) => ["signature", "executed", "active"].includes(h.to));
+  const completionStates = ["ready_for_signature", "out_for_signature", "signed", "signature", "executed", "active"];
+  const end = history.findLast((h) => completionStates.includes(h.to));
   // An edit isn't a completion, and a revoked signature is still in review.
-  if (!end || (end.to === "signature" && end !== history.at(-1))) return null;
+  if (!end || (completionStates.includes(end.to) && end.to !== "active" && end.to !== "executed" && end !== history.at(-1))) return null;
   const startIso = history[0] !== end ? history[0].at : doc.createdAt || doc.versions?.[0]?.createdAt;
   const startMs = Date.parse(startIso);
   const endMs = Date.parse(end.at);

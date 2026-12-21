@@ -4,7 +4,8 @@ import { taskRoute } from "./navigation.js";
 // Shared by the dashboard and repository: a drill-down always uses the same
 // contract predicate as its count, including records without a BU or value.
 export const stages = [
-  "draft", "internal_review", "counterparty_review", "approval", "signature", "active",
+  "draft", "internal_review", "approval", "counterparty_review",
+  "ready_for_signature", "out_for_signature", "signed", "active",
   "cancelled", "terminated", "expired",
 ];
 export const bands = [
@@ -162,6 +163,9 @@ const assignmentActions = {
   internal_review: "Complete internal review",
   counterparty_review: "Follow up with counterparty",
   approval: "Check approval status",
+  ready_for_signature: "Prepare the signature packet",
+  out_for_signature: "Follow up on signatures",
+  signed: "Activate the signed contract",
   signature: "Follow up on signatures",
   executed: "Prepare for activation",
 };
