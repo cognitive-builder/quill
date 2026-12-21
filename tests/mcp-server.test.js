@@ -79,7 +79,7 @@ test("Layer 6 Webhooks: HMAC-SHA256 signing, replay tolerance, and SSRF metadata
   assert.ok(signWebhookPayload("{}", sub.secret, 100).signature.startsWith("sha256="));
 });
 
-test("Layer 6 MCP Server: Streamable HTTP (/mcp) JSON-RPC 2.0 protocol + all 7 tools", async () => {
+test("Layer 6 MCP Server: Streamable HTTP (/mcp) JSON-RPC 2.0 protocol + all workspace tools", async () => {
   const folder = fs.mkdtempSync(path.join(os.tmpdir(), "quill-mcp-http-"));
   const serve = createHandler({ folder });
   const server = http.createServer(serve);
@@ -100,12 +100,15 @@ test("Layer 6 MCP Server: Streamable HTTP (/mcp) JSON-RPC 2.0 protocol + all 7 t
 
     const list = await rpc("tools/list", {}, 2);
     const names = list.result.tools.map((t) => t.name);
-    assert.equal(names.length, 7);
+    assert.equal(names.length, 10);
     for (const expected of [
       "quill_check_consistency",
       "quill_check_hygiene",
       "quill_evaluate_playbook",
+      "quill_review",
       "quill_brief_qa",
+      "quill_cited_qa",
+      "quill_lifecycle",
       "quill_matrix_extract",
       "quill_prefill_workflow",
       "quill_verify_provenance",
@@ -182,7 +185,7 @@ test("Layer 6 MCP Server: stdio CLI transport responds to initialize & tools/lis
     child.kill();
 
     assert.equal(responses[0].result.serverInfo.name, "quill-clm-mcp");
-    assert.equal(responses[1].result.tools.length, 7);
+    assert.equal(responses[1].result.tools.length, 10);
   } finally {
     fs.rmSync(folder, { recursive: true, force: true });
   }

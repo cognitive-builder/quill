@@ -1544,10 +1544,13 @@ dialog.wide .modalTitle h2 {
   display: inline-flex;
   align-items: center;
   gap: 6px;
+  flex-wrap: wrap;
+  max-width: 100%;
 }
 .clmSub {
   font-size: 12px;
   color: var(--muted);
+  overflow-wrap: anywhere;
 }
 
 /* KPI stat tiles */
@@ -2001,6 +2004,8 @@ dialog.activateDialog .wpActions {
   border-radius: 5px;
   background: #eef2fa;
   color: #344a75;
+  max-width: 100%;
+  overflow-wrap: anywhere;
 }
 
 /* Layer 1/2 Checks tab scorecard visual gauge polish */

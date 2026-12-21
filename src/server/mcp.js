@@ -7,12 +7,17 @@ import { Workspace } from "./access.js";
 import { create } from "./state.js";
 import { checkConsistency } from "../domain/consistency.js";
 import { checkHygiene } from "../domain/hygiene.js";
-import { scoreDocumentRisk } from "../domain/risk.js";
-import { computePlaybookScorecard, resolvePlaybook, starterMsa } from "../domain/playbook.js";
-import { assistBrief } from "../domain/brief.js";
+import { resolvePlaybook, starterMsa } from "../domain/playbook.js";
 import { createMatrix } from "../domain/matrix.js";
 import { createWorkflowSession, seedWorkflows } from "../domain/workflows.js";
 import { appendProvenanceEntry, createProvenanceLedger, verifyProvenanceChain } from "../domain/provenance.js";
+import { loadHandbook } from "./handbook.js";
+import {
+  answerCitedQuestion,
+  lifecycleSnapshot,
+  playbookSnapshot,
+  reviewSnapshot,
+} from "./platform.js";
 
 export const MCP_PROTOCOL_VERSION = "2025-03-26";
 
@@ -42,6 +47,14 @@ export const MCP_TOOLS = [
     },
   },
   {
+    name: "quill_review",
+    description: "Read the current deterministic review findings, verified evidence spans, and scope disclosure for a matter.",
+    inputSchema: {
+      type: "object",
+      properties: { docId: { type: "string", description: "Workspace document ID (default: 'sample')" } },
+    },
+  },
+  {
     name: "quill_brief_qa",
     description: "Answer a question about a contract using Quill's deterministic clause-grounded brief Q&A with verified citations.",
     inputSchema: {
@@ -51,6 +64,27 @@ export const MCP_TOOLS = [
         docId: { type: "string", description: "Workspace document ID (default: 'sample')" },
         question: { type: "string", description: "Legal question about the contract" },
       },
+    },
+  },
+  {
+    name: "quill_cited_qa",
+    description: "Ask a cited question against a matter, the accessible portfolio, or the platform handbook. Answers quote recorded sources only.",
+    inputSchema: {
+      type: "object",
+      required: ["question"],
+      properties: {
+        question: { type: "string", description: "Question about recorded contract or handbook text" },
+        docId: { type: "string", description: "Workspace document ID for document scope (default: 'sample')" },
+        scope: { type: "string", description: "document, portfolio, or handbook" },
+      },
+    },
+  },
+  {
+    name: "quill_lifecycle",
+    description: "Read a matter lifecycle state, Currently with, allowed transitions, and the Activate Contract gate.",
+    inputSchema: {
+      type: "object",
+      properties: { docId: { type: "string", description: "Workspace document ID (default: 'sample')" } },
     },
   },
   {
@@ -86,7 +120,16 @@ export const MCP_TOOLS = [
   },
 ];
 
-export function createMcpServer({ store, getWorkflows, getProvenance, recordProvenance }) {
+export function createMcpServer({
+  store,
+  getWorkflows,
+  getProvenance,
+  recordProvenance,
+  resolvePlaybookFor,
+  loadLifecycleContext,
+  getWorkspacePolicy = () => null,
+  aiEnabled = () => false,
+} = {}) {
   const loadDoc = (docId = "sample") => {
     const id = String(docId || "sample");
     if (!store.has(id)) {
@@ -105,18 +148,42 @@ export function createMcpServer({ store, getWorkflows, getProvenance, recordProv
       result = checkHygiene(doc);
     } else if (name === "quill_evaluate_playbook") {
       const doc = loadDoc(args.docId);
-      const saved = [...store.documents()].flatMap((d) => d.policies || []);
-      const playbook = resolvePlaybook(doc.settings || {}, saved) || starterMsa();
-      const risk = scoreDocumentRisk(doc, { playbook });
-      const scorecard = computePlaybookScorecard(doc, playbook);
-      result = { docId: doc.id, playbookId: playbook.id, risk, scorecard };
-    } else if (name === "quill_brief_qa") {
+      const playbook =
+        (typeof resolvePlaybookFor === "function" ? resolvePlaybookFor(doc) : null) ||
+        resolvePlaybook(doc.settings || {}, []) ||
+        starterMsa();
+      result = playbookSnapshot(
+        doc,
+        playbook,
+        typeof getWorkspacePolicy === "function" ? getWorkspacePolicy() : null,
+      );
+    } else if (name === "quill_review") {
+      const doc = loadDoc(args.docId);
+      const playbook =
+        (typeof resolvePlaybookFor === "function" ? resolvePlaybookFor(doc) : null) ||
+        resolvePlaybook(doc.settings || {}, []) ||
+        starterMsa();
+      result = reviewSnapshot(doc, {
+        playbook,
+        aiEnabled: typeof aiEnabled === "function" ? aiEnabled() : Boolean(aiEnabled),
+      });
+    } else if (name === "quill_brief_qa" || name === "quill_cited_qa") {
       if (!args.question || !String(args.question).trim()) {
         throw Object.assign(new Error("question is required"), { code: -32602 });
       }
+      const scope = name === "quill_brief_qa" ? "document" : args.scope || "document";
+      result = await answerCitedQuestion({
+        store,
+        handbook: loadHandbook(),
+        question: String(args.question),
+        scope,
+        docId: args.docId || "sample",
+        aiEnabled: false,
+      });
+    } else if (name === "quill_lifecycle") {
       const doc = loadDoc(args.docId);
-      const brief = await assistBrief(doc, String(args.question), { enabled: false });
-      result = { answer: brief.message, ...brief };
+      const context = typeof loadLifecycleContext === "function" ? loadLifecycleContext(doc) : {};
+      result = lifecycleSnapshot(doc, context);
     } else if (name === "quill_matrix_extract") {
       const allDocs = [...store.documents()];
       const docs = Array.isArray(args.docIds) && args.docIds.length

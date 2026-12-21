@@ -137,6 +137,8 @@ import {
 } from "../domain/provenance.js";
 import { dispatchWebhookEvent, handleV1Api } from "./api.js";
 import { createMcpServer } from "./mcp.js";
+import { answerCitedQuestion, reviewSnapshot } from "./platform.js";
+import { loadHandbook } from "./handbook.js";
 import {
   applyProjectSettings,
   PROJECT_LIMITS,
@@ -393,6 +395,212 @@ export function createHandler(options) {
       });
     }
   };
+  async function runMatterReview(user, docId, body = {}) {
+    store.authorize(user, "run");
+    check(store.has(docId), "Document not found", 404);
+    const current = store.load(docId);
+    const expectedRevision = body.expectedRevision ?? current.revision;
+    check(
+      expectedRevision === current.revision,
+      "Another reviewer updated this document. Check the changes and retry.",
+      409,
+    );
+    const playbook = playbookFor({ ...current, settings: { ...(current.settings || {}), ...(body.settings || {}) } });
+    const linked = loadLinkedProject(docId);
+    const settings = applyProjectSettings(
+      {
+        ...(current.settings || {}),
+        ...(body.settings || {}),
+        playbook,
+        playbookId: body.settings?.playbookId || current.settings?.playbookId || playbook.id,
+        playbookVersion: playbook.version,
+        workspacePolicy: resolveEffectivePolicy(
+          getWorkspacePolicy(),
+          getBusinessUnits().find((b) => b.id === current.businessUnitId) || null,
+        ),
+      },
+      linked.project,
+      linked.attachments,
+    );
+    const enabled = store.aiEnabled() && Boolean(provider);
+    const traced = await runFirstPassTrace(current, { type: "run", settings, ...(body.ruleId && { ruleId: body.ruleId }) }, {
+      enabled,
+      paceMs: 0,
+      attachments: linked.attachments,
+      playbook,
+      complete: enabled
+        ? (request) => complete(provider, request, { timeoutMs, secrets })
+        : undefined,
+      collectPlaybook: () =>
+        collectPlaybookFindings(current, playbook, settings, {
+          enabled,
+          complete: enabled
+            ? (request) => complete(provider, { ...request, schema: playbookRunSchema }, { timeoutMs, secrets })
+            : undefined,
+        }),
+    });
+    if (enabled) rememberUsage(user, "AI first pass", docId, FIRST_PASS_VERSION);
+    let doc = update(
+      store.load(docId),
+      {
+        type: "run",
+        expectedRevision,
+        settings,
+        aiFindings: traced.aiFindings || [],
+        playbookFindings: traced.playbookFindings || [],
+        firstPassStages: traced.stages || [],
+        ...(body.ruleId && { ruleId: body.ruleId }),
+      },
+      user.name || body.author || "Alex Morgan",
+      user.role,
+    );
+    if (doc.settings) {
+      const project = store.projectForReview(doc.id);
+      doc.settings = stripProjectRuntime(doc.settings);
+      if (project) doc.settings.projectId = project.id;
+      else delete doc.settings.projectId;
+    }
+    if (doc.approvals?.length || ["approval", "ready_for_signature", "out_for_signature", "signed", "signature"].includes(doc.lifecycle?.state)) {
+      await refreshMatterApprovals(doc, evaluateApprovals(doc, approvalInputs(doc)));
+    }
+    const finished = await finishApprovalRouter(doc, {
+      paceMs: 0,
+      stages: traced.stages || [],
+    });
+    doc.firstPassTrace = {
+      stages: finished.stages,
+      completedAt: new Date().toISOString(),
+      aiEnabled: enabled,
+    };
+    doc.scopeDisclosure = buildScopeDisclosure(doc, {
+      aiEnabled: enabled,
+      promptVersion: enabled ? FIRST_PASS_VERSION : null,
+      attachments: linked.attachments,
+    });
+    save(doc);
+    store.log(user, `run · v${doc.revision}`, doc.id);
+    recordFirstPass(doc, user.name || body.author || "Alex Morgan");
+    try {
+      store.writeCollection("memory", replaceMatterDecisions(getMemory(), store.load(doc.id)));
+    } catch {
+      // Keep the recorded review even if memory cannot be rewritten.
+    }
+    return {
+      ...reviewSnapshot(store.load(doc.id), {
+        playbook,
+        aiEnabled: enabled,
+        attachments: linked.attachments,
+      }),
+      promptVersion: enabled ? FIRST_PASS_VERSION : null,
+      ...(traced.aiError ? { aiError: traced.aiError } : {}),
+    };
+  }
+  async function applyMatterLifecycle(user, docId, body = {}) {
+    store.authorize(user, "round");
+    check(store.has(docId), "Document not found", 404);
+    let doc = store.load(docId);
+    check(managesMatter(user, doc.ownerUsername), "Only the matter or workspace owner can update the lifecycle.", 403);
+    if (body.businessUnitId !== undefined) doc = { ...doc, businessUnitId: body.businessUnitId || null };
+    if (body.vendorId !== undefined) doc = { ...doc, vendorId: body.vendorId || null };
+    if (body.tags !== undefined) doc = { ...doc, tags: normalizeMatterTags(body.tags) };
+    if (body.dealVariables && typeof body.dealVariables === "object") {
+      const value = body.dealVariables.contractValueUsd;
+      check(value == null || (Number.isFinite(value) && value > 0 && Number.isSafeInteger(Math.round(value * 100))),
+        "Enter a positive USD amount or clear the override.");
+      if (Object.hasOwn(body.dealVariables, "estimatedCloseDate")) {
+        const closeDate = body.dealVariables.estimatedCloseDate;
+        check(closeDate == null || closeDate === "" || /^\d{4}-\d{2}-\d{2}$/.test(closeDate),
+          "Enter an estimated deal close date as YYYY-MM-DD or clear it.");
+        if (closeDate) {
+          const parsed = new Date(`${closeDate}T00:00:00Z`);
+          check(Number.isFinite(parsed.getTime()) && parsed.toISOString().startsWith(closeDate),
+            "Enter a real calendar date for the estimated deal close.");
+        }
+      }
+      const nextVariables = { ...(doc.dealVariables || {}), ...body.dealVariables };
+      if (nextVariables.estimatedCloseDate === "") nextVariables.estimatedCloseDate = null;
+      doc = { ...doc, dealVariables: nextVariables };
+    }
+    const inputs = approvalInputs(doc);
+    const { businessUnit: bu, vendor } = inputs;
+    check(!body.businessUnitId || bu, "Choose a business unit from the workspace directory.");
+    check(!body.vendorId || inputs.vendorSource === "recorded", "Choose a vendor from the workspace directory.");
+    if (doc.lifecycle?.activationGate) doc.lifecycle.activationGate.verifiedMetadata = inputs.verifiedMetadata;
+    const approvals = evaluateApprovals(doc, inputs);
+    const policy = resolveEffectivePolicy(getWorkspacePolicy(), bu);
+    const linked = loadLinkedProject(docId);
+    if (body.to || body.reversibleAction) {
+      const lifecycle = transitionLifecycle(doc, {
+        to: body.to,
+        reversibleAction: body.reversibleAction,
+        actor: user.name || body.author || "Alex Morgan",
+        role: user.role,
+        reason: body.reason || "",
+        policy,
+        now: inputs.now,
+        approvals,
+        attachments: linked.attachments,
+        verifiedMetadata: inputs.verifiedMetadata,
+        overrideGate: Boolean(body.overrideGate),
+        confirmActivate: Boolean(body.confirmActivate),
+      });
+      doc = { ...doc, lifecycle };
+      if (body.reversibleAction === "cancel_approval" || body.reversibleAction === "revoke_signature") {
+        const workflowRuntime = await resolveRuntime();
+        const wf = approvalWorkflow(workflowRuntime, doc);
+        if (wf?.status === "running") {
+          await workflowRuntime.signalWorkflow(wf.workflowId, body.reversibleAction === "cancel_approval" ? "cancelApproval" : "revokeSignature", {
+            actor: user.name || "reviewer",
+            reason: body.reason || body.reversibleAction,
+          });
+        }
+        setApprovals(doc, approvals.map((s) => s.emailTokenDigest
+          ? { ...s, emailTokenDigest: null, emailTokenUsed: true } : s));
+      } else if (lifecycle.state === "approval" || doc.approvals?.length) {
+        await refreshMatterApprovals(doc, approvals, lifecycle.state === "approval");
+      }
+      recordProvenance({
+        docId: doc.id,
+        eventType: `lifecycle.${lifecycle.state}`,
+        actor: user.name || body.author || "Alex Morgan",
+        outputSummary: `Transitioned to ${lifecycle.state}${body.reversibleAction ? ` (${body.reversibleAction})` : ""}`,
+      });
+      await emitWebhook("review.state_changed", {
+        docId: doc.id,
+        title: doc.title,
+        state: lifecycle.state,
+        ballInCourt: lifecycle.ballInCourt,
+      });
+      if (lifecycle.state === "active") {
+        const { extracted, obligations } = reconcileObligations(doc, getObligations());
+        store.writeCollection("obligations", obligations);
+        const watch = await scheduleRenewalWatch(await resolveRuntime(), doc, extracted);
+        await emitWebhook("contract.activated", {
+          docId: doc.id,
+          title: doc.title,
+          obligationCount: extracted.length,
+          renewalWatchId: watch?.workflowId || null,
+        });
+      }
+    } else if (doc.approvals?.length || ["approval", "ready_for_signature", "out_for_signature", "signed", "signature"].includes(doc.lifecycle?.state)) {
+      await refreshMatterApprovals(doc, approvals);
+    }
+    save(doc);
+    store.log(user, `lifecycle · ${doc.lifecycle?.state || "metadata"}`, doc.id);
+    return {
+      doc: view(doc),
+      lifecycle: normalizeLifecycle(doc, policy),
+      gate: checkActivationGate(doc, {
+        approvals,
+        attachments: linked.attachments,
+        verifiedMetadata: inputs.verifiedMetadata,
+      }),
+      businessUnit: bu,
+      vendor,
+      vendorSource: inputs.vendorSource,
+      policy,
+    };
+  }
   const logDeliveries = (deliveries) => {
     if (deliveries.length) {
       const prev = getWebhookDeliveries();
@@ -419,11 +627,49 @@ export function createHandler(options) {
       }
     });
   };
+  const resolveRuntime = async () => localRuntime || (storage ? storage.workflowRuntime() : null);
+  async function notifyApprovalRequests(doc, previous) {
+    const pending = new Set(previous.filter((s) => s.status === "pending").map((s) => s.id));
+    const added = (doc.approvals || []).filter((s) => s.status === "pending" && !pending.has(s.id) &&
+      (!store.protectedMode || s.assigneeUsername));
+    if (added.length) await emitWebhook("approval.requested", {
+      docId: doc.id, title: doc.title, pendingSteps: added.map((s) => s.approverRole),
+    });
+  }
+  async function refreshMatterApprovals(doc, steps, entering = false) {
+    const previous = doc.approvals || [];
+    const changed = steps.length !== previous.length || steps.some((s, i) =>
+      s.id !== previous[i].id || s.status !== previous[i].status || s.slaDueAt !== previous[i].slaDueAt,
+    );
+    if (entering || changed) doc.approvalWorkflowId = await syncApprovalWorkflow(await resolveRuntime(), doc, steps);
+    setApprovals(doc, steps);
+    await notifyApprovalRequests(doc, previous);
+  }
+  const playbookFor = (doc) => resolvePlaybook(doc.settings || {}, savedPlaybooks(doc.settings));
+  const lifecycleContextFor = (doc) => {
+    const inputs = approvalInputs(doc);
+    const { businessUnit: bu, vendor } = inputs;
+    const policy = resolveEffectivePolicy(getWorkspacePolicy(), bu);
+    const linked = loadLinkedProject(doc.id);
+    return {
+      policy,
+      approvals: evaluateApprovals(doc, inputs),
+      attachments: linked.attachments,
+      verifiedMetadata: inputs.verifiedMetadata,
+      businessUnit: bu,
+      vendor,
+      vendorSource: inputs.vendorSource,
+    };
+  };
   const mcpServer = createMcpServer({
     store,
     getWorkflows,
     getProvenance,
     recordProvenance,
+    resolvePlaybookFor: playbookFor,
+    loadLifecycleContext: lifecycleContextFor,
+    getWorkspacePolicy,
+    aiEnabled: () => store.aiEnabled() && Boolean(provider),
   });
   const provider = resolveProvider(env, options.ai?.provider);
   const rawTimeout = Number(env.QUILL_AI_TIMEOUT_MS);
@@ -757,7 +1003,7 @@ export function createHandler(options) {
         return json(rpcResponse);
       }
       // Layer 6: Versioned /api/v1/* REST API, Obligations, Legal Ops ROI, Provenance & Webhooks
-      if (route.startsWith("/api/v1/")) {
+      if (route === "/api/v1" || route.startsWith("/api/v1/")) {
         const handled = await handleV1Api({
           req,
           res,
@@ -785,6 +1031,28 @@ export function createHandler(options) {
             return logDeliveries(await unlocked(actor, () => sendWebhook(subs, event, data)));
           },
           recordProvenance,
+          resolvePlaybookFor: playbookFor,
+          loadLifecycleContext: lifecycleContextFor,
+          aiEnabled: store.aiEnabled() && Boolean(provider),
+          runReview: ({ docId, body: reviewBody, actor: user }) => runMatterReview(user, docId, reviewBody),
+          applyLifecycle: ({ docId, body: lifeBody, actor: user }) => applyMatterLifecycle(user, docId, lifeBody),
+          answerQuestion: async ({ body: qaBody }) => {
+            const enabled = store.aiEnabled() && Boolean(provider);
+            return answerCitedQuestion({
+              store,
+              handbook: loadHandbook(),
+              question: qaBody.question,
+              scope: qaBody.scope || (qaBody.docId ? "document" : "document"),
+              docId: qaBody.docId || "sample",
+              aiEnabled: enabled,
+              provider: enabled ? provider : null,
+              timeoutMs,
+              secrets,
+              complete: enabled
+                ? (request) => complete(provider, request, { timeoutMs, secrets })
+                : null,
+            });
+          },
         });
         if (handled !== null) return handled;
       }

@@ -24,7 +24,10 @@ const MCP_TOOL_NAMES = [
   "quill_check_consistency",
   "quill_check_hygiene",
   "quill_evaluate_playbook",
+  "quill_review",
   "quill_brief_qa",
+  "quill_cited_qa",
+  "quill_lifecycle",
   "quill_matrix_extract",
   "quill_prefill_workflow",
   "quill_verify_provenance",
@@ -595,6 +598,11 @@ function OperationsPanel({ tab }) {
                 Streamable HTTP: <code className="hashChip">POST /api/mcp</code> (or{" "}
                 <code className="hashChip">POST /mcp</code>) · Stdio CLI:{" "}
                 <code className="hashChip">npm run mcp</code>
+              </p>
+              <p className="clmSub" style={{ margin: 0 }}>
+                Versioned HTTP: <code className="hashChip">GET /api/v1</code> lists review, playbook,
+                cited Q&amp;A, and lifecycle routes. These tools read this workspace. They do not connect
+                Slack, Teams, or a CRM.
               </p>
               <div className="row" style={{ gap: 6, flexWrap: "wrap" }}>
                 {MCP_TOOL_NAMES.map((t) => (

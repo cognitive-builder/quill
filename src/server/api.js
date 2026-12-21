@@ -25,6 +25,14 @@ import {
   verifyProvenanceChain,
 } from "../domain/provenance.js";
 import { assignableAccounts } from "./matter-access.js";
+import {
+  apiCatalog,
+  answerCitedQuestion,
+  lifecycleSnapshot,
+  playbookSnapshot,
+  reviewSnapshot,
+} from "./platform.js";
+import { MCP_TOOLS } from "./mcp.js";
 
 export const WEBHOOK_EVENTS = [
   "review.state_changed",
@@ -285,7 +293,70 @@ export async function handleV1Api({
   emitWebhook,
   testWebhook,
   recordProvenance,
+  resolvePlaybookFor,
+  loadLifecycleContext,
+  runReview,
+  applyLifecycle,
+  answerQuestion,
+  aiEnabled = false,
 }) {
+  const playbookFor = (doc) =>
+    (typeof resolvePlaybookFor === "function" ? resolvePlaybookFor(doc) : null) ||
+    doc.settings?.playbook ||
+    starterMsa();
+
+  // GET /api/v1
+  if (req.method === "GET" && (route === "/api/v1" || route === "/api/v1/")) {
+    return json(apiCatalog({ mcpTools: MCP_TOOLS }));
+  }
+
+  const reviewMatch = route.match(/^\/api\/v1\/contracts\/([^/]+)\/review$/);
+  if (reviewMatch) {
+    const contractId = decodeURIComponent(reviewMatch[1]);
+    check(store.has(contractId), "Contract not found", 404);
+    const doc = store.load(contractId);
+    if (req.method === "GET") {
+      return json(reviewSnapshot(doc, { playbook: playbookFor(doc), aiEnabled }));
+    }
+    if (post) {
+      check(typeof runReview === "function", "Review runner is unavailable.", 500);
+      const reviewed = await runReview({ docId: contractId, body: body || {}, actor });
+      return json(reviewed);
+    }
+  }
+
+  const playbookMatch = route.match(/^\/api\/v1\/contracts\/([^/]+)\/playbook$/);
+  if (req.method === "GET" && playbookMatch) {
+    const contractId = decodeURIComponent(playbookMatch[1]);
+    check(store.has(contractId), "Contract not found", 404);
+    const doc = store.load(contractId);
+    return json(playbookSnapshot(doc, playbookFor(doc), getWorkspacePolicy()));
+  }
+
+  const lifecycleMatch = route.match(/^\/api\/v1\/contracts\/([^/]+)\/lifecycle$/);
+  if (lifecycleMatch) {
+    const contractId = decodeURIComponent(lifecycleMatch[1]);
+    check(store.has(contractId), "Contract not found", 404);
+    const doc = store.load(contractId);
+    const context = typeof loadLifecycleContext === "function" ? loadLifecycleContext(doc) : {};
+    if (req.method === "GET") {
+      return json(lifecycleSnapshot(doc, context));
+    }
+    if (post) {
+      check(typeof applyLifecycle === "function", "Lifecycle writer is unavailable.", 500);
+      await applyLifecycle({ docId: contractId, body: body || {}, actor });
+      const next = store.load(contractId);
+      const nextContext = typeof loadLifecycleContext === "function" ? loadLifecycleContext(next) : {};
+      return json(lifecycleSnapshot(next, nextContext));
+    }
+  }
+
+  if (post && route === "/api/v1/qa") {
+    check(typeof answerQuestion === "function", "Cited Q&A is unavailable.", 500);
+    const answered = await answerQuestion({ body: body || {}, actor });
+    return json(answered);
+  }
+
   // GET /api/v1/contracts
   if (req.method === "GET" && route === "/api/v1/contracts") {
     const docs = [...store.documents()];
