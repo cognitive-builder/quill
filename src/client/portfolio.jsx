@@ -12,11 +12,12 @@ import {
 import { PendingEdit, response, useDesk } from "./ui.jsx";
 import { taskRoute } from "./navigation.js";
 import { accountLabel, matterReference, riskBand, valueSourceLabel } from "./insights-data.js";
-import { riskLayout } from "./risk-layout.js";
 import EvidenceGroups from "./review-exceptions.jsx";
 import ReviewMatrix from "./review-matrix.jsx";
 import ContractFamilies from "./contract-family.jsx";
+import PortfolioRiskMap from "./risk-map.jsx";
 import "./portfolio.css";
+import "./risk-map.css";
 
 const QUADRANT_META = {
   critical_high_value: { label: "Critical · High Value", pill: "high", color: "#d93848" },
@@ -116,122 +117,6 @@ function CitationLinks({ citations = [] }) {
       <OpenContract contract={contract} />
     </div>
   ));
-}
-
-function RiskScatterPlot({ points: contracts, openDoc }) {
-  const [focused, setFocused] = useState(null);
-  const [active, setActive] = useState(0);
-  const [compact, setCompact] = useState(() => globalThis.innerWidth <= 720);
-  useEffect(() => {
-    const phone = matchMedia("(max-width: 720px)");
-    const resize = () => setCompact(phone.matches);
-    phone.addEventListener("change", resize);
-    return () => phone.removeEventListener("change", resize);
-  }, []);
-  const { W, H, pad, innerW, innerH, maxVal, splitX, splitY, radius, markers, points } = riskLayout(contracts, compact);
-  if (!points.length) {
-    return <div className="clmSub">No contracts have both a risk score and a value to plot.</div>;
-  }
-  const maximum = maxVal.toLocaleString("en-US", {
-    style: "currency", currency: "USD", notation: "compact", maximumFractionDigits: 2,
-  });
-
-  function navigatePoint(event, idx) {
-    if (event.key === "Enter" || event.key === " ") {
-      event.preventDefault();
-      if (!event.repeat) openDoc(points[idx].docId);
-      return;
-    }
-    const step = { ArrowLeft: -1, ArrowUp: -1, ArrowRight: 1, ArrowDown: 1 }[event.key];
-    if (!step) return;
-    event.preventDefault();
-    const next = (idx + step + points.length) % points.length;
-    event.currentTarget.parentElement.children[next].focus();
-  }
-
-  return (
-    <div className="clmScatterWrap">
-      <svg
-        viewBox={`0 0 ${W} ${H}`}
-        role="group"
-        aria-label="Contract value and risk. Use arrow keys to move between contracts, Enter or Space to open."
-        style={{ width: "100%", height: "auto", display: "block" }}
-      >
-        {/* Quadrant shading */}
-        <rect x={splitX} y={pad.t} width={pad.l + innerW - splitX} height={splitY - pad.t} fill="#fff3f3" />
-        <rect x={pad.l} y={pad.t} width={splitX - pad.l} height={splitY - pad.t} fill="#fffaf0" />
-        <rect x={splitX} y={splitY} width={pad.l + innerW - splitX} height={pad.t + innerH - splitY} fill="#f3f7ff" />
-        <rect x={pad.l} y={splitY} width={splitX - pad.l} height={pad.t + innerH - splitY} fill="#f3fbf6" />
-
-        {/* Axes & thresholds */}
-        <line x1={pad.l} y1={pad.t} x2={pad.l} y2={pad.t + innerH} stroke="#cbd5e6" strokeWidth="1" />
-        <line x1={pad.l} y1={pad.t + innerH} x2={pad.l + innerW} y2={pad.t + innerH} stroke="#cbd5e6" strokeWidth="1" />
-        <line x1={pad.l} y1={splitY} x2={pad.l + innerW} y2={splitY} stroke="#d5dde9" strokeDasharray="4 3" />
-        <line x1={splitX} y1={pad.t} x2={splitX} y2={pad.t + innerH} stroke="#d5dde9" strokeDasharray="4 3" />
-
-        {/* Labels */}
-        <text x={pad.l - 8} y={pad.t + 6} fontSize="10" fill="#647188" textAnchor="end">100</text>
-        <text x={pad.l - 8} y={splitY + 3} fontSize="10" fill="#647188" textAnchor="end">65</text>
-        <text x={pad.l - 8} y={pad.t + innerH} fontSize="10" fill="#647188" textAnchor="end">0</text>
-        <text x={pad.l + 4} y={H - 8} fontSize="10" fill="#647188">$0</text>
-        <text x={splitX} y={H - 8} fontSize="10" fill="#647188" textAnchor="middle">$100K</text>
-        <text x={pad.l + innerW} y={H - 8} fontSize="10" fill="#647188" textAnchor="end">
-          {maximum}
-        </text>
-        <g stroke="#8d9eb4" strokeWidth="1" pointerEvents="none">
-          {markers.map(({ x, y, cx, cy }, i) => (
-            <line key={points[i].docId} x1={x} y1={y} x2={cx} y2={cy} />
-          ))}
-        </g>
-        <g>
-          {points.map((pt, idx) => {
-            const meta = QUADRANT_META[pt.quadrant];
-            const value = `${valueSourceLabel(pt.contractValueSource)} ${usd(pt.contractValueUsd)}`;
-            const label = `${contractLabel(pt)} · ${value} · Risk ${pt.overallRiskScore}/100`;
-            const { cx, cy } = markers[idx];
-            return (
-              <circle
-                key={pt.docId}
-                role="button"
-                tabIndex={idx === Math.min(active, points.length - 1) ? 0 : -1}
-                aria-label={`Open ${label}`}
-                cx={cx}
-                cy={cy}
-                r={radius}
-                fill={meta?.color ?? "#abb8cf"}
-                fillOpacity="0.82"
-                stroke={focused === label ? "#142955" : "#fff"}
-                strokeWidth="1.5"
-                style={{ cursor: "pointer" }}
-                onFocus={() => {
-                  setActive(idx);
-                  setFocused(label);
-                }}
-                onBlur={() => setFocused(null)}
-                onKeyDown={(event) => navigatePoint(event, idx)}
-                onClick={() => openDoc(pt.docId)}
-              >
-                <title>{label}</title>
-              </circle>
-            );
-          })}
-        </g>
-      </svg>
-      <div className="clmSub">
-        {points.length} of {contracts.length} contracts have both a score and value. The table includes all contracts.
-        {" "}Scale changes at $100K. Lines connect offset dots to exact values.
-      </div>
-      {focused && <div className="clmSub">{focused}</div>}
-      <div className="clmScatterLegend">
-        {Object.entries(QUADRANT_META).map(([k, m]) => (
-          <span key={k}>
-            <i style={{ background: m.color }} />
-            {m.label}
-          </span>
-        ))}
-      </div>
-    </div>
-  );
 }
 
 export default function PortfolioPage() {
@@ -460,11 +345,12 @@ export default function PortfolioPage() {
             <div className="clmCard">
               <div className="clmCardHead">
                 <strong>Portfolio Risk Map</strong>
-                {map.points.some((p) => p.quadrant) && (
-                  <span className="clmSub">Select a dot or use the arrow keys, then Enter to open.</span>
-                )}
+                <span className="clmSub">
+                  Log-scale contract value by risk score. {map.escalateEarly?.label || "Escalate early (risk 75+ & > $1M)"}.
+                  Select a bubble to inspect the matter.
+                </span>
               </div>
-              <RiskScatterPlot points={portfolio.riskMap.points} openDoc={openDoc} />
+              <PortfolioRiskMap map={portfolio.riskMap} openDoc={openDoc} />
               <div className="clmTableWrap pfTable pfRiskTable">
                 <table className="clmTable">
                   <thead>
@@ -473,7 +359,8 @@ export default function PortfolioPage() {
                       <th>State</th>
                       <th className="num">Value</th>
                       <th className="num">Risk</th>
-                      <th>Quadrant</th>
+                      <th>Queue</th>
+                      <th>SLA</th>
                       <th className="num">Action</th>
                     </tr>
                   </thead>
@@ -497,9 +384,12 @@ export default function PortfolioPage() {
                             <RiskPill score={pt.overallRiskScore} />
                             {pt.uncapped && <div className="clmSub">Unlimited liability wording</div>}
                           </td>
-                          <td data-label="Quadrant">
-                            <span className={`clmPill ${qm?.pill || "neutral"}`}>{qm?.label || "Not plotted"}</span>
+                          <td data-label="Queue">
+                            <span className="clmPill neutral">{pt.waitingOnLabel || "—"}</span>
+                            {pt.escalateEarly && <div className="clmSub">Escalate early</div>}
+                            {!pt.escalateEarly && qm && <div className="clmSub">{qm.label}</div>}
                           </td>
+                          <td data-label="SLA">{pt.slaCountdown || "—"}</td>
                           <td className="num">
                             <OpenContract contract={pt} />
                           </td>

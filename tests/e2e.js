@@ -925,6 +925,37 @@ async function checkReviewMatrix(page, docId) {
   console.log("Tabular review matrix popover with Re-run, Lock, Flag, and Approve ✓");
 }
 
+async function checkPortfolioRiskMap(page) {
+  await page.goto(`${origin}/?view=portfolio&tab=risk`);
+  await visible(page.getByRole("tab", { name: /Horizon & Risk Map/ }));
+  await visible(page.getByText("Portfolio Risk Map", { exact: true }));
+  await visible(page.getByText("Escalate early (risk 75+ & > $1M)", { exact: true }));
+  await visible(page.getByText("Contract value (log scale)"));
+  await visible(page.locator(".rmChart svg").getByText("Escalate early (risk 75+ & > $1M)", { exact: true }));
+  const mapText = await page.locator(".rmWrap").innerText();
+  assert.doesNotMatch(mapText, /market standard|off standard in \d+%/i);
+  await page.getByRole("tab", { name: /Waiting on others/ }).click();
+  await visible(page.getByText("Waiting on: Agents").first());
+  await page.getByRole("tab", { name: /Needs me/ }).click();
+  await page.getByRole("tab", { name: /Sent & signed/ }).click();
+  await page.getByRole("tab", { name: /All matters/ }).click();
+  await page.getByLabel("Department filter").selectOption({ label: "Assessment Platforms" });
+  const bubble = page.locator('main circle[role="button"]').first();
+  await visible(bubble);
+  await bubble.click();
+  const card = page.getByLabel(/Selected /);
+  await visible(card);
+  await visible(card.getByText("Contract value"));
+  await visible(card.getByText("Risk score"));
+  await visible(card.getByText(/Waiting on:/));
+  const sla = await card.innerText();
+  assert.match(sla, /\d+ d left|Due today|\d+ d overdue|No SLA/);
+  await page.getByLabel("Department filter").selectOption({ label: "All departments" });
+  await page.goto(`${origin}/?id=sample`);
+  await visible(page.locator(".desk .stage"));
+  console.log("Portfolio risk map bubble matrix, queues, filters, and selected-matter card ✓");
+}
+
 async function checkContractHierarchy(page) {
   await page.goto(`${origin}/?view=portfolio&tab=families`);
   await visible(page.getByRole("tab", { name: /Contract Families/ }));
@@ -1271,7 +1302,14 @@ try {
     await click(a, "Show fewer");
   }
   await openFromPortfolio(a.locator('.pfBrief button[aria-label^="Open "]').first());
-  await openFromPortfolio(a.locator('main circle[role="button"]').first());
+  const bubble = a.locator('main circle[role="button"]').first();
+  await visible(bubble);
+  await bubble.click();
+  await visible(a.getByLabel(/Selected /));
+  await a.getByRole("button", { name: /Open matter/ }).click();
+  await visible(a.locator(".desk .stage"));
+  await a.goBack();
+  await heading(a, "Portfolio");
   await a.goForward();
   await visible(a.locator(".desk .stage"));
   await a.goBack();
@@ -1409,6 +1447,8 @@ try {
     assert.ok(await tableFits(), "Nested mobile risk table overflow");
     await noOverflow(phone);
     await marker.tap();
+    await visible(phone.getByLabel(/Selected /));
+    await phone.getByRole("button", { name: /Open matter/ }).tap();
     await phone.waitForURL((url) => url.searchParams.get("id") === "demo-insights");
     await button(phone, "Ask Quill panel").tap();
     await phone.getByLabel("Question for Quill").fill(question);
@@ -1672,6 +1712,7 @@ try {
   await checkPlaybookLadders(a);
   await checkPlaybookImport(a);
   await checkInspector(a);
+  await checkPortfolioRiskMap(a);
   await checkContractHierarchy(a);
   await checkProvenance(a);
   await checkNegotiationPosture(a);

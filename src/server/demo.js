@@ -434,6 +434,9 @@ export function seedDemoWorkspace(store, now = new Date()) {
   const records = matters.map((deal) => buildMatter(
     deal, units.find((bu) => bu.code === deal.bu), vendors.find((v) => v.id === `vnd-${deal.vendor}`), workflows, at,
   ));
+  // First-pass agents remain a first-class queue assignee on the portfolio map.
+  const agentMatter = records.find(({ doc }) => doc.id === "demo-exam-hosting-amd");
+  if (agentMatter?.doc?.lifecycle) agentMatter.doc.lifecycle.ballInCourt = "agents";
   const sessions = records.map(({ session }) => session).sort((a, b) => b.createdAt.localeCompare(a.createdAt));
   const obligations = records.flatMap(({ doc }) => commitments(doc, at));
   if (store.files().length) return false;
