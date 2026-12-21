@@ -214,7 +214,13 @@ class PostgresStorage {
     // Matter provenance reads are document-scoped, so the shared ledger must
     // load with that catalog. Otherwise a missing in-memory collection looks
     // empty and a GET tries to initialize it outside the loaded catalog.
-    const scoped = [...auth, store.collectionFile("matter-permissions"), store.collectionFile("provenance")];
+    const scoped = [
+      ...auth,
+      store.collectionFile("matter-permissions"),
+      store.collectionFile("provenance"),
+      store.collectionFile("memory"),
+      store.collectionFile("playbook-releases"),
+    ];
     let catalog;
     if (recordsOnly) catalog = await rows(`${records} AND record_key=ANY($2)`, [...auth, ...recordsOnly]);
     else if (indexOnly) catalog = await rows(`${records} AND record_key=ANY($2)`, scoped);

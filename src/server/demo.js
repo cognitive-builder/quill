@@ -12,6 +12,7 @@ import { resolveEffectivePolicy, seedBusinessUnits, seedVendors, validateVendorP
 import { createWorkflowSession, seedWorkflows } from "../domain/workflows.js";
 import { briefCalendarDay } from "../domain/portfolio.js";
 import { demoMatterTags } from "../domain/repository.js";
+import { createMemoryStore, syncMemoryFromWorkspace } from "../domain/memory.js";
 import { create, update } from "./state.js";
 
 const client = "Meridian Global, Inc.";
@@ -466,6 +467,7 @@ export function seedDemoWorkspace(store, now = new Date()) {
   ];
   const collections = {
     "business-units": units, vendors, workflows, "workflow-sessions": sessions, obligations, families,
+    memory: syncMemoryFromWorkspace(createMemoryStore(), records.map(({ doc }) => doc), { now }),
     "demo-seed": { version: 1, completedAt: at(0), documentCount: records.length },
   };
   for (const [name, data] of Object.entries(collections)) writeNew(store, store.collectionFile(name), data);

@@ -41,6 +41,7 @@ import { placeholderWarnings } from "../domain/word-review.js";
 import { groupRuleEdits, inspectorCounts } from "../domain/inspector.js";
 import { InspectorSwitch, PlaybookInspector, PrecedentInspector } from "./inspector.jsx";
 import { FamilyReviewPanel } from "./contract-family.jsx";
+import MemoryCitations, { citationsForChange } from "./memory-citations.jsx";
 
 function Comment({ item }) {
   const { doc, focus, act, selected, role } = useDesk();
@@ -182,6 +183,7 @@ function Suggestion({ item: c, decide, active, riskItem }) {
             </small>
           )}
           {c.reason && <p className="summaryReason">{c.reason}</p>}
+          <MemoryCitations items={citationsForChange(doc, c)} />
           {riskItem?.whyItMatters && (
             <div className="whyItMatters">
               <b>Why it matters</b>

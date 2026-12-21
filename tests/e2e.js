@@ -1027,6 +1027,40 @@ async function checkRepositorySearch(page) {
   console.log("Faceted Cmd+K repository search, saved views, tags, expiry, and cited Q&A abstention ✓");
 }
 
+async function checkMemoryPlaybookGaps(page) {
+  await page.goto(`${origin}/?view=portfolio&tab=memory`);
+  await visible(page.getByRole("tab", { name: /Memory & Playbook Gaps/ }));
+  await visible(page.getByText("Weekly Playbook Gap Report", { exact: true }));
+  await visible(page.getByRole("heading", { name: "Blind spots" }));
+  await visible(page.getByRole("heading", { name: "Stale positions" }));
+  await visible(page.getByText("Past negotiation decisions", { exact: true }));
+  await visible(page.getByText("Counterparty profiles", { exact: true }));
+  const tabText = await page.locator("[role=tabpanel]").innerText();
+  assert.doesNotMatch(tabText, /31 of 33|market standard|Workspace Seed/i);
+  assert.match(tabText, /completed review/);
+  const inspect = page.getByRole("button", { name: "Inspect" }).first();
+  await inspect.click();
+  await visible(page.getByRole("heading", { name: "Provenance", exact: true }));
+  await page.getByRole("button", { name: "Close" }).click();
+  const memory = await (await fetch(`${origin}/api/memory?windowDays=7`)).json();
+  const citedId = memory.memory.decisions.find((item) => item.ruleId === "liability")?.matterId;
+  if (citedId) {
+    const other = memory.memory.decisions.find((item) => item.ruleId === "liability" && item.matterId !== citedId);
+    if (other) {
+      await page.goto(`${origin}/?id=${other.matterId}`);
+      await visible(page.locator(".desk .stage"));
+      const citation = page.locator(".memoryCitations").first();
+      if (await citation.count()) await visible(citation);
+    }
+  }
+  await page.setViewportSize({ width: 390, height: 844 });
+  await page.goto(`${origin}/?view=portfolio&tab=memory`);
+  await visible(page.getByText("Weekly Playbook Gap Report", { exact: true }));
+  await noOverflow(page);
+  await page.setViewportSize({ width: 1440, height: 900 });
+  console.log("Memory, counterparty profiles, and weekly playbook gap report ✓");
+}
+
 async function checkPortfolioRiskMap(page) {
   await page.goto(`${origin}/?view=portfolio&tab=risk`);
   await visible(page.getByRole("tab", { name: /Horizon & Risk Map/ }));
@@ -1820,6 +1854,7 @@ try {
   await checkInspector(a);
   await checkHorizonMorningBrief(a);
   await checkRepositorySearch(a);
+  await checkMemoryPlaybookGaps(a);
   await checkPortfolioRiskMap(a);
   await checkContractHierarchy(a);
   await checkProvenance(a);

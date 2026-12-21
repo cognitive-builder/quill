@@ -313,6 +313,19 @@ export function Playbooks() {
             <p className="wsEmpty">
               {deskId && doc.id === deskId ? `Current contract: ${doc.title}` : "Choose a contract in Review Desk to apply this playbook."}
             </p>
+            {(book.changelog || []).filter((item) => item.summary).length > 0 && (
+              <section className="wsChangelog" aria-label="Playbook changelog">
+                <b>Changelog</b>
+                <ol>
+                  {(book.changelog || []).filter((item) => item.summary).map((item) => (
+                    <li key={item.version}>
+                      <strong>{item.label || `New in v${item.version}`}</strong>
+                      <span>{item.summary}</span>
+                    </li>
+                  ))}
+                </ol>
+              </section>
+            )}
             {book.playbook.rules.map((rule) => {
               const history = book.history?.rules?.[rule.id];
               return (

@@ -717,6 +717,10 @@ export function previewReview(doc, settings = {}, ruleId) {
 
 export function resolvePlaybook(settings = {}, saved = []) {
   const id = settings.playbookId;
+  const released = saved.find((item) => item.id === (id || "starter:msa") && item.playbook);
+  if (released?.playbook && (!id || id === "starter:msa" || String(id).startsWith("starter:"))) {
+    return validatePlaybook({ ...released.playbook, id: released.id, name: released.name, version: released.version });
+  }
   if (!id || id === "starter:msa") return starterMsa();
   const starter = starterById(id);
   if (starter) return starter;

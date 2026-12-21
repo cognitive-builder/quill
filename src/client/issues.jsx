@@ -3,6 +3,7 @@ import { RefreshCw, BookOpen, ArrowRight } from "lucide-react";
 import { useDesk, Modal, Diff, shortTime, response } from "./ui.jsx";
 import { PRECEDENT_LABEL } from "../domain/precedent.js";
 import { ScopeDisclosure } from "./first-pass.jsx";
+import MemoryCitations, { citationsForChange } from "./memory-citations.jsx";
 
 function Precedent({ clauseId, text }) {
   const { doc, role, act } = useDesk();
@@ -285,6 +286,7 @@ export function Issue() {
             <div className="info">
               <b>{c.requestedBy} requested approval</b>
               <p>{c.escalationNote}</p>
+              <MemoryCitations items={citationsForChange(doc, c)} title="Escalation brief · workspace memory" />
               {role === "owner" && (
                 <button
                   className="primary"
