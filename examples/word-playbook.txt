@@ -1,0 +1,29 @@
+Client MSA Word Playbook
+Contract type: MSA
+Paper: Third-Party Paper
+
+Rule: Payment terms
+Instruction: Check invoice payment timing against the imported positions.
+Standard: forty-five (45) days
+Fallback 1: thirty (30) days
+Fallback 2: thirty (30) days with a late fee cap
+Walk-away: fifteen (15) days
+Approver: Reviewer
+Priority: High
+
+Rule: Limitation of liability
+Instruction: Check the aggregate liability cap lookback.
+Standard: twenty-four (24) months
+Fallback 1: twelve (12) months
+Fallback 2: twelve (12) months for low-criticality vendors
+Walk-away: three (3) months
+Approver: Legal manager
+Priority: High
+
+Rule: Governing law
+Instruction: Check governing law against the selected jurisdiction.
+Standard: laws of the State of New York
+Fallback 1: laws of the State of Delaware
+Walk-away: without a governing law clause
+Approver: Reviewer
+Priority: High

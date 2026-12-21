@@ -603,6 +603,65 @@ async function checkPlaybookLadders(page) {
   console.log("Four-rung playbook ladders, three-position reload, and scorecard counts ✓");
 }
 
+async function checkPlaybookImport(page) {
+  await page.setViewportSize({ width: 1440, height: 900 });
+  const ai = await (await fetch(`${origin}/api/ai`)).json();
+  assert.equal(ai.enabled, false);
+  await page.goto(`${origin}/?view=playbooks`);
+  await heading(page, "Playbooks");
+  await visible(page.getByRole("tab", { name: "All" }));
+  await visible(page.getByRole("tab", { name: "My Playbooks" }));
+  await visible(page.getByRole("tab", { name: "Shared" }));
+  await visible(page.getByRole("tab", { name: "Starter Templates" }));
+  await page.getByRole("tab", { name: "Starter Templates" }).click();
+  await page.getByRole("button", { name: /MSA starter/ }).click();
+  await visible(page.getByText("Third-Party Paper").first());
+  await visible(page.getByText("Starter template").first());
+  await page.getByRole("tab", { name: "All" }).click();
+
+  const chooser = page.waitForEvent("filechooser");
+  await page.getByRole("button", { name: "Import playbook" }).click();
+  await (
+    await chooser
+  ).setFiles({
+    name: "word-playbook.txt",
+    mimeType: "text/plain",
+    buffer: await readFile(new URL("../examples/word-playbook.txt", import.meta.url)),
+  });
+  const review = page.getByLabel("Imported playbook review");
+  await visible(review.getByRole("heading", { name: /Owner review/ }));
+  await visible(review.getByText("Payment terms"));
+  await visible(review.getByText(/forty-five \(45\) days/));
+  await visible(review.getByText(/does not affect|stay inert|until an owner/i));
+  const before = await (await fetch(`${origin}/api/doc?id=sample`)).json();
+  await review.getByRole("button", { name: "Save playbook version" }).click();
+  await visible(page.getByRole("button", { name: /Client MSA Word Playbook|word-playbook/ }));
+  const books = await (await fetch(`${origin}/api/playbooks`)).json();
+  const imported = books.find((book) => /word playbook|word-playbook/i.test(book.name));
+  assert.ok(imported);
+  assert.equal(imported.paperLabel, "Third-Party Paper");
+  assert.equal(imported.playbook.rules[0].preferred, "forty-five (45) days");
+  assert.equal(imported.history.rules[imported.playbook.rules[0].id].offStandardPct, null);
+  await page.getByRole("button", { name: "Export JSON" }).click();
+  await page.getByRole("button", { name: "Export DOCX" }).click();
+  const after = await (await fetch(`${origin}/api/doc?id=sample`)).json();
+  assert.ok(after.revision >= before.revision);
+
+  const generated = await fetch(`${origin}/api/playbooks/generate?id=sample`, {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ text: "Payment terms", name: "Nope" }),
+  });
+  assert.equal(generated.status, 400);
+
+  await page.goto(`${origin}/?id=sample`);
+  await click(page, "Review settings");
+  const settings = dialog(page);
+  await visible(settings.getByRole("button", { name: "Import playbook · TXT, DOCX, or JSON" }));
+  await click(settings, "Close");
+  console.log("Word-importable playbooks, scoped library, and AI-off import ✓");
+}
+
 function textPdf(lines) {
   const content = [
     "BT",
@@ -1451,6 +1510,7 @@ try {
   await checkPresignatureHygiene(a);
   await checkIntake(a);
   await checkPlaybookLadders(a);
+  await checkPlaybookImport(a);
   await checkNegotiationPosture(a);
   await checkDealRiskScoring(a);
   await checkReviewScope(a);

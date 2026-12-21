@@ -116,6 +116,7 @@ import {
   playbookList,
   resolvePlaybook,
 } from "../domain/playbook.js";
+import { decorateLibraryBook, importPlaybook, readPlaybookUpload } from "../domain/playbook-import.js";
 import {
   briefSystem,
   COVER_EMAIL_VERSION,
@@ -169,7 +170,7 @@ const bodyLimits = {
   "/api/cover-email": 64_000, "/api/workflows/lint": 100_000,
   "/api/families": 128_000, "/api/memory": 128_000,
   "/api/workflows": 200_000, "/api/workflows/sessions": 200_000, "/api/workflows/sessions/update": 200_000,
-  "/api/playbooks/generate": 200_000, "/api/projects": 200_000,
+  "/api/playbooks/generate": 200_000, "/api/playbooks/import": 28_000_000, "/api/projects": 200_000,
   "/api/mcp": 262_144, "/mcp": 262_144, "/api/matrix": 512_000,
   "/api/action": 8_000_000, "/api/first-pass": 8_000_000, "/api/import-pdf": 28_000_000,
   "/api/extract-intake": 28_000_000, "/api/confirm-intake": 8_000_000,
@@ -714,10 +715,14 @@ export function createHandler(options) {
         }
         if (route === "/api/playbooks") {
           const docs = [...store.playbookHistoryDocs()];
+          const viewer = actor?.name || "";
           return json(
             playbookList(items)
               .sort((a, b) => Number(b.starter) - Number(a.starter) || b.createdAt.localeCompare(a.createdAt))
-              .map((book) => ({ ...book, history: computePlaybookHistory(docs, book.playbook) })),
+              .map((book) => ({
+                ...decorateLibraryBook(book, viewer),
+                history: computePlaybookHistory(docs, book.playbook),
+              })),
           );
         }
         return json(items.sort((a, b) => b.createdAt.localeCompare(a.createdAt)));
@@ -1103,6 +1108,25 @@ export function createHandler(options) {
         }));
         if (enabled) rememberUsage(owner, "AI playbook generate", store.has(id) ? id : null, PLAYBOOK_GENERATE_VERSION);
         return json({ ...draft, promptVersion: PLAYBOOK_GENERATE_VERSION });
+      }
+      if (post && route === "/api/playbooks/import") {
+        store.require(req, store.protectedMode);
+        check(
+          (typeof body.text === "string" && body.text.trim()) ||
+            (typeof body.dataBase64 === "string" && body.dataBase64) ||
+            (body.json && typeof body.json === "object") ||
+            (Array.isArray(body.clauses) && body.clauses.length),
+          "Choose a TXT, DOCX, or JSON file with text.",
+        );
+        if (typeof body.text === "string") check(body.text.length <= 50000, "Playbook source must be 50,000 characters or less.");
+        const upload = await readPlaybookUpload(body);
+        const draft = importPlaybook({
+          ...upload,
+          name: typeof body.name === "string" && body.name.trim() ? body.name.trim() : upload.name,
+          paper: body.paper,
+          visibility: body.visibility,
+        });
+        return json(draft);
       }
       if (post && route === "/api/comment-draft") {
         check(typeof body.clauseId === "string" && body.clauseId, "Choose a paragraph to draft a comment.");

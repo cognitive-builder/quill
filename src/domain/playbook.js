@@ -187,12 +187,20 @@ export function validatePlaybook(raw, { requireRules = true } = {}) {
     if (ids.has(rule.id)) fail("Each playbook rule needs a unique id.");
     ids.add(rule.id);
   }
+  const paper = raw.paper === "our_paper" ? "our_paper" : "third_party";
+  const visibility = raw.visibility === "private" ? "private" : "shared";
+  const sourceKind = ["word_playbook", "annotated_template", "gold_standard", "json", "authored"].includes(raw.sourceKind)
+    ? raw.sourceKind
+    : undefined;
   return {
     id: typeof raw.id === "string" && raw.id.trim() ? raw.id.trim().slice(0, 80) : undefined,
     name,
     kind,
     engine: kind === "msa" ? "regex" : "text",
     version: Number.isInteger(raw.version) && raw.version > 0 ? raw.version : 1,
+    paper,
+    visibility,
+    ...(sourceKind ? { sourceKind } : {}),
     rules,
   };
 }
@@ -728,6 +736,8 @@ export function playbookList(saved = []) {
     settings: { playbookId: playbook.id, playbook },
     author: "Quill",
     createdAt: "1970-01-01T00:00:00.000Z",
+    paper: playbook.paper || "third_party",
+    visibility: "shared",
   }));
   const custom = saved
     .filter((item) => item.playbook)
@@ -743,6 +753,8 @@ export function playbookList(saved = []) {
         playbook,
         kind: playbook.kind,
         starter: false,
+        paper: playbook.paper || "third_party",
+        visibility: playbook.visibility || "shared",
       };
     });
   return [...starters, ...custom];
