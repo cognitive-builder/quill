@@ -3,6 +3,7 @@ import test from "node:test";
 import { fakeProvider } from "../src/domain/model.js";
 import { sample } from "../src/domain/review.js";
 import { assistant, forgetAssistantDocument } from "../src/server/assistant.js";
+import { HANDBOOK_NOT_COVERED } from "../src/domain/handbook.js";
 
 const alice = { username: "alice", name: "Reviewer" };
 const bob = { username: "bob", name: "Reviewer" };
@@ -472,6 +473,32 @@ test("recheck identity and every source after awaiting the provider, including o
   await assert.rejects(call(portfolio, { authorize: () => { denied.add("b"); } }), { status: 404 });
   await assert.rejects(call(ask, { authorize: () => { a.revision++; } }), { status: 409 });
   assert.deepEqual(await call(), { threads: [] });
+  assert.deepEqual(usage, []);
+});
+
+test("handbook questions quote the source handbook with AI off and abstain when it does not cover the question", async () => {
+  const { call, usage } = fixture({ enabled: false });
+  const playbook = latest(await call({ type: "ask", scope: "handbook", question: "What is a playbook?" }));
+  assert.equal(playbook.scope, "handbook");
+  assert.equal(playbook.source, "local");
+  assert.equal(playbook.generated, false);
+  assert.equal(playbook.evidence[0].handbook, true);
+  assert.match(playbook.evidence[0].quote, /Saved review rules/);
+  const send = latest(await call({
+    type: "ask", scope: "portfolio", docId: "a", question: "How do I send the redline?",
+  }));
+  assert.equal(send.scope, "handbook");
+  assert.equal(send.evidence[0].heading, "5.8 Send the redline");
+  const missing = latest(await call({
+    type: "ask", scope: "handbook", question: "What is the market-standard liability cap for SaaS contracts?",
+  }));
+  assert.equal(missing.message, HANDBOOK_NOT_COVERED);
+  assert.deepEqual(missing.evidence, []);
+  const renewal = latest(await call({
+    type: "ask", scope: "document", docId: "a", question: "What is the liability cap?",
+  }));
+  assert.equal(renewal.scope, "document");
+  assert.ok(renewal.evidence.length);
   assert.deepEqual(usage, []);
 });
 

@@ -2,8 +2,14 @@ import { randomUUID } from "node:crypto";
 import { isDeepStrictEqual } from "node:util";
 import { ASSISTANT_VERSION, MAX_QUOTE, citedAnswer, localAnswer } from "../domain/assistant.js";
 import { locateCitation } from "../domain/brief.js";
+import {
+  HANDBOOK_DOC_ID,
+  answerHandbookQuestion,
+  isHandbookQuestion,
+} from "../domain/handbook.js";
 import { locateAttachmentCitation } from "../domain/projects.js";
 import { check, citationState } from "./access.js";
+import { loadHandbook } from "./handbook.js";
 
 const MAX_THREADS = 20;
 const MAX_TURNS = 20;
@@ -52,9 +58,14 @@ function selectedClause(doc, clauseId, selection) {
 }
 
 export function assistantSourceIds(turn) {
-  const ids = new Set([turn.docId, ...(turn.contextDocIds || [])]);
+  const ids = new Set();
+  const add = (id) => {
+    if (id && id !== HANDBOOK_DOC_ID) ids.add(id);
+  };
+  add(turn.docId);
+  for (const id of turn.contextDocIds || []) add(id);
   for (const list of [turn.evidence, turn.coverage?.oppositeCitations, turn.coverage?.reviewNeeded]) {
-    for (const item of list || []) ids.add(item.docId);
+    for (const item of list || []) add(item.docId);
   }
   return ids;
 }
@@ -85,7 +96,7 @@ function findThread(store, rows, owner, threadId) {
 export function citationView(store) {
   const states = new Map();
   const display = (span) => {
-    if (span.attachmentId) return span;
+    if (span.attachmentId || span.handbook || span.docId === HANDBOOK_DOC_ID) return span;
     if (!states.has(span.docId)) states.set(span.docId, citationState(store, span.docId));
     const { revision, pending } = states.get(span.docId);
     if (span.revision != null && span.revision !== revision) return { ...span, currentRevision: revision };
@@ -154,27 +165,32 @@ export async function assistant({
     return historyView(store, keep, owner);
   }
 
-  check(["document", "clause", "portfolio", "attachment"].includes(scope), "Choose a question scope.");
+  check(["document", "clause", "portfolio", "attachment", "handbook"].includes(scope), "Choose a question scope.");
   check(scope === "clause" || selection == null, "Selections require clause scope.");
   check(typeof body.question === "string" && body.question.trim(), "Ask a question.");
   check(body.question.length <= 2000, "Question must be 2,000 characters or less.");
   const question = body.question.trim();
   let thread = threadId == null ? null : findThread(store, rows, owner, threadId);
-  const doc = loadDocument(store, docId);
-  const revision = doc.revision;
+  const handbook = loadHandbook();
+  const handbookAsk = scope === "handbook" || isHandbookQuestion(question, handbook);
+  const doc = handbookAsk && !docId ? null : loadDocument(store, docId);
+  const revision = doc?.revision;
   const clauseId = scope === "clause" ? body.clauseId ?? selection?.clauseId : undefined;
-  const clause = scope === "clause" ? selectedClause(doc, clauseId, selection) : null;
+  const clause = !handbookAsk && scope === "clause" ? selectedClause(doc, clauseId, selection) : null;
   const attachmentId = scope === "attachment" ? body.attachmentId : undefined;
-  const file = scope === "attachment" ? linkedFile(store, docId, attachmentId) : null;
-  check(scope !== "attachment" || file, "Linked attachment not found.", 404);
-  const docs = scope === "portfolio" ? portfolioDocuments(store) : null;
+  const file = !handbookAsk && scope === "attachment" ? linkedFile(store, docId, attachmentId) : null;
+  check(handbookAsk || scope !== "attachment" || file, "Linked attachment not found.", 404);
+  const docs = scope === "portfolio" && !handbookAsk ? portfolioDocuments(store) : null;
   const history = (thread?.turns || [])
-    .filter((turn) => turn.scope === scope && turn.docId === docId &&
+    .filter((turn) => turn.scope === (handbookAsk ? "handbook" : scope) &&
+      (handbookAsk || turn.docId === docId) &&
       turn.clauseId === clauseId && turn.attachmentId === attachmentId && turn.evidence.length)
     .slice(-3)
     .map((turn) => turn.question);
 
-  const local = localAnswer({ doc, docs, clause, file, question, history });
+  const local = handbookAsk
+    ? answerHandbookQuestion(handbook, question)
+    : localAnswer({ doc, docs, clause, file, question, history });
   let result = local;
   if (!local.structured && local.evidence.length && store.aiEnabled() && provider?.complete) {
     result = await outside(() => citedAnswer(local, { provider, timeoutMs, secrets, question, scope, history }));
@@ -185,7 +201,7 @@ export async function assistant({
       "Sign in to this workspace.",
       401,
     );
-    checkCurrentSources(store, docId, revision, local.evidence);
+    checkCurrentSources(store, docId, revision, local.evidence.filter((span) => !span.handbook));
     if (file) check(isDeepStrictEqual(file, linkedFile(store, docId, attachmentId)),
       "The attachment changed. Ask again using the latest text.", 409);
     if (docs) {
@@ -208,13 +224,14 @@ export async function assistant({
 
   const updatedAt = new Date().toISOString();
   const turn = {
-    question, scope, docId, createdAt: updatedAt,
+    question, scope: handbookAsk ? "handbook" : scope, createdAt: updatedAt,
+    ...(docId && { docId }),
     ...(clause && { clauseId }),
     ...(file && { attachmentId }),
     ...result,
     // Even a non-match contributes to the denominator. Hide the whole
     // conversation if access to one of those contracts is revoked.
-    contextDocIds: result.coverage ? [...docs.keys()] : [],
+    contextDocIds: result.coverage && docs ? [...docs.keys()] : [],
   };
   const turns = [...(thread?.turns || []), turn].slice(-MAX_TURNS);
   const next = {

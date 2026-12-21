@@ -740,6 +740,45 @@ async function checkPresignatureHygiene(page) {
   console.log("Pre-signature hygiene flags, clean sample, and PDF Review and Confirm ✓");
 }
 
+async function checkHandbook() {
+  const page = await open(origin, 1440, 900);
+  await page.getByRole("link", { name: "Handbook", exact: true }).focus();
+  await page.keyboard.press("Enter");
+  await heading(page, "Quill platform handbook");
+  await visible(page.getByRole("navigation", { name: "Handbook contents" }));
+  await page.getByRole("button", { name: "Glossary", exact: true }).focus();
+  await page.keyboard.press("Enter");
+  await visible(page.getByRole("heading", { name: "3. Glossary", exact: true }));
+  await visible(page.getByText("Saved review rules"));
+  const demo = await page.locator(".hbBody pre").first().innerText();
+  assert.match(demo, /npm ci\n/);
+  await page.getByRole("button", { name: "Ask Quill panel", exact: true }).focus();
+  await page.keyboard.press("Enter");
+  await visible(page.locator(".aqPanel"));
+  await page.keyboard.press("Escape");
+  await page.locator(".aqPanel").waitFor({ state: "hidden" });
+  await page.getByRole("button", { name: "Ask Quill", exact: true }).click();
+  await visible(page.locator(".aqPanel"));
+  assert.equal(await page.locator(".aqScopes").getByRole("button", { name: "Handbook", exact: true }).getAttribute("aria-pressed"), "true");
+  await page.getByLabel("Question for Quill").fill("What is a playbook?");
+  await click(page, "Send question");
+  const citation = page.getByTitle("Show this handbook section").first();
+  await visible(citation);
+  assert.match(await citation.innerText(), /Playbook/);
+  await citation.click();
+  await heading(page, "Quill platform handbook");
+  assert.equal(new URL(page.url()).searchParams.get("view"), "handbook");
+  await page.getByRole("link", { name: "Ask Quill", exact: true }).click();
+  await click(page, "New chat");
+  await click(page.locator(".aqScopes"), "Handbook");
+  await page.getByLabel("Question for Quill").fill("What is the market-standard liability cap for SaaS contracts?");
+  await click(page, "Send question");
+  await visible(page.getByText("The handbook does not cover this question."));
+  assert.equal(await page.getByTitle("Show this handbook section").count(), 0);
+  await page.close();
+  console.log("Handbook reader, keyboard open/close, Ask Quill handbook citation, and not-covered abstain ✓");
+}
+
 async function checkRenewalEvidence() {
   const page = await open(origin, 1440, 900);
   await page.getByRole("link", { name: "Ask Quill", exact: true }).click();
@@ -1889,6 +1928,7 @@ try {
   await checkPlaybookImport(a);
   await checkInspector(a);
   await checkHorizonMorningBrief(a);
+  await checkHandbook();
   await checkRepositorySearch(a);
   await checkMemoryPlaybookGaps(a);
   await checkPortfolioRiskMap(a);

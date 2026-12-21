@@ -8,6 +8,7 @@ import { isDeepStrictEqual } from "node:util";
 import { check, Workspace } from "./access.js";
 import { seedDemoWorkspace } from "./demo.js";
 import { assistant, citationView, forgetAssistantDocument } from "./assistant.js";
+import { handbookPayload } from "./handbook.js";
 import {
   assignableAccounts,
   approvalRuntimeInfo,
@@ -733,6 +734,9 @@ export function createHandler(options) {
           outside: (work) => store.outsideTransaction(work),
           authorize: () => reauthorize(actor),
         }));
+      }
+      if (req.method === "GET" && route === "/api/handbook") {
+        return json(handbookPayload());
       }
       // Layer 6: Native Streamable HTTP Model Context Protocol (MCP) endpoint
       // Accepts both /api/mcp (receives Path=/api protected-mode cookies) and /mcp
