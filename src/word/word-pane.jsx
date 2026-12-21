@@ -14,7 +14,8 @@ import {
   UserPlus,
   X,
 } from "lucide-react";
-import { Icon, Menu, link, useDesk } from "../client/ui.jsx";
+import { Icon, Menu, link, response, useDesk } from "../client/ui.jsx";
+import { readDocx } from "../domain/docx.js";
 import { connectWord } from "./word.js";
 import "./word-pane.css";
 
@@ -72,7 +73,8 @@ function Recovery({ status, close, recover, busy, disconnect }) {
 
 export default function WordHeader({ bridge }) {
   const desk = useDesk();
-  const { doc, role, connected, setConnected, wordSelection, setWordSelection, show, toast } = desk;
+  const { doc, role, connected, setConnected, wordSelection, setWordSelection, show, toast, online, receive } =
+    desk;
   const current = useRef(desk);
   current.current = desk;
   const active = useRef(false);
@@ -80,6 +82,8 @@ export default function WordHeader({ bridge }) {
   const [busy, setBusy] = useState(false);
   const [status, setStatus] = useState({});
   const [compare, setCompare] = useState(false);
+  const [dropping, setDropping] = useState(false);
+  const [dropNote, setDropNote] = useState("");
   const canEdit = () => active.current && ["owner", "reviewer"].includes(current.current.role);
   const viewer = !["owner", "reviewer"].includes(role);
   const paused = status.state === "paused";
@@ -157,8 +161,72 @@ export default function WordHeader({ bridge }) {
     });
   }
   const locked = busy || ["writing", "saving"].includes(status.state);
+  async function attachFiles(fileList) {
+    if (viewer || busy) return;
+    const files = [...fileList].filter((file) => /\.(txt|docx)$/i.test(file.name));
+    if (!files.length) return toast("Drop a TXT or DOCX file for extra context.");
+    setBusy(true);
+    try {
+      let project = await response("/api/projects?reviewId=" + encodeURIComponent(doc.id));
+      if (!project) {
+        const created = await response("/api/projects?id=" + encodeURIComponent(doc.id), {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({
+            type: "create",
+            name: `${doc.title} context`,
+            instructions: "",
+            reviewId: doc.id,
+          }),
+        });
+        project = created.project;
+        if (created.doc) receive(created.doc);
+      }
+      for (const file of files) {
+        const txt = /\.txt$/i.test(file.name);
+        if (file.size > (txt ? 200000 : 20 * 1024 * 1024)) throw Error("Choose a smaller file.");
+        const text = txt
+          ? await file.text()
+          : (await readDocx(await file.arrayBuffer(), file.name)).clauses.map((c) => c.text).join("\n");
+        if (!text.trim()) throw Error("No text found in this file.");
+        if (text.length > 50000) throw Error("Attachment must be 50,000 characters or less.");
+        project = await response("/api/projects?id=" + encodeURIComponent(doc.id), {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ type: "attach", projectId: project.id, name: file.name, text }),
+        });
+      }
+      setDropNote(`${project.attachments.length} context file${project.attachments.length === 1 ? "" : "s"} attached`);
+      toast("Context files attached to this matter");
+    } catch (error) {
+      toast(error.message || "Could not attach that file.");
+    } finally {
+      setBusy(false);
+      setDropping(false);
+    }
+  }
   return (
-    <div className={`wordBar${quote ? " withQuote" : ""}`} aria-label="Quill for Word" role="region">
+    <div
+      className={`wordBar${quote ? " withQuote" : ""}${dropping ? " dropping" : ""}`}
+      aria-label="Quill for Word"
+      role="region"
+      onDragEnter={(event) => {
+        if (viewer) return;
+        event.preventDefault();
+        setDropping(true);
+      }}
+      onDragOver={(event) => {
+        if (viewer) return;
+        event.preventDefault();
+      }}
+      onDragLeave={(event) => {
+        if (!event.currentTarget.contains(event.relatedTarget)) setDropping(false);
+      }}
+      onDrop={(event) => {
+        event.preventDefault();
+        attachFiles(event.dataTransfer.files);
+      }}
+    >
       <div className="wordRow">
         <a
           className="wordReview"
@@ -217,20 +285,28 @@ export default function WordHeader({ bridge }) {
         ) : !host ? (
           <>
             <small>Word is not connected.</small>
+            <span className={`wordSync ${online ? "live" : ""}`} role="status" title="Web Desk sync">
+              Sync • {online ? "Web Desk" : "offline"}
+            </span>
             <button className="wordAction" onClick={() => show({ type: "word" })}>
-              Setup guide
+              30-second setup
             </button>
           </>
         ) : !connected ? (
-          <button
-            className="wordAction primary"
-            disabled={busy}
-            onClick={() => connect("pull")}
-            title="Import Word text, revisions and comments into a new Quill review"
-          >
-            <CheckCheck />
-            {busy ? "Connecting…" : "Review open document"}
-          </button>
+          <>
+            <button
+              className="wordAction primary"
+              disabled={busy}
+              onClick={() => connect("pull")}
+              title="Import Word text, revisions and comments into a new Quill review"
+            >
+              <CheckCheck />
+              {busy ? "Connecting…" : "Review open document"}
+            </button>
+            <span className={`wordSync ${online ? "live" : ""}`} role="status" title="Web Desk sync">
+              Sync • {online ? "Web Desk" : "offline"}
+            </span>
+          </>
         ) : paused ? (
           <>
             <span className="wordState attention" role="status" title={status.message}>
@@ -250,6 +326,9 @@ export default function WordHeader({ bridge }) {
               {pending || locked ? <RefreshCw /> : <CloudCheck />}
               <span>{pending ? "Pending writes" : status.message}</span>
             </span>
+            <span className={`wordSync ${online ? "live" : ""}`} role="status" title="Web Desk sync">
+              Sync • {online ? "Web Desk" : "offline"}
+            </span>
             <button className="wordAction outline" disabled={pending || locked} onClick={capture}>
               <MousePointer2 />
               Check selection
@@ -257,6 +336,11 @@ export default function WordHeader({ bridge }) {
           </>
         )}
       </div>
+      {!viewer && (
+        <div className="wordDrop" aria-label="Drop extra context files">
+          {dropping ? "Drop TXT or DOCX files to attach" : dropNote || "Drop extra context files here"}
+        </div>
+      )}
       {quote && connected && (
         <div className="wordQuote" title={quote}>
           “{quote}”
