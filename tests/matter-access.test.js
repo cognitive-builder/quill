@@ -298,6 +298,8 @@ test("shared endpoints are guarded only for partial views and audit appends keep
     assert.deepEqual(store.readCollection("memory").outcomes, []);
     assert.throws(() => store.writeCollection("memory", {}), denied);
     assert.throws(() => store.readCollection("provenance"), denied);
+    checkMatterRoute(store, reviewer, "/api/provenance");
+    assert.equal(store.readCollection("provenance").entries[0].docId, "restricted");
     checkMatterRoute(store, reviewer, "/api/first-pass");
     store.writeCollection(
       "provenance",

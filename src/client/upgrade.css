@@ -69,7 +69,7 @@
   background: #edf2ff;
 }
 .reviewTop {
-  padding: 6px 19px 0;
+  padding: 4px 19px 0;
 }
 .reviewTop h2 {
   font-size: 18px;
@@ -969,6 +969,75 @@
   display: block;
   margin-top: 2px;
   color: var(--ink);
+}
+.provenanceLog {
+  margin-top: 10px;
+  padding: 10px 12px;
+  border-radius: 10px;
+  border: 1px solid var(--line);
+  background: #f8faf7;
+}
+.provenanceLog .provenanceToggle {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 0;
+  border: 0;
+  background: none;
+  color: var(--ink);
+  font-size: 12px;
+  font-weight: 650;
+}
+.provenanceLog p,
+.provenanceLog small {
+  margin: 4px 0 0;
+  font-size: 11.5px;
+  line-height: 1.45;
+  color: var(--muted);
+}
+.provenanceBody {
+  margin-top: 8px;
+}
+.provenanceBody ol {
+  margin: 8px 0 0;
+  padding: 0;
+  list-style: none;
+  max-height: 220px;
+  overflow: auto;
+}
+.provenanceBody li {
+  padding: 8px 0;
+  border-top: 1px solid var(--line);
+}
+.provenanceBody li .line {
+  align-items: flex-start;
+  gap: 8px;
+}
+.provenanceBody strong {
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+.provenanceBody time {
+  flex: none;
+  white-space: nowrap;
+  font-size: 11px;
+  color: var(--muted);
+}
+.provenanceBody .issueSource {
+  display: block;
+  margin-top: 4px;
+  text-align: left;
+}
+.provenanceExports {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin-top: 10px;
+}
+.provenanceExports a {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
 }
 .firstPassTrace {
   margin: 0 0 10px;
@@ -1978,6 +2047,180 @@ dialog.wide .modalTitle h2 {
 .pillFailed {
   background: #fdecea;
   color: #b42318;
+}
+
+/* Wave 1 item 11: TASKS | PLAYBOOK | PRECEDENT inspector */
+.inspectorSwitch {
+  display: flex;
+  gap: 4px;
+  padding: 2px 12px 0;
+  border-bottom: 1px solid var(--line);
+}
+.inspectorSwitch button {
+  flex: 1;
+  min-height: 24px;
+  padding: 2px 6px 4px;
+  border-radius: 0;
+  color: var(--muted);
+  font-size: 11px;
+  font-weight: 700;
+  letter-spacing: 0.04em;
+  gap: 5px;
+}
+.inspectorSwitch button.active {
+  color: #274fcf;
+  box-shadow: inset 0 -2px 0 var(--blue);
+}
+.inspectorSwitch button span {
+  font-size: 10px;
+  line-height: 16px;
+  min-width: 16px;
+  border-radius: 6px;
+  background: #f0f2f6;
+  color: #6c7992;
+  font-weight: 640;
+}
+.inspectorSwitch button.active span {
+  color: #2e56d0;
+  background: #eaf0ff;
+}
+.inspectorPane {
+  display: grid;
+  gap: 10px;
+}
+.inspectorLead h3 {
+  margin: 0;
+  font-size: 14px;
+}
+.playbookInspector .inspectorLead p,
+.playbookInspector .inspectorLead small {
+  margin-top: 2px;
+}
+.inspectorRulePick {
+  display: grid;
+  gap: 4px;
+  font-size: 12px;
+  color: var(--muted);
+}
+.inspectorRulePick select {
+  width: 100%;
+  min-height: 32px;
+}
+.inspectorMeta,
+.inspectorLead small {
+  margin: 4px 0 0;
+  color: var(--muted);
+  font-size: 12px;
+}
+.inspectorRuleList {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: grid;
+  gap: 4px;
+}
+.inspectorRuleList button {
+  width: 100%;
+  justify-content: space-between;
+  padding: 6px 8px;
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  background: #fff;
+  font-size: 12px;
+}
+.inspectorRuleList button.active {
+  border-color: #86a2f3;
+  background: #f5f8ff;
+}
+.inspectorRuleCard,
+.inspectorEdit,
+.ruleEditCard {
+  border: 1px solid var(--line);
+  border-radius: 10px;
+  padding: 8px;
+  background: #fff;
+}
+.failureReason {
+  margin: 6px 0;
+  padding: 6px 8px;
+  border-radius: 8px;
+  background: #fff7f6;
+}
+.failureReason p {
+  margin: 4px 0;
+  font-size: 12.5px;
+}
+.inspectorLadder {
+  display: grid;
+  gap: 4px;
+  margin: 8px 0 0;
+}
+.inspectorRung {
+  border: 1px solid #d7deeb;
+  border-radius: 8px;
+  padding: 4px 8px;
+  background: #f8fafc;
+}
+.inspectorRung.active {
+  border-color: #86a2f3;
+  background: #f5f8ff;
+}
+.inspectorRung-walk_away {
+  background: repeating-linear-gradient(-45deg, #fff7ed, #fff7ed 8px, #ffedd5 8px, #ffedd5 16px);
+  border-color: #fdba74;
+}
+.inspectorRung p {
+  margin: 2px 0 0;
+  font-size: 12px;
+}
+.inspectorRung .inspectorApprover {
+  margin-left: auto;
+  color: var(--muted);
+  font-weight: 500;
+}
+.playbookInspector .inspectorEdit .excerpt {
+  max-height: 2.2em;
+  overflow: hidden;
+}
+.playbookInspector .inspectorEditActions {
+  margin-top: 6px;
+}
+.proposedChangesHead {
+  margin: 6px 0 4px;
+}
+.inspectorEditActions {
+  margin-top: 8px;
+  flex-wrap: wrap;
+}
+.ruleEditHead {
+  display: flex;
+  justify-content: space-between;
+  gap: 8px;
+  margin-bottom: 6px;
+  font-size: 12px;
+}
+.issue .showClause {
+  height: 22px;
+  padding: 0 4px;
+  font-size: 11px;
+  color: #2e56d0;
+  font-weight: 650;
+  flex-shrink: 0;
+}
+.issue.current > .line:first-child {
+  flex-wrap: nowrap;
+  gap: 6px;
+}
+.issue.current {
+  padding: 10px 12px 10px;
+}
+.issue.current .excerpt {
+  max-height: 4.6em;
+  overflow: hidden;
+}
+.pane .inspectorSwitch button {
+  font-size: 10px;
+  padding: 3px 4px 5px;
 }
 
 

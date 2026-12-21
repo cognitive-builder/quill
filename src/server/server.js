@@ -33,7 +33,8 @@ import {
   runFirstPassTrace,
 } from "../domain/firstpass.js";
 import { buildPreflightProof, composeCoverEmail } from "../domain/handoff.js";
-import { lookupPrecedent, PRECEDENT_LABEL } from "../domain/precedent.js";
+import { acceptedPrecedent } from "../domain/inspector.js";
+import { PRECEDENT_LABEL } from "../domain/precedent.js";
 import { extractDealMetrics, scoreDocumentRisk } from "../domain/risk.js";
 import {
   matchVendorForDoc,
@@ -90,7 +91,17 @@ import {
 import { runDealDeskCopilot } from "../domain/agent.js";
 import { managesMatter, mayDecide } from "../domain/assignments.js";
 import { reconcileObligations, scheduleRenewalWatch } from "../domain/obligations.js";
-import { appendProvenanceEntry, createProvenanceLedger } from "../domain/provenance.js";
+import {
+  appendProvenanceEntry,
+  createProvenanceLedger,
+  exportProvenanceJson,
+  exportProvenancePdf,
+  firstPassProvenanceEntry,
+  humanDecisionProvenanceEntry,
+  matterProvenanceView,
+  playbookProvenance,
+  verifiedSpansFromDoc,
+} from "../domain/provenance.js";
 import { dispatchWebhookEvent, handleV1Api } from "./api.js";
 import { createMcpServer } from "./mcp.js";
 import {
@@ -119,6 +130,7 @@ import {
 import { decorateLibraryBook, importPlaybook, readPlaybookUpload } from "../domain/playbook-import.js";
 import {
   briefSystem,
+  CLAUSE_REWRITE_VERSION,
   COVER_EMAIL_VERSION,
   coverEmailSystem,
   FIRST_PASS_VERSION,
@@ -157,7 +169,7 @@ const types = {
 };
 const documentReads = new Set([
   "/api/events", "/api/doc", "/api/version", "/api/consistency", "/api/hygiene",
-  "/api/risk", "/api/lifecycle", "/api/approvals",
+  "/api/risk", "/api/lifecycle", "/api/approvals", "/api/provenance",
 ]);
 
 // Receive and validate the complete request before checking out a database
@@ -203,7 +215,7 @@ function requestCatalog(url) {
   const route = url.pathname;
   if (["/api/session", "/api/login", "/api/logout"].includes(route)) return { recordsOnly: [] };
   if (["/api/list", "/api/policies", "/api/playbooks"].includes(route)) return { indexOnly: true };
-  if (["/api/doc", "/api/version", "/api/events", "/api/consistency"].includes(route)) {
+  if (["/api/doc", "/api/version", "/api/events", "/api/consistency", "/api/hygiene", "/api/provenance"].includes(route)) {
     return { documentId: url.searchParams.get("id") || "sample" };
   }
   return {
@@ -279,14 +291,50 @@ export function createHandler(options) {
   const getMemory = () =>
     store.readCollection("memory", () => store.writeCollection("memory", createMemoryStore()));
   const getObligations = () => store.readCollection("obligations", []);
-  const getProvenance = () =>
-    store.readCollection("provenance", () => store.writeCollection("provenance", createProvenanceLedger()));
+  // Reading provenance must not initialize the ledger. Document-scoped
+  // PostgreSQL catalogs can load the collection, but they cannot write it.
+  const getProvenance = () => store.readCollection("provenance", createProvenanceLedger);
   const getWebhooks = () => store.readCollection("webhooks", []);
   const getWebhookDeliveries = () => store.readCollection("webhook-deliveries", []);
   const recordProvenance = (entry) => {
     const next = appendProvenanceEntry(getProvenance(), entry);
     store.writeCollection("provenance", next);
     return next;
+  };
+  const aiModel = () => (store.aiEnabled() && provider ? providerLabel(provider) : "deterministic");
+  const alreadyRecorded = (docId, eventType, revision) =>
+    getProvenance().entries.some(
+      (entry) => entry.docId === docId && entry.eventType === eventType && entry.metadata?.revision === revision,
+    );
+  const recordFirstPass = (doc, actor, extra = {}) => {
+    const enabled = store.aiEnabled() && Boolean(provider);
+    recordProvenance(
+      firstPassProvenanceEntry(doc, {
+        actor,
+        model: enabled ? providerLabel(provider) : "deterministic",
+        promptVersion: enabled ? FIRST_PASS_VERSION : null,
+        aiEnabled: enabled,
+        ...extra,
+      }),
+    );
+    if (enabled && (doc.rules || []).some((rule) => rule.source === "ai")) {
+      const spans = verifiedSpansFromDoc(doc).filter((span) => span.source === "ai");
+      recordProvenance({
+        docId: doc.id,
+        eventType: "first_pass.ai",
+        actor,
+        model: providerLabel(provider),
+        promptVersion: FIRST_PASS_VERSION,
+        outputSummary: `Cited AI added ${spans.length} verified finding${spans.length === 1 ? "" : "s"}.`,
+        citations: spans,
+        metadata: {
+          governed: true,
+          ...playbookProvenance(doc),
+          verifiedSpans: spans,
+          aiEnabled: true,
+        },
+      });
+    }
   };
   const logDeliveries = (deliveries) => {
     if (deliveries.length) {
@@ -361,6 +409,11 @@ export function createHandler(options) {
     if (owner) doc.ownerUsername = owner.username;
     return doc;
   };
+  const saveSample = (doc) => {
+    save(doc);
+    recordFirstPass(doc, doc.owner || "Alex Morgan");
+    return doc;
+  };
   store.onRevoke = (token) => {
     for (const set of clients.values())
       for (const client of set)
@@ -396,7 +449,7 @@ export function createHandler(options) {
     const obligations = getObligations();
     const keep = obligations.filter((item) => item.docId !== id);
     if (keep.length !== obligations.length) store.writeCollection("obligations", keep);
-    if (id === "sample") store.write(file, sample());
+    if (id === "sample") saveSample(sample());
     else store.removeFile(file);
     store.log(owner, owner ? "Deleted review" : "Retention expired", id);
     store.afterCommit(() => {
@@ -409,7 +462,7 @@ export function createHandler(options) {
     for (const { id, versionAt } of store.reviewIndex()) if (Date.parse(versionAt) <= cutoff) remove(id);
   }
   if (options.demo && !store.protectedMode) seedDemoWorkspace(store);
-  if (!store.has("sample")) save(sample());
+  if (!store.has("sample")) saveSample(sample());
   sweep();
   let maintaining = false;
   let maintenance;
@@ -530,8 +583,15 @@ export function createHandler(options) {
         docId: doc.id,
         eventType: channel === "email_link" ? "approvals.email_decide" : "approvals.decide",
         actor,
+        model: "human",
         outputSummary: `Approval decision "${decision}" on step ${stepId} (${remainingOpen} open)`,
-        metadata: signal,
+        metadata: {
+          ...signal,
+          governed: true,
+          humanDecision: decision,
+          ...playbookProvenance(doc),
+          ...(channel === "email_link" ? { emailLinkAt: new Date(store.now()).toISOString() } : {}),
+        },
       });
       await emitWebhook("approval.decided", { docId: doc.id, title: doc.title, actor, ...signal });
       return { ...signal, approvals, ...(user && { workflow }) };
@@ -1032,6 +1092,26 @@ export function createHandler(options) {
             hiddenRedlines: hiddenRedlines(doc),
           });
         }
+        if (route === "/api/provenance") {
+          const format = url.searchParams.get("format");
+          const ledger = getProvenance();
+          if (format === "json") {
+            res.writeHead(200, {
+              "Content-Type": "application/json; charset=utf-8",
+              "Content-Disposition": `attachment; filename="quill-provenance-${doc.id}.json"`,
+            });
+            return res.end(JSON.stringify(exportProvenanceJson(ledger, { docId: doc.id }), null, 2));
+          }
+          if (format === "pdf") {
+            res.writeHead(200, {
+              "Content-Type": "application/pdf",
+              "Content-Disposition": `attachment; filename="quill-provenance-${doc.id}.pdf"`,
+            });
+            return res.end(exportProvenancePdf(ledger, { docId: doc.id }));
+          }
+          store.log(actor, "Read provenance", doc.id);
+          return json(matterProvenanceView(ledger, doc.id));
+        }
         if (route === "/api/risk") {
           const linked = loadLinkedProject(id);
           const playbook = resolvePlaybook(doc.settings || {}, savedPlaybooks(doc.settings));
@@ -1175,6 +1255,31 @@ export function createHandler(options) {
             : undefined,
         }));
         if (enabled) rememberUsage(actor, "AI assist", id, result.generated ? PROMPT_VERSION : null);
+        recordProvenance({
+          docId: doc.id,
+          eventType: "brief.ask",
+          actor: actor.name || "Reviewer",
+          model: result.generated ? aiModel() : "deterministic",
+          promptVersion: result.generated ? PROMPT_VERSION : null,
+          input: { revision: doc.revision },
+          outputSummary: result.generated
+            ? "Cited brief answer recorded from verified spans."
+            : "Brief used local evidence with cited AI off or unverified.",
+          citations: result.citations || [],
+          metadata: {
+            governed: true,
+            ...playbookProvenance(doc),
+            verifiedSpans: (result.citations || []).map((citation) => ({
+              clauseId: citation.clauseId,
+              start: citation.start,
+              end: citation.end,
+              quote: String(citation.quote || "").slice(0, 400),
+              verified: true,
+              source: "brief",
+            })),
+            aiEnabled: Boolean(result.generated),
+          },
+        });
         return json({
           ...result,
           revision: doc.revision,
@@ -1204,7 +1309,7 @@ export function createHandler(options) {
         const clauseId = url.searchParams.get("clauseId");
         const clause = doc.clauses.find((item) => item.id === clauseId) || doc.clauses.find((item) => item.kind === "p");
         const query = url.searchParams.get("q") || clause?.text || "";
-        const found = lookupPrecedent(query, [...store.documents()], { excludeId: reviewId });
+        const found = acceptedPrecedent(query, [...store.documents()], { excludeId: reviewId });
         store.log(actor, "Read workspace precedent", reviewId);
         return json({ ...found, label: PRECEDENT_LABEL, clauseId: clause?.id || null });
       }
@@ -1733,6 +1838,22 @@ export function createHandler(options) {
         if (note.usedAi) {
           store.log(user, `Cover email draft · ${COVER_EMAIL_VERSION}`, doc.id);
         }
+        if (!alreadyRecorded(doc.id, "cover_email.draft", doc.revision)) {
+          recordProvenance({
+            docId: doc.id,
+            eventType: "cover_email.draft",
+            actor: user.name || "Legal Team",
+            model: note.usedAi ? aiModel() : "deterministic",
+            promptVersion: note.usedAi ? COVER_EMAIL_VERSION : null,
+            outputSummary: "Diplomatic cover email drafted. Quill does not send the email.",
+            metadata: {
+              governed: true,
+              revision: doc.revision,
+              ...playbookProvenance(doc),
+              aiEnabled: Boolean(note.usedAi),
+            },
+          });
+        }
         return json({
           ...note,
           preflight: buildPreflightProof(doc, body.mode || "redline", { recipient: "counterparty" }),
@@ -1945,15 +2066,58 @@ export function createHandler(options) {
         }
         save(doc, ["import", "sample"].includes(nextAction.type) ? user : null);
         store.log(user, `${nextAction.type} · v${doc.revision}`, doc.id);
-        if (nextAction.type === "run" || route === "/api/first-pass") {
+        if (nextAction.type === "run" || nextAction.type === "sample" || route === "/api/first-pass") {
+          recordFirstPass(doc, author);
+        }
+        if (nextAction.type === "decide") {
+          recordProvenance(
+            humanDecisionProvenanceEntry(doc, {
+              actor: author,
+              status: nextAction.status,
+              ids: nextAction.ids || [],
+            }),
+          );
+        }
+        if (nextAction.type === "rewrite") {
+          const usedAi = Boolean(nextAction.rewriteAfter);
           recordProvenance({
             docId: doc.id,
-            eventType: "first_pass.run",
+            eventType: "rewrite.propose",
             actor: author,
-            model: store.aiEnabled() && provider ? providerLabel(provider) : "deterministic",
-            promptVersion: store.aiEnabled() && provider ? FIRST_PASS_VERSION : null,
-            input: { revision: doc.revision, playbookId: doc.settings?.playbookId || null },
-            outputSummary: `First-pass review completed at v${doc.revision} (${(doc.changes || []).length} tracked/proposed items).`,
+            model: usedAi ? aiModel() : "deterministic",
+            promptVersion: usedAi ? CLAUSE_REWRITE_VERSION : null,
+            outputSummary: usedAi
+              ? "Cited AI rewrite proposed for reviewer confirmation."
+              : "Deterministic rewrite proposed for reviewer confirmation.",
+            citations: verifiedSpansFromDoc({
+              rules: [],
+              changes: (doc.changes || []).filter((change) => change.clauseId === nextAction.clauseId),
+            }),
+            metadata: {
+              governed: true,
+              ...playbookProvenance(doc),
+              verifiedSpans: verifiedSpansFromDoc({
+                rules: [],
+                changes: (doc.changes || []).filter((change) => change.clauseId === nextAction.clauseId),
+              }),
+              aiEnabled: usedAi,
+            },
+          });
+        }
+        if (nextAction.type === "redlines") {
+          const usedAi = Boolean(nextAction.redlineAi);
+          recordProvenance({
+            docId: doc.id,
+            eventType: "redlines.review",
+            actor: author,
+            model: usedAi ? aiModel() : "deterministic",
+            promptVersion: usedAi ? REDLINE_REVIEW_VERSION : null,
+            outputSummary: `Redline review summarized ${(doc.redlineReview?.items || []).length} items.`,
+            metadata: {
+              governed: true,
+              ...playbookProvenance(doc),
+              aiEnabled: usedAi,
+            },
           });
         }
         return json(

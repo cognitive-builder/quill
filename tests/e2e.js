@@ -821,6 +821,95 @@ async function checkRenewalEvidence() {
   console.log("Both renewal groups, selected sources on Back, pending notices, comparison and composer clearance ✓");
 }
 
+async function checkInspector(page) {
+  await page.goto(`${origin}/?id=sample`);
+  await visible(page.getByRole("tab", { name: /^TASKS/ }));
+  await visible(page.getByRole("button", { name: /^Suggestions/ }));
+  await heading(page, payment);
+  await page.getByRole("tab", { name: /^PLAYBOOK/ }).click();
+  await visible(page.getByLabel("Playbook inspector"));
+  await visible(page.getByText("Failure reason"));
+  await visible(page.getByLabel("Active playbook ladder"));
+  await visible(page.getByText("Walk-away"));
+  await visible(page.getByLabel("Playbook inspector").getByRole("button", { name: "Track edit" }).first());
+  await visible(page.getByLabel("Playbook inspector").getByRole("button", { name: "Regenerate" }).first());
+  const playbookText = await page.getByLabel("Playbook inspector").innerText();
+  assert.doesNotMatch(playbookText, /market standard|off standard in \d+%/i);
+  await page.getByRole("button", { name: "Show", exact: true }).first().click();
+  await visible(page.getByLabel("Playbook inspector"));
+  await page.getByRole("tab", { name: /^PRECEDENT/ }).click();
+  await visible(page.getByLabel("Precedent inspector"));
+  await visible(page.getByText(/Verified accepted language from prior workspace deals/));
+  await page.getByLabel("Precedent inspector").getByText(/Looking up workspace precedent|No workspace precedent|Verified accepted language/).first().waitFor();
+  const precedentText = await page.getByLabel("Precedent inspector").innerText();
+  assert.doesNotMatch(precedentText, /market standard|industry standard/i);
+  await page.getByRole("tab", { name: /^TASKS/ }).click();
+  await visible(page.getByRole("button", { name: /^Suggestions/ }));
+  await heading(page, payment);
+
+  const imported = await post("action?id=sample", {
+    author: "Review lead",
+    action: {
+      type: "import",
+      doc: {
+        title: "Multi-span payment MSA",
+        clauses: [
+          { id: "title", kind: "title", text: "Multi-span payment MSA" },
+          {
+            id: "intro",
+            kind: "p",
+            text: 'This Agreement is between Northstar Labs, Inc. ("Client") and Meridian Studio LLC ("Provider").',
+          },
+          { id: "h1", kind: "heading", text: "1. Fees and Payment" },
+          {
+            id: "p1",
+            kind: "p",
+            text: "Client shall pay all undisputed invoices within fifteen (15) days of receipt.",
+          },
+          { id: "h2", kind: "heading", text: "2. Additional Fees" },
+          {
+            id: "p2",
+            kind: "p",
+            text: "Client shall pay all undisputed invoices within fifteen (15) days of receipt for additional services.",
+          },
+        ],
+      },
+    },
+  });
+  await post(`action?id=${imported.id}`, {
+    author: "Review lead",
+    action: {
+      type: "run",
+      settings: imported.settings,
+      expectedRevision: imported.revision,
+    },
+  });
+  await page.goto(`${origin}/?id=${imported.id}`);
+  await finishReview(page, imported.id);
+  await visible(page.getByText(/Proposed change\(s\) \[2\]/));
+  await page.getByRole("tab", { name: /^PLAYBOOK/ }).click();
+  await visible(page.getByText(/Proposed change\(s\) \[2\]/));
+  await page.getByRole("tab", { name: /^TASKS/ }).click();
+  await visible(page.getByRole("button", { name: "Show", exact: true }).first());
+  console.log("TASKS, PLAYBOOK, PRECEDENT inspector and multi-span rule cards ✓");
+}
+
+async function checkProvenance(page) {
+  const log = page.getByLabel("Governed AI provenance");
+  await visible(log.getByRole("button", { name: /^Provenance · \d+ governed actions?$/ }));
+  const collapsed = await log.innerText();
+  assert.match(collapsed, /Deterministic review/);
+  assert.doesNotMatch(collapsed, /market standard|off standard in \d+%/i);
+  await log.getByRole("button", { name: /^Provenance · \d+ governed actions?$/ }).click();
+  await visible(log.getByText("Counts come only from recorded workspace actions. Quill does not invent telemetry."));
+  await visible(log.getByRole("link", { name: "Export JSON" }));
+  await visible(log.getByRole("link", { name: "Export PDF" }));
+  const expanded = await log.innerText();
+  assert.match(expanded, /first_pass\.run|human\.accept|Chain verified/);
+  assert.doesNotMatch(expanded, /market standard|QUILL_AI_KEY|api[_-]?key/i);
+  console.log("Governed AI provenance log, deterministic model, and JSON/PDF export ✓");
+}
+
 async function checkReviewExceptions(page, mixedId) {
   await page.goto(origin);
   const ref = `Matter ${mixedId.slice(0, 8)}`;
@@ -1285,6 +1374,7 @@ try {
   const read = async () => (await fetch(`${origin}/api/doc?id=${docId}`)).json();
   assert.equal((await read()).revision, 1);
   await checkIssues(a, 5);
+  await checkProvenance(a);
   if (process.env.QUILL_SCREENSHOT) await a.screenshot({ path: process.env.QUILL_SCREENSHOT });
 
   let pane;
@@ -1511,6 +1601,8 @@ try {
   await checkIntake(a);
   await checkPlaybookLadders(a);
   await checkPlaybookImport(a);
+  await checkInspector(a);
+  await checkProvenance(a);
   await checkNegotiationPosture(a);
   await checkDealRiskScoring(a);
   await checkReviewScope(a);

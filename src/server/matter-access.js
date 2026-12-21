@@ -199,7 +199,11 @@ function checkCollection(scope, name, write) {
   // Never filter or rewrite the shared chain. The only trusted consumers
   // append audit events or return a verification boolean, not ledger data.
   if (name === "provenance") {
-    permit(ledgerWriters.has(scope.route) || /^\/api\/v1\/contracts\/[^/]+$/.test(scope.route));
+    permit(
+      ledgerWriters.has(scope.route) ||
+        scope.route === "/api/provenance" ||
+        /^\/api\/v1\/contracts\/[^/]+$/.test(scope.route),
+    );
   }
 }
 

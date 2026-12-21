@@ -35,8 +35,11 @@ import { valueSourceLabel } from "./insights-data.js";
 import { hiddenRedlines, reviewScopeLabel, scopeSettings } from "../domain/rounds.js";
 import { ReviewScope } from "./review-scope.jsx";
 import { FirstPassTrace, ScopeDisclosure } from "./first-pass.jsx";
+import { ProvenanceLog } from "./provenance.jsx";
 import WordChat from "../word/word-chat.jsx";
 import { placeholderWarnings } from "../domain/word-review.js";
+import { groupRuleEdits, inspectorCounts } from "../domain/inspector.js";
+import { InspectorSwitch, PlaybookInspector, PrecedentInspector } from "./inspector.jsx";
 
 function Comment({ item }) {
   const { doc, focus, act, selected, role } = useDesk();
@@ -107,7 +110,7 @@ function Comment({ item }) {
 
 const canDecide = (c) => !c.nativeOnly && !c.escalated && !c.conflict;
 function Suggestion({ item: c, decide, active, riskItem }) {
-  const { doc, focus, propose, show, role, act, reveal, setTab, filterBy } = useDesk();
+  const { doc, focus, propose, show, role, act, reveal, setTab, filterBy, setInspector } = useDesk();
   const pending = c.status === "proposed",
     tracked = c.status === "tracked";
   const editable = role !== "viewer" && canDecide(c);
@@ -161,6 +164,9 @@ function Suggestion({ item: c, decide, active, riskItem }) {
                 .text.replace(/^\d+\.\s*/, "")
                 .slice(0, 25)}
               <ArrowUpRight />
+            </button>
+            <button className="showClause" onClick={() => reveal(c)}>
+              Show
             </button>
           </div>
           <h3>
@@ -272,6 +278,28 @@ function Suggestion({ item: c, decide, active, riskItem }) {
                     </button>
                   )}
                 <div className="push" />
+                {pending && c.ruleId && (
+                  <Icon
+                    icon={RotateCcw}
+                    label="Regenerate"
+                    onClick={async () => {
+                      const next = await act(
+                        {
+                          type: "run",
+                          settings: { ...doc.settings, scope: c.clauseId || "", selection: null },
+                          ruleId: c.ruleId,
+                          expectedRevision: doc.revision,
+                        },
+                        "Suggestion regenerated",
+                      );
+                      if (!next) return;
+                      setInspector?.("TASKS");
+                      setTab("Suggestions");
+                      filterBy("All priorities");
+                      focus(c.clauseId);
+                    }}
+                  />
+                )}
                 {pending && (
                   <Icon icon={PenLine} label="Edit suggestion" onClick={() => propose(c.clauseId)} />
                 )}
@@ -414,6 +442,8 @@ export default function Review() {
     toast,
     risk: deskRisk,
     firstPass,
+    inspector = "TASKS",
+    setInspector,
   } = useDesk();
   const [resolved, resolve] = useState(false),
     [past, history] = useState(false);
@@ -460,6 +490,8 @@ export default function Review() {
     [risk],
   );
   const triage = useMemo(() => reviewTriage(doc), [doc]);
+  const inspectorMode = inspector || "TASKS";
+  const counts = useMemo(() => inspectorCounts(doc), [doc]);
   const checksCount = consistency.summary.total + hygiene.summary.total + risk.missingClauseHints.length + uncappedCitations.length;
   const tabs = {
     Suggestions: suggestions.length + triage.acceptCount,
@@ -624,6 +656,8 @@ export default function Review() {
         />
         <Coverage />
       </div>
+      <InspectorSwitch inspector={inspectorMode} setInspector={setInspector} counts={counts} />
+      {inspectorMode === "TASKS" && (
       <div className="tabs">
         {Object.keys(tabs).map((t) => (
           <button key={t} className={tab === t ? "active" : ""} onClick={() => setTab(t)}>
@@ -632,6 +666,8 @@ export default function Review() {
           </button>
         ))}
       </div>
+      )}
+      {inspectorMode === "TASKS" && (
       <div className="filter line">
         {proposals ? (
           <div className="row">
@@ -702,6 +738,7 @@ export default function Review() {
           </div>
         )}
       </div>
+      )}
       {hidden.count > 0 && (
         <div className="hiddenRedlineAlert" role="alert">
           <div>
@@ -722,9 +759,16 @@ export default function Review() {
         </div>
       )}
       <div ref={list} className="cards">
-        {!chat && (
-          <FirstPassTrace trace={firstPass || (doc.firstPassTrace ? { ...doc.firstPassTrace, status: "complete" } : null)} />
-        )}
+        {inspectorMode === "PLAYBOOK" ? (
+          <PlaybookInspector playbook={playbook} selected={selected} highlightId={highlightId} />
+        ) : inspectorMode === "PRECEDENT" ? (
+          <PrecedentInspector
+            clauseId={selected}
+            text={doc.clauses.find((clause) => clause.id === selected)?.text || ""}
+          />
+        ) : (
+        <>
+        {!chat && firstPass && firstPass.status !== "complete" && <FirstPassTrace trace={firstPass} />}
         {(checks || proposals || changes) && uncappedCitations.map((citation) => (
           <article key={citation.clauseId} className="checkCard high">
             <div className="line">
@@ -980,6 +1024,7 @@ export default function Review() {
             </section>
 
             <ScopeDisclosure doc={doc} disclosure={scopeDisclosure} reveal={reveal} />
+            <ProvenanceLog doc={doc} reveal={reveal} />
           </div>
         ) : (
           <>
@@ -1008,19 +1053,32 @@ export default function Review() {
                 ))}
               </section>
             )}
-            {items.map((c, i) =>
-              tab === "Comments" ? (
-                <Comment key={c.id} item={c} />
-              ) : (
-                <Suggestion
-                  key={c.id}
-                  item={c}
-                  active={i === current}
-                  decide={decide}
-                  riskItem={riskByChangeId.get(c.id)}
-                />
-              ),
-            )}
+            {tab === "Comments"
+              ? items.map((c) => <Comment key={c.id} item={c} />)
+              : groupRuleEdits(items).map((group) => {
+                  const cards = group.changes.map((c) => (
+                    <Suggestion
+                      key={c.id}
+                      item={c}
+                      active={items.indexOf(c) === current}
+                      decide={decide}
+                      riskItem={riskByChangeId.get(c.id)}
+                    />
+                  ));
+                  if (!group.multi) return cards;
+                  return (
+                    <section className="ruleEditCard" key={group.key} aria-label={group.label}>
+                      <div className="ruleEditHead">
+                        <strong>
+                          {(doc.settings?.playbook?.rules || []).find((rule) => rule.id === group.ruleId)?.name ||
+                            group.title}
+                        </strong>
+                        <span>{group.label}</span>
+                      </div>
+                      {cards}
+                    </section>
+                  );
+                })}
             {proposals && triage.matchedCount > 0 && (
               <details className="matchedPlaybook">
                 <summary>
@@ -1064,7 +1122,14 @@ export default function Review() {
             )}
           </>
         )}
-        {!checks && !chat && <ScopeDisclosure doc={doc} disclosure={scopeDisclosure} reveal={reveal} />}
+        {!checks && !chat && (
+          <>
+            <ScopeDisclosure doc={doc} disclosure={scopeDisclosure} reveal={reveal} />
+            <ProvenanceLog doc={doc} reveal={reveal} />
+          </>
+        )}
+        </>
+        )}
       </div>
       {lastUndo.length > 0 && role !== "viewer" && (
         <div className="undoBar line">
@@ -1093,7 +1158,11 @@ export default function Review() {
         </div>
       )}
       <footer>
-        {role === "viewer" ? (
+        {inspectorMode !== "TASKS" ? (
+          <button className="outline" onClick={() => setInspector("TASKS")}>
+            Back to tasks
+          </button>
+        ) : role === "viewer" ? (
           <button className="outline" onClick={() => show({ type: "rules" })}>
             Read-only · Check rules
           </button>

@@ -11,14 +11,37 @@ function tokens(value) {
   return [...new Set(words(value).filter((word) => word.length > 2 && !stop.has(word)))];
 }
 
+function snapStart(text, start) {
+  if (start <= 0) return 0;
+  if (start >= text.length) return text.length;
+  if (/\s/.test(text[start])) {
+    while (start < text.length && /\s/.test(text[start])) start += 1;
+    return start;
+  }
+  if (start > 0 && /\s/.test(text[start - 1])) return start;
+  const space = text.lastIndexOf(" ", start);
+  return space >= 0 ? space + 1 : 0;
+}
+
+function snapEnd(text, end) {
+  if (end >= text.length) return text.length;
+  if (end <= 0) return 0;
+  if (/\s/.test(text[end - 1]) || /\s/.test(text[end])) {
+    while (end > 0 && /\s/.test(text[end - 1])) end -= 1;
+    return end;
+  }
+  const space = text.indexOf(" ", end);
+  return space >= 0 ? space : text.length;
+}
+
 function spanFor(text, queryTokens) {
   const lower = text.toLowerCase();
   let best = { start: 0, end: Math.min(text.length, 220), score: 0 };
   for (const token of queryTokens) {
     const at = lower.indexOf(token);
     if (at < 0) continue;
-    const start = Math.max(0, at - 40);
-    const end = Math.min(text.length, at + token.length + 140);
+    const start = snapStart(text, Math.max(0, at - 40));
+    const end = snapEnd(text, Math.min(text.length, at + token.length + 140));
     const slice = text.slice(start, end);
     const score = queryTokens.filter((word) => slice.toLowerCase().includes(word)).length;
     if (score > best.score) best = { start, end, score };
@@ -53,6 +76,9 @@ export function lookupPrecedent(query, documents, { excludeId, limit = 5 } = {})
         end: span.end,
         quote: span.quote,
         text: clause.text,
+        verified: true,
+        accepted: true,
+        sourceLabel: "Verified accepted language",
         score: overlap,
       });
     }
