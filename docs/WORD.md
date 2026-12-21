@@ -24,6 +24,8 @@ See Microsoft's [sideloading instructions](https://learn.microsoft.com/office/de
 
 The Word pane uses the same 3-mode review scope as the web desk: **Review Entire Document**, **Review Tracked Changes**, or **Review Changes Since Version** against a prior saved round. Scope filtering is deterministic and still runs with AI off. If a returned copy changes text outside Word Track Changes, Quill shows a **Hidden/Untracked Redline Alert**.
 
+On the web desk, **Upload returned Word draft** stores the counterparty’s DOCX as the next Word round-trip version, then runs Changes Since Version and hidden-redline analysis against the latest sent round. The counterparty stays in Microsoft Word. Quill does not watch an email inbox and does not send the file.
+
 Setup is a 30-second guide for Word Desktop, Word 365 Online, or the web desk if Word is unavailable. The pane includes a **Chat** tab with numbered citations and proactive unfilled-placeholder warnings, drag-and-drop TXT/DOCX context files, **Approve and add comment** (tracked edit plus a counterparty-safe Word comment), a **CURRENT** vs **PROPOSED** batch modal, and a live **Sync •** indicator with the web desk. Chat, placeholder warnings, and batch review work with AI off.
 
 Highlight unique plain text in **one** untracked Word paragraph and press **Check selection**. Check the quote before running review. Use up to 250 UTF-16 code units, without control characters, caret or backslash. Repeated wording requires more context. Word's search result must equal the live selection. Changing the saved revision invalidates the quote. Focusing evidence selects just that exact match; stale or ambiguous evidence never selects a whole paragraph instead.

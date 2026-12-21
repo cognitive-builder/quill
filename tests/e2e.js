@@ -276,6 +276,14 @@ async function checkReviewScope(page) {
   await page.reload();
   await visible(page.getByRole("alert").filter({ hasText: "Hidden/Untracked Redline Alert" }));
   await visible(page.getByText(/changed text outside Word Track Changes/));
+  await visible(page.getByText(/Word v2/).first());
+  await click(page, "Negotiation rounds");
+  await visible(dialog(page).getByRole("region", { name: "Word round-trip versions" }));
+  await visible(dialog(page).getByText("Word v1", { exact: true }));
+  await visible(dialog(page).getByText("Word v2", { exact: true }));
+  await visible(dialog(page).getByText(/does not watch an email inbox/));
+  await visible(dialog(page).getByText(/Review Changes Since Version against Round 1/));
+  await page.keyboard.press("Escape");
   await page.getByLabel("Review scope", { exact: true }).selectOption("since_version");
   await page.waitForFunction(
     () => document.querySelector('select[aria-label="Review scope"]')?.value === "since_version",
@@ -2063,7 +2071,9 @@ try {
 
   await click(a, "Negotiation rounds");
   await click(dialog(a), "Try demo return");
-  await visible(dialog(a).getByText(/Simulated return/));
+  await visible(dialog(a).getByText(/Simulated return/).first());
+  await visible(dialog(a).getByText("Word v2", { exact: true }));
+  await visible(dialog(a).getByText(/does not watch an email inbox/));
   await click(dialog(a), /Untracked.*Amount/);
   await visible(dialog(a).locator("ins").filter({ hasText: "USD 5,760" }));
   await click(dialog(a), "Counter");

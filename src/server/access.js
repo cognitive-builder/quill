@@ -1,3 +1,4 @@
+import { latestWordRoundTrip } from "../domain/rounds.js";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
@@ -100,6 +101,7 @@ export function reviewIndexFields(doc) {
     versionAt: doc.versions.at(-1).createdAt,
     lastRound: latest?.name || "",
     hasReturn: Boolean(latest?.returns?.length),
+    lastWordVersion: latestWordRoundTrip(doc)?.n || null,
     pendingEdits: pendingEdits(doc),
   };
 }
@@ -290,11 +292,12 @@ export class Workspace {
       const row = this.storage?.contractMetadata(this.docFile(id), false);
       // Old PostgreSQL records acquire their projection on the next save.
       const doc = row?.indexFields ? row : this.load(id);
-      const { createdAt, versionAt, lastRound, hasReturn } = row?.indexFields || reviewIndexFields(doc);
+      const { createdAt, versionAt, lastRound, hasReturn, lastWordVersion } =
+        row?.indexFields || reviewIndexFields(doc);
       const { title, matter, revision, owner, ownerUsername } = this.protectedMode ? normalizeOwner(doc) : doc;
       yield {
         id, title, matter, revision, owner, ownerUsername, createdAt, versionAt, updatedAt: doc.updatedAt || versionAt,
-        lastRound, round: lastRound, hasReturn,
+        lastRound, round: lastRound, hasReturn, lastWordVersion: lastWordVersion || null,
       };
     }
   }

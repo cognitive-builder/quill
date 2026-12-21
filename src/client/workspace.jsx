@@ -487,7 +487,10 @@ function Home() {
               </span>
               <span className="wsText">
                 <b>{d.title}</b>
-                <small>{matterReference({ ...d, docId: d.id })} · {d.round}</small>
+                <small>
+                  {matterReference({ ...d, docId: d.id })} · {d.round}
+                  {d.lastWordVersion ? ` · Word v${d.lastWordVersion}` : ""}
+                </small>
               </span>
               <ChevronRight />
             </button>
