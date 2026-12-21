@@ -2,7 +2,14 @@ import { useMemo, useRef, useState, useLayoutEffect } from "react";
 import { ArrowUpRight, Check, FileOutput, Flag, Pencil, Plus, ScanText, Upload } from "lucide-react";
 import { focusedDiff, readDocx } from "../domain/docx.js";
 import { issueListText } from "../domain/redlines.js";
-import { isHiddenReturnIssue, isResolvedReturnIssue } from "../domain/rounds.js";
+import {
+  analyzeReturnedWord,
+  isHiddenReturnIssue,
+  isResolvedReturnIssue,
+  REVIEW_SCOPE_LABELS,
+  scopeSettings,
+  wordRoundTripVersions,
+} from "../domain/rounds.js";
 import { Modal, useDesk, shortTime, word } from "./ui.jsx";
 import { NegotiationTimeline } from "./timeline.jsx";
 import "./rounds.css";
@@ -11,9 +18,7 @@ const modes = { redline: "Redline", clean: "Clean", original: "Original" };
 const outcomes = { accept: "Accepted", counter: "Countered", escalate: "Escalated" };
 const status = (issue) => issue.decisions.at(-1)?.decision;
 const preferred = (p) => p?.pending?.after ?? p?.text ?? "";
-// The summary always shows full filenames. Keep the pickers distinguishable
-// even on narrow screens when a vendor repeatedly returns the same file.
-const compactName = (name) => (name.length > 21 ? `${name.slice(0, 20)}…` : name);
+const compactName = (name) => name;
 
 // Simulate both silent edits and one explicit revision on a copy of the
 // actual sent text. No new document or downloads required.
@@ -65,8 +70,8 @@ function SentForm({ busy, submit, cancel }) {
       <div>
         <b>Save the version you sent</b>
         <p>
-          Compare a returned DOCX with this snapshot, even after your draft changes. Marking a round as sent
-          doesn’t email or download a file.
+          Compare a returned Word file with this snapshot, even after your draft changes. The counterparty
+          stays in Microsoft Word. Marking a round as sent does not email or download a file.
         </p>
       </div>
       <div className="roundFields">
@@ -498,6 +503,64 @@ function ReviewReturn({ result, round, initialIssue, ...actions }) {
   );
 }
 
+function WordRoundTrip({ doc, round, result, canEdit, busy, reviewSinceVersion }) {
+  const versions = wordRoundTripVersions(doc);
+  const analysis = result ? analyzeReturnedWord(doc, round, result) : null;
+  if (!versions.length) return null;
+  const latest = versions.at(-1);
+  const phone = typeof matchMedia === "function" && matchMedia("(max-width: 720px)").matches;
+  const [open, setOpen] = useState(!result || !phone);
+  return (
+    <section className="wordRoundTrip" aria-label="Word round-trip versions">
+      <details open={open} onToggle={(event) => setOpen(event.currentTarget.open)}>
+        <summary>
+          Word round-trip versions
+          {latest ? ` · Word v${latest.n}` : ""}
+        </summary>
+      <p>
+        The counterparty stays in Microsoft Word. Upload the DOCX they returned. Quill does not watch an
+        email inbox and does not send the file.
+      </p>
+      <ol className="wordRoundTripList">
+        {versions.map((version) => (
+          <li key={`${version.kind}-${version.id}`}>
+            <b>Word v{version.n}</b>
+            <span>
+              {version.kind === "sent" ? "Sent" : "Returned"} · {version.name}
+              {version.createdAt ? ` · ${shortTime(version.createdAt)}` : " · Time not recorded"}
+              {version.demo ? " · Simulated return" : ""}
+            </span>
+          </li>
+        ))}
+      </ol>
+      {analysis && (
+        <div className="wordRoundTripAnalysis">
+          <b>
+            Analysis for Word v{analysis.wordVersion} · {analysis.returnName}
+          </b>
+          <p>
+            {REVIEW_SCOPE_LABELS.since_version} against {analysis.roundName}: {analysis.changedCount}{" "}
+            {analysis.changedCount === 1 ? "clause" : "clauses"} changed.
+          </p>
+          <p>
+            {analysis.hiddenTitle}: {analysis.hiddenCount} hidden{" "}
+            {analysis.hiddenCount === 1 ? "redline remains" : "redlines remain"} unresolved.{" "}
+            {analysis.trackedCount} tracked Word{" "}
+            {analysis.trackedCount === 1 ? "edit remains" : "edits remain"} unresolved.
+          </p>
+          {analysis.returnedAt && <small>Returned {shortTime(analysis.returnedAt)}</small>}
+          {canEdit && (
+            <button type="button" className="outline" disabled={busy} onClick={reviewSinceVersion}>
+              Review changes since version
+            </button>
+          )}
+        </div>
+      )}
+      </details>
+    </section>
+  );
+}
+
 function RoundHistory({ round, result }) {
   const prior = round.sent.flatMap((p, i) =>
     [p.pending, p.prior].filter(Boolean).map((c) => ({ c, i, text: p.text })),
@@ -588,6 +651,34 @@ export default function Rounds() {
           )
         ) : (
           <>
+            <WordRoundTrip
+              doc={doc}
+              round={round}
+              result={result}
+              canEdit={canEdit}
+              busy={busy}
+              reviewSinceVersion={async () => {
+                lock(true);
+                warn("");
+                try {
+                  await send({
+                    type: "run",
+                    settings: {
+                      ...doc.settings,
+                      ...scopeSettings("since_version", doc, {
+                        ...doc.settings,
+                        baselineRoundId: round.id,
+                      }),
+                    },
+                    expectedRevision: doc.revision,
+                  });
+                } catch (e) {
+                  warn(e.message);
+                } finally {
+                  lock(false);
+                }
+              }}
+            />
             <details
               className="roundTools"
               key={result?.id || "sent"}
@@ -651,7 +742,7 @@ export default function Rounds() {
                 <div className="row">
                   <button disabled={busy} className="primary" onClick={() => input.current.click()}>
                     <Upload />
-                    Upload returned DOCX
+                    Upload returned Word draft
                   </button>
                   <input ref={input} type="file" hidden accept=".docx" onChange={upload} />
                   <button
@@ -723,14 +814,15 @@ export default function Rounds() {
                 />
                 {canEdit && (
                   <button className="outline" onClick={() => show({ type: "settings" })}>
-                    Review changed clauses
+                    Review settings
                   </button>
                 )}
               </>
             ) : (
               <div className="info">
-                Compare their copy with the sent text. Quill checks for edits even when Track Changes was off.
-                Only decisions change your draft.
+                Upload the Word file the counterparty returned. Quill stores it as the next Word version,
+                compares it with the sent text, and checks for edits even when Track Changes was off. Only
+                decisions change your draft.
               </div>
             )}
             <NegotiationTimeline doc={doc} compact />

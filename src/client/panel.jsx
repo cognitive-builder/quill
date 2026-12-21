@@ -32,7 +32,7 @@ import { computePlaybookScorecard, starterMsa } from "../domain/playbook.js";
 import { formatUsd, reviewFindings, riskTone, scoreDocumentRisk } from "../domain/risk.js";
 import { postureLabel, reviewTriage } from "../domain/posture.js";
 import { valueSourceLabel } from "./insights-data.js";
-import { hiddenRedlines, reviewScopeLabel, scopeSettings } from "../domain/rounds.js";
+import { analyzeReturnedWord, hiddenRedlines, reviewScopeLabel, scopeSettings } from "../domain/rounds.js";
 import { ReviewScope } from "./review-scope.jsx";
 import { FirstPassTrace, ScopeDisclosure } from "./first-pass.jsx";
 import { ProvenanceLog } from "./provenance.jsx";
@@ -476,6 +476,7 @@ export default function Review() {
   const hygiene = remoteHygiene || localHygiene;
   const scopeDisclosure = doc.scopeDisclosure || remoteHygiene?.scopeDisclosure || buildScopeDisclosure(doc);
   const hidden = useMemo(() => hiddenRedlines(doc), [doc]);
+  const wordReturn = useMemo(() => analyzeReturnedWord(doc), [doc]);
   const playbook = useMemo(() => doc.settings?.playbook || starterMsa(), [doc.settings?.playbook]);
   const risk = useMemo(
     () =>
@@ -756,7 +757,13 @@ export default function Review() {
             <strong>{hidden.title || "Hidden/Untracked Redline Alert"}</strong>
             <small>
               {hidden.count} counterparty {hidden.count === 1 ? "edit" : "edits"} changed text outside Word
-              Track Changes in {hidden.returnName} ({hidden.roundName}).
+              Track Changes in {hidden.returnName} ({hidden.roundName}
+              {hidden.wordVersion ? ` · Word v${hidden.wordVersion}` : ""}).
+              {wordReturn
+                ? ` ${wordReturn.reviewScopeLabel}: ${wordReturn.changedCount} ${
+                    wordReturn.changedCount === 1 ? "clause" : "clauses"
+                  } changed.`
+                : ""}
             </small>
           </div>
           <button className="outline" onClick={() => show({ type: "rounds" })}>

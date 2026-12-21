@@ -525,9 +525,17 @@ export function applyRound(doc, action, author, role) {
         : [],
       rows,
       issues: compare(round.sent, rows),
+      wordVersion: wordRoundTripVersions(doc).length + 1,
+      revision: (doc.revision || 0) + 1,
     };
     round.returns.push(result);
-    return `Compared ${result.name} · ${round.name}`;
+    if (doc.settings && typeof doc.settings === "object") {
+      doc.settings = {
+        ...doc.settings,
+        ...scopeSettings("since_version", doc, { ...doc.settings, baselineRoundId: round.id }),
+      };
+    }
+    return `Ingested Word return · ${result.name} · Word v${result.wordVersion}`;
   }
   const result = round.returns.at(-1);
   check(
@@ -624,6 +632,90 @@ export function isResolvedReturnIssue(issue) {
   return decision === "accept" || decision === "counter";
 }
 
+export function wordRoundTripVersions(doc) {
+  const versions = [];
+  for (const round of doc.rounds || []) {
+    versions.push({
+      n: versions.length + 1,
+      kind: "sent",
+      id: round.id,
+      roundId: round.id,
+      returnId: null,
+      name: round.name,
+      label: `Sent Word · ${round.name}`,
+      author: round.author || "",
+      createdAt: round.createdAt || null,
+      revision: round.revision ?? null,
+      demo: false,
+      snapshot: (round.sent || []).map(({ id, kind, text }) => ({ id, kind, text })),
+    });
+    for (const result of round.returns || []) {
+      versions.push({
+        n: Number.isInteger(result.wordVersion) ? result.wordVersion : versions.length + 1,
+        kind: "returned",
+        id: result.id,
+        roundId: round.id,
+        returnId: result.id,
+        name: result.name,
+        label: `Returned Word · ${result.name}`,
+        author: result.author || "",
+        createdAt: result.createdAt || null,
+        revision: result.revision ?? null,
+        demo: result.demo === true,
+        snapshot: (result.rows || []).map((row, index) => ({
+          id: row.id || `${result.id}:${index}`,
+          kind: row.kind,
+          text: row.text,
+        })),
+      });
+    }
+  }
+  return versions;
+}
+
+export function latestWordRoundTrip(doc) {
+  return wordRoundTripVersions(doc).at(-1) || null;
+}
+
+export function analyzeReturnedWord(doc, round = (doc.rounds || []).at(-1), result = round?.returns?.at(-1)) {
+  if (!round || !result || !Array.isArray(result.issues)) return null;
+  const versions = wordRoundTripVersions(doc);
+  const version = versions.find((item) => item.returnId === result.id);
+  const changedClauseIds = [];
+  const seen = new Set();
+  for (const issue of result.issues) {
+    const sentRow = issue.source >= 0 ? round.sent?.[issue.source] : null;
+    const id = sentRow?.id || issue.decisions?.at(-1)?.clauseId || null;
+    if (id && !seen.has(id)) {
+      seen.add(id);
+      changedClauseIds.push(id);
+    }
+  }
+  const hiddenItems = result.issues.filter(isHiddenReturnIssue);
+  const trackedItems = result.issues.filter((issue) => issue.tracking === "Tracked");
+  return {
+    wordVersion: result.wordVersion || version?.n || null,
+    returnId: result.id,
+    returnName: result.name,
+    roundId: round.id,
+    roundName: round.name,
+    returnedAt: result.createdAt || null,
+    sentAt: round.createdAt || null,
+    reviewScopeMode: "since_version",
+    reviewScopeLabel: REVIEW_SCOPE_LABELS.since_version,
+    baselineRoundId: round.id,
+    changedClauseIds,
+    changedCount: changedClauseIds.length,
+    issueCount: result.issues.length,
+    hiddenCount: hiddenItems.filter((issue) => !isResolvedReturnIssue(issue)).length,
+    hiddenTotal: hiddenItems.length,
+    trackedCount: trackedItems.filter((issue) => !isResolvedReturnIssue(issue)).length,
+    trackedTotal: trackedItems.length,
+    hiddenTitle: "Hidden/Untracked Redline Alert",
+    counterpartyChannel: "word",
+  };
+}
+
 export function hiddenRedlines(doc) {
   const round = (doc.rounds || []).at(-1);
   const latest = round?.returns?.at(-1);
@@ -648,12 +740,14 @@ export function hiddenRedlines(doc) {
       };
     });
   const count = items.filter((item) => !item.resolved).length;
+  const analysis = analyzeReturnedWord(doc, round, latest);
   return {
     title: "Hidden/Untracked Redline Alert",
     roundId: round.id,
     roundName: round.name,
     returnId: latest.id,
     returnName: latest.name,
+    wordVersion: analysis?.wordVersion || latest.wordVersion || null,
     count,
     totalCount: items.length,
     items,

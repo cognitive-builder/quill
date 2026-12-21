@@ -53,6 +53,7 @@ These paths ran with AI unset:
 | Review document and first-pass trace | Six deterministic stages |
 | Send the redline | Pre-flight proof, dated file name, cover-email draft |
 | Hidden/Untracked Redline Alert | Returned draft comparison |
+| Word round-trip versions | Returned Word file stored as the next version; changes-since-version and hidden-redline analysis |
 | Memory & Playbook Gaps | Gap counts, past decisions, counterparty profiles |
 | Ask Quill | Local citations; market questions abstain |
 | Handbook reader | Glossary, procedures, and scenarios from this file |
@@ -94,6 +95,7 @@ Terms below are labels or concepts the product uses on this commit.
 | **Send the redline** | Counterparty export with pre-flight proof, dated DOCX name, and a cover-email draft. Quill does not send the email. |
 | **Sent round** | Snapshot of a draft marked as sent. **Save as sent round** is optional on export. |
 | **Hidden/Untracked Redline Alert** | Counterparty text changed outside Word Track Changes. |
+| **Word round-trip versions** | Sent and returned Word files numbered `v1`, `v2`, `v3`. The counterparty stays in Word. Quill does not watch an email inbox. |
 | **Contract family** | Linked tree **MSA → DPA → SOW → Amendment**. Child review loads parent liability, governing law, and order-of-precedence clauses. |
 | **Unintended override** | Child wording that conflicts with a parent clause without an explicit precedence override. |
 | **Escalate early** | Risk-map zone: risk 75+ and contract value over $1M. |
@@ -227,9 +229,10 @@ The date stamp follows the walk day. A later day produces a later `YYYYMMDD` suf
 1. Open a returned matter from Home **Returned drafts** or from the morning brief.
 2. Read **Hidden/Untracked Redline Alert**.
 3. Click **Inspect**. The dialog title is **Review returned changes**.
-4. Compare **Before** and **Returned** wording. Read the preferred hold position.
-5. Decide with **Accept**, **Counter**, or **Escalate** only after verifying the source passages. The dialog states: “Paragraph matching is approximate. Verify the source passages before deciding.”
-6. **Upload returned DOCX** ingests a real return. **Try demo return** loads the simulated return. **Summarize redlines** lists tracked or returned markup.
+4. Read **Word round-trip versions**. A sent round is Word `v1`. The returned file is the next Word version. The card lists **Review Changes Since Version** counts and hidden versus tracked issues from the stored comparison.
+5. Compare **Before** and **Returned** wording. Read the preferred hold position.
+6. Decide with **Accept**, **Counter**, or **Escalate** only after verifying the source passages. The dialog states: “Paragraph matching is approximate. Verify the source passages before deciding.”
+7. **Upload returned Word draft** ingests a real return as the next Word version. **Try demo return** loads the simulated return. **Summarize redlines** lists tracked or returned markup. The counterparty stays in Microsoft Word. Quill does not watch an email inbox.
 
 Aster Grove · Voice Recognition API License on this walk: “1 counterparty edit changed text outside Word Track Changes in Aster Grove revisions.docx (Round 1 · Availability credits).” Inspect: Amount changed from 99.9% to 99.5%. Preferred · Hold sent position. 1 unresolved hidden · 0 unresolved tracked. Returned Dec 19, 11:45 AM ET.
 

@@ -14,6 +14,7 @@ import {
 } from "lucide-react";
 import { Modal, useDesk, Icon, Diff, Avatar, shortTime, response, headingFor, link, word } from "./ui.jsx";
 import { COMMENT_STYLES } from "../domain/redlines.js";
+import { wordRoundTripVersions } from "../domain/rounds.js";
 import { readDocx } from "../domain/docx.js";
 import { Settings, Brief, Project } from "./guidance.jsx";
 import Handoff from "./handoff.jsx";
@@ -360,6 +361,31 @@ function Library({ history }) {
             value={query}
             onChange={(e) => search(e.target.value)}
           />
+        )}
+        {history && wordRoundTripVersions(doc).length > 0 && (
+          <section className="wordRoundTripHistory" aria-label="Word round-trip versions">
+            <b>Word round-trip versions</b>
+            <small>
+              Sent and returned Word files. The counterparty stays in Word. Quill does not watch an email
+              inbox.
+            </small>
+            {wordRoundTripVersions(doc)
+              .slice()
+              .reverse()
+              .map((version) => (
+                <div className="wordRoundTripHistoryRow" key={`${version.kind}-${version.id}`}>
+                  <b>
+                    Word v{version.n} · {version.kind === "sent" ? "Sent" : "Returned"}
+                  </b>
+                  <small>
+                    {version.name}
+                    {version.author ? ` · ${version.author}` : ""}
+                    {version.createdAt ? ` · ${shortTime(version.createdAt)}` : " · Time not recorded"}
+                    {version.demo ? " · Simulated return" : ""}
+                  </small>
+                </div>
+              ))}
+          </section>
         )}
         <div className="library">
           {(history
