@@ -1395,7 +1395,8 @@ input[type="checkbox"] {
     padding: 0 12px;
   }
   .desk header > button,
-  .desk header .menu > button {
+  .desk header .menu > button,
+  .desk header .lifecyclePill {
     min-width: 44px;
     min-height: 44px;
     flex-shrink: 0;

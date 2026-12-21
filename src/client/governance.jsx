@@ -305,23 +305,24 @@ function Matter({ id, revision, tab }) {
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify(payload),
       });
+    let ok = false;
     try {
       const result = await post(endpoint, body);
       if (endpoint === "assignments" && route.stepId && result.stepId) {
         navigate(...taskRoute("approval", id, result.stepId));
       }
       toast(message);
-      return true;
+      ok = true;
     } catch (e) {
       toast(e.message);
       setError(e.message);
-      return false;
     } finally {
       setBusy(false);
     }
     approvals.reload();
     lifecycle.reload();
     board.reload();
+    return ok;
   }
 
   const controls = { busy, canEdit, run };
