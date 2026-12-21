@@ -1131,6 +1131,42 @@ async function checkPortfolioRiskMap(page) {
   console.log("Portfolio risk map bubble matrix, queues, filters, and selected-matter card ✓");
 }
 
+async function checkContractLifecycle(page) {
+  await page.goto(`${origin}/?id=demo-controls`);
+  await visible(page.locator(".desk .stage"));
+  await visible(page.getByRole("button", { name: "Signed", exact: true }));
+  await visible(page.getByText("Currently with Internal"));
+  await page.goto(`${origin}/?id=demo-overflow`);
+  await visible(page.getByRole("button", { name: "Counterparty Review", exact: true }));
+  await visible(page.getByText("Currently with External"));
+  await page.goto(`${origin}/?id=demo-exam-hosting-amd`);
+  await visible(page.getByText("Currently with Agents"));
+  await page.goto(`${origin}/?view=approvals&id=demo-controls&tab=lifecycle`);
+  await visible(page.getByRole("heading", { name: "Signed", exact: true }));
+  await visible(page.getByText("Currently with Internal"));
+  await visible(page.getByText("Quill does not send a signature request"));
+  await page.getByRole("button", { name: /Activate Contract/ }).click();
+  const confirm = page.getByRole("dialog", { name: "Activate Contract" });
+  await visible(confirm);
+  await visible(confirm.getByRole("heading", { name: "Activate Contract", exact: true }));
+  await visible(confirm.getByRole("button", { name: "Confirm activation" }));
+  await confirm.getByRole("button", { name: "Keep signed" }).click();
+  await visible(page.getByRole("heading", { name: "Signed", exact: true }));
+  await page.goto(`${origin}/?view=approvals&id=demo-insights&tab=lifecycle`);
+  await visible(page.getByRole("heading", { name: "Approval", exact: true }));
+  await visible(page.getByRole("button", { name: "Cancel approval" }));
+  await visible(page.getByRole("button", { name: "Redraft" }));
+  await page.goto(`${origin}/?view=approvals&id=demo-print-run&tab=lifecycle`);
+  await visible(page.getByRole("heading", { name: "Out for Signature", exact: true }));
+  await visible(page.getByRole("button", { name: "Revoke signature state" }));
+  await page.goto(`${origin}/?view=approvals&tab=board`);
+  await visible(page.getByRole("heading", { name: /Approval board|Approvals/ }).first());
+  await page.goto(`${origin}/?id=sample`);
+  await visible(page.locator(".desk .stage"));
+  await visible(page.getByRole("button", { name: "Draft", exact: true }));
+  console.log("Contract lifecycle, Currently with badge, and Activate Contract confirmation ✓");
+}
+
 async function checkContractHierarchy(page) {
   await page.goto(`${origin}/?view=portfolio&tab=families`);
   await visible(page.getByRole("tab", { name: /Contract Families/ }));
@@ -1896,6 +1932,7 @@ try {
   await checkRepositorySearch(a);
   await checkMemoryPlaybookGaps(a);
   await checkPortfolioRiskMap(a);
+  await checkContractLifecycle(a);
   await checkContractHierarchy(a);
   await checkProvenance(a);
   await checkNegotiationPosture(a);

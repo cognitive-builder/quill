@@ -101,13 +101,13 @@ const matters = [
   },
   {
     id: "controls", vendor: "kestrel-security", bu: "RAI", owner: "Nina Park",
-    title: "Controls Assurance SOW", value: 536_000, state: "signature", age: 2, cycle: 4,
+    title: "Controls Assurance SOW", value: 536_000, state: "signed", age: 2, cycle: 4,
     start: 5, close: 3, cap: 6,
     scope: "Provider shall evaluate the lab’s access governance and retention controls and deliver a quarterly assurance report. Findings must identify the control owner and remediation date.",
   },
   {
     id: "print-run", vendor: "quarry", bu: "OPS", owner: "Samira Patel",
-    title: "Handbook Print Order Form", value: 47_800, state: "signature", age: 1, cycle: 2,
+    title: "Handbook Print Order Form", value: 47_800, state: "out_for_signature", age: 1, cycle: 2,
     ourPaper: true, start: 8, close: 6, months: 3,
     scope: "Printing and regional delivery of 12,000 onboarding handbooks on recycled stock, subject to Client approval of the first proof",
   },
@@ -339,8 +339,10 @@ function buildMatter(deal, businessUnit, vendor, workflows, at) {
   doc.settings = { ...doc.settings, clientName: client, providerName: vendor.legalName, jurisdiction: doc.dealVariables.governingLaw };
   doc.lifecycle = defaultLifecycle(doc.createdAt, policy.turnaroundTargetBusinessDays);
   doc.approvals = [];
-  const move = (to, when) => {
-    doc.lifecycle = transitionLifecycle(doc, { to, now: at(when), actor: owner, policy, approvals: doc.approvals });
+  const move = (to, when, extra = {}) => {
+    doc.lifecycle = transitionLifecycle(doc, {
+      to, now: at(when), actor: owner, policy, approvals: doc.approvals, ...extra,
+    });
   };
   const act = (action, when) => {
     doc = update(doc, { ...action, expectedRevision: doc.revision }, owner);
@@ -354,7 +356,7 @@ function buildMatter(deal, businessUnit, vendor, workflows, at) {
       settings: { ...doc.settings, playbook, playbookId: playbook.id, playbookVersion: playbook.version },
     };
     act(run, review + 0.1);
-    const signing = state === "active" || state === "signature";
+    const signing = ["ready_for_signature", "out_for_signature", "signed", "signature", "active"].includes(state);
     const sent = state === "counterparty_review" || reply;
     const ids = doc.changes.map((change) => change.id);
     if (ids.length && (signing || sent)) {
@@ -393,8 +395,16 @@ function buildMatter(deal, businessUnit, vendor, workflows, at) {
             stepId: step.id, actor: step.assignee, decision: "approved", now: at(review + cycle * 0.7),
           });
         }
-        move("signature", state === "active" ? review + cycle * 0.85 : entered);
-        if (state === "active") move("active", entered);
+        const readyAt = state === "active" ? review + cycle * 0.8 : entered - 0.2;
+        move("ready_for_signature", readyAt);
+        if (state !== "ready_for_signature") {
+          const outAt = state === "active" ? review + cycle * 0.85 : state === "out_for_signature" ? entered : entered - 0.1;
+          move("out_for_signature", outAt);
+        }
+        if (["signed", "signature", "active"].includes(state)) {
+          move("signed", state === "active" ? review + cycle * 0.9 : entered);
+        }
+        if (state === "active") move("active", entered, { confirmActivate: true });
       }
     }
   }

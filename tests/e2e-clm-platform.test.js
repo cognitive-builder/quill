@@ -87,10 +87,12 @@ test("Full 6-Layer Quill CLM Platform E2E: Intake -> Review -> Risk -> Approvals
       ({ approvals } = await postJson(decisions, { type: "decide", decision: "approved", stepId: step.id }));
     }
     assert.ok(approvals.every((s) => s.status === "approved"));
-    const signature = await postJson(lifecycle, { to: "signature" });
+    await postJson(lifecycle, { to: "ready_for_signature" });
+    await postJson(lifecycle, { to: "out_for_signature" });
+    const signature = await postJson(lifecycle, { to: "signed" });
     assert.equal(signature.gate.canActivate, true, signature.gate.blockers.join(" "));
     const active = await postJson(lifecycle, {
-      to: "active", reason: "Verified signed order",
+      to: "active", confirmActivate: true, reason: "Verified signed order",
     });
     assert.equal(active.doc.id, reviewId);
     assert.equal(active.lifecycle.state, "active");

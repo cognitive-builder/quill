@@ -46,6 +46,10 @@
   align-items: center;
   gap: 10px;
 }
+.workflowPage .wpActions > button {
+  flex: 0 0 auto;
+  white-space: nowrap;
+}
 .workflowPage .wpActions > input {
   flex: 1 1 225px;
 }

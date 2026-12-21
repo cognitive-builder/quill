@@ -1814,10 +1814,10 @@ dialog.wide .modalTitle h2 {
   }
 }
 
-/* Contract Lifecycle 5-Stage Visual Stepper (Layer 4) */
+/* Contract Lifecycle Visual Stepper (Layer 4) */
 .fsmStepper {
   display: grid;
-  grid-template-columns: repeat(5, minmax(0, 1fr));
+  grid-template-columns: repeat(8, minmax(0, 1fr));
   gap: 6px;
   padding: 10px;
   border-radius: 10px;
@@ -1863,6 +1863,44 @@ dialog.wide .modalTitle h2 {
 .fsmStep.active .stepDot {
   background: var(--blue);
   color: #fff;
+}
+.matterLifecycle {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+}
+.lifecyclePill {
+  border: 0;
+  cursor: pointer;
+}
+dialog.activateDialog {
+  animation: activateFade 120ms ease;
+}
+dialog.activateDialog::backdrop {
+  animation: activateFade 120ms ease;
+}
+dialog.activateDialog p,
+dialog.activateDialog li {
+  color: #54627a;
+  line-height: 1.55;
+}
+dialog.activateDialog ul {
+  margin: 12px 0;
+  padding-left: 18px;
+}
+dialog.activateDialog .wpActions {
+  margin-top: 16px;
+}
+@keyframes activateFade {
+  from { opacity: 0; }
+  to { opacity: 1; }
+}
+@media (prefers-reduced-motion: reduce) {
+  dialog.activateDialog,
+  dialog.activateDialog::backdrop {
+    animation: none;
+  }
 }
 
 /* Visual 2D Risk Scatter Plot (Layer 5) */

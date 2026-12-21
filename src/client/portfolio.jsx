@@ -11,6 +11,7 @@ import {
 import { PendingEdit, response, useDesk } from "./ui.jsx";
 import { taskRoute } from "./navigation.js";
 import { accountLabel, matterReference, riskBand, valueSourceLabel } from "./insights-data.js";
+import { STATE_LABELS } from "../domain/lifecycle.js";
 import EvidenceGroups from "./review-exceptions.jsx";
 import ReviewMatrix from "./review-matrix.jsx";
 import ContractFamilies from "./contract-family.jsx";
@@ -443,7 +444,7 @@ export default function PortfolioPage() {
                             <div className="clmSub">{contractDetail(pt)}</div>
                           </td>
                           <td data-label="State">
-                            <span className="clmPill neutral">{pt.lifecycleState}</span>
+                            <span className="clmPill neutral">{STATE_LABELS[pt.lifecycleState] || pt.lifecycleState}</span>
                           </td>
                           <td className="num" data-label="Value">
                             {usd(pt.contractValueUsd)}

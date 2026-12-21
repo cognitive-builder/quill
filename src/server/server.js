@@ -1133,7 +1133,11 @@ export function createHandler(options) {
         }
         if (route === "/api/doc") {
           store.log(actor, "Read review", id);
-          return json({ ...view(doc), memoryCitations: attachMemoryCitations(doc, getMemory()) });
+          return json({
+            ...view(doc),
+            lifecycle: normalizeLifecycle(doc),
+            memoryCitations: attachMemoryCitations(doc, getMemory()),
+          });
         }
         if (route === "/api/consistency") {
           return json(checkConsistency(doc));
@@ -1923,6 +1927,7 @@ export function createHandler(options) {
             attachments: linked.attachments,
             verifiedMetadata: inputs.verifiedMetadata,
             overrideGate: Boolean(body.overrideGate),
+            confirmActivate: Boolean(body.confirmActivate),
           });
           doc = { ...doc, lifecycle };
           if (body.reversibleAction === "cancel_approval" || body.reversibleAction === "revoke_signature") {
@@ -1962,7 +1967,7 @@ export function createHandler(options) {
               renewalWatchId: watch?.workflowId || null,
             });
           }
-        } else if (doc.approvals?.length || ["approval", "signature"].includes(doc.lifecycle?.state)) {
+        } else if (doc.approvals?.length || ["approval", "ready_for_signature", "out_for_signature", "signed", "signature"].includes(doc.lifecycle?.state)) {
           await refreshApprovalRoute(doc, approvals);
         }
         save(doc);
@@ -2289,7 +2294,7 @@ export function createHandler(options) {
         }
         // Persist invalidation with the edit: withdrawing it before the next
         // explicit evaluation must not make an earlier decision or link live again.
-        if (doc.approvals?.length || ["approval", "signature"].includes(doc.lifecycle?.state)) {
+        if (doc.approvals?.length || ["approval", "ready_for_signature", "out_for_signature", "signed", "signature"].includes(doc.lifecycle?.state)) {
           await refreshApprovalRoute(doc, evaluateApprovals(doc, approvalInputs(doc)));
         }
         if (nextAction.type === "run" || route === "/api/first-pass") {

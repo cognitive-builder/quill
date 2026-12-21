@@ -38,8 +38,11 @@ export const ESCALATE_EARLY_VALUE_USD = 1_000_000;
 export const ESCALATE_EARLY_LABEL = "Escalate early (risk 75+ & > $1M)";
 
 const CLOSED_QUEUE_STATES = new Set(["cancelled", "canceled", "terminated", "expired", "archived"]);
-const SENT_SIGNED_STATES = new Set(["signature", "active", "executed"]);
+const SENT_SIGNED_STATES = new Set([
+  "ready_for_signature", "out_for_signature", "signed", "signature", "active", "executed",
+]);
 const WAITING_ON_OTHERS = new Set(["agents", "counterparty", "external", "approvers", "signatories"]);
+const WAITING_ON_OTHERS_STATES = new Set(["approval", "counterparty_review"]);
 
 function quadrantFor(valueUsd, riskScore) {
   if (!Number.isFinite(valueUsd) || !Number.isFinite(riskScore)) return null;
@@ -60,9 +63,7 @@ export function isEscalateEarly(valueUsd, riskScore) {
 export function waitingOnParty(ballInCourt) {
   const ball = String(ballInCourt || "internal").toLowerCase();
   if (ball === "agents") return "Agents";
-  if (ball === "counterparty" || ball === "external") return "Counterparty";
-  if (ball === "approvers") return "Approvers";
-  if (ball === "signatories") return "Signatories";
+  if (ball === "counterparty" || ball === "external" || ball === "signatories") return "External";
   if (ball === "none") return null;
   return "Internal";
 }
@@ -72,6 +73,7 @@ export function queueForMatter(lifecycleState, ballInCourt) {
   if (CLOSED_QUEUE_STATES.has(state)) return null;
   if (SENT_SIGNED_STATES.has(state)) return "sent_signed";
   if (WAITING_ON_OTHERS.has(String(ballInCourt || "").toLowerCase())) return "waiting_on_others";
+  if (WAITING_ON_OTHERS_STATES.has(state)) return "waiting_on_others";
   return "needs_me";
 }
 
@@ -120,8 +122,8 @@ export function buildPortfolioRiskMap(docs = [], { vendors = [], businessUnits =
     const vendorId = vendor?.id || savedVendor || null;
     const changes = (doc.changes || []).filter((c) => c.status === "proposed" || c.status === "tracked");
     const walkAways = risk.clauseScores.filter((c) => c.rung === "walk_away");
-    const lifecycleState = doc.lifecycle?.state || "draft";
-    const ballInCourt = doc.lifecycle?.ballInCourt || "legal";
+    const lifecycleState = doc.lifecycle?.state === "signature" ? "signed" : (doc.lifecycle?.state || "draft");
+    const ballInCourt = doc.lifecycle?.ballInCourt || "internal";
     const slaDueAt = doc.lifecycle?.slaDueAt || null;
     const waitingOn = waitingOnParty(ballInCourt);
     const bu = buId ? buById.get(buId) : null;
@@ -205,7 +207,10 @@ export function buildPortfolioRiskMap(docs = [], { vendors = [], businessUnits =
 }
 
 const CLOSED_STATES = new Set(["active", "cancelled", "canceled", "terminated", "expired", "archived"]);
-const PRE_CLOSE_STATES = new Set(["draft", "internal_review", "counterparty_review", "approval", "signature"]);
+const PRE_CLOSE_STATES = new Set([
+  "draft", "internal_review", "counterparty_review", "approval",
+  "ready_for_signature", "out_for_signature", "signed", "signature",
+]);
 const normalizeLabel = (text) => String(text).trim().replace(/\s+/g, " ").toLowerCase();
 
 export const CLOSE_DATE_NEAR_DAYS = 14;
@@ -327,7 +332,7 @@ export function buildHorizonBrief(docs = [], { now = new Date(), obligations } =
   }
 
   for (const doc of docs) {
-    const state = doc.lifecycle?.state || "draft";
+    const state = doc.lifecycle?.state === "signature" ? "signed" : (doc.lifecycle?.state || "draft");
     if (CLOSED_STATES.has(state)) continue;
 
     if (PRE_CLOSE_STATES.has(state)) {
@@ -352,7 +357,7 @@ export function buildHorizonBrief(docs = [], { now = new Date(), obligations } =
     }
 
     const { risk, metrics, hiddenCount, hiddenIssueId } = docRiskSummary(doc);
-    if (state === "signature" || state === "executed") {
+    if (state === "signed" || state === "signature" || state === "executed") {
       readyToActivate.push({
         docId: doc.id,
         title: doc.title || doc.matter || doc.id,
@@ -361,7 +366,7 @@ export function buildHorizonBrief(docs = [], { now = new Date(), obligations } =
       if (state === "executed") continue;
     }
     reviewDocs.push(doc);
-    const ball = doc.lifecycle?.ballInCourt || "legal";
+    const ball = doc.lifecycle?.ballInCourt || "internal";
     const pendingSteps = (doc.approvals || []).filter((s) => s.status === "pending");
 
     if (hiddenCount > 0) {
@@ -439,7 +444,7 @@ export function buildHorizonBrief(docs = [], { now = new Date(), obligations } =
       }
     }
 
-    if (state === "signature") continue;
+    if (state === "signed" || state === "signature" || state === "out_for_signature" || state === "ready_for_signature") continue;
     if (ball === "counterparty" || state === "counterparty_review") {
       waitingCounterparty.push({
         docId: doc.id,
@@ -479,7 +484,7 @@ export function buildHorizonBrief(docs = [], { now = new Date(), obligations } =
     if (item.category !== "renewal" || !["open", "in_progress"].includes(item.status || "open")) continue;
     const doc = docsById.get(item.docId);
     if (!doc) continue;
-    const state = doc.lifecycle?.state || "draft";
+    const state = doc.lifecycle?.state === "signature" ? "signed" : (doc.lifecycle?.state || "draft");
     if (["cancelled", "canceled", "terminated", "expired", "archived"].includes(state)) continue;
     if (item.autoRenew === false) continue;
     const dueDate = recordedIsoDate(item.dueDate);
@@ -546,7 +551,7 @@ export function searchRepository(docs = [], query = "", filters = {}) {
 
   for (const doc of docs) {
     const { risk, metrics, hiddenCount } = docRiskSummary(doc);
-    const state = doc.lifecycle?.state || "draft";
+    const state = doc.lifecycle?.state === "signature" ? "signed" : (doc.lifecycle?.state || "draft");
     const buId = doc.businessUnitId || doc.settings?.buId || null;
     const vendorId = doc.vendorId || doc.settings?.vendorId || null;
 

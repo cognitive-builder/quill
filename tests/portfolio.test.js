@@ -466,6 +466,7 @@ test("escalate-early, SLA countdown, and Agents queue stay deterministic and wor
   assert.equal(queueForMatter("internal_review", "agents"), "waiting_on_others");
   assert.equal(queueForMatter("internal_review", "internal"), "needs_me");
   assert.equal(queueForMatter("approval", "approvers"), "waiting_on_others");
+  assert.equal(queueForMatter("signed", "internal"), "sent_signed");
   assert.equal(queueForMatter("signature", "signatories"), "sent_signed");
   assert.equal(queueForMatter("active", "none"), "sent_signed");
   assert.deepEqual(slaCountdown("2026-05-05T12:00:00Z", "2026-05-04T12:00:00Z"), {
@@ -498,7 +499,7 @@ test("escalate-early, SLA countdown, and Agents queue stay deterministic and wor
     {
       ...contract("signed"),
       dealVariables: { contractValueUsd: 536_000 },
-      lifecycle: { state: "signature", ballInCourt: "signatories", slaDueAt: "2026-05-08T12:00:00Z" },
+      lifecycle: { state: "signed", ballInCourt: "internal", slaDueAt: "2026-05-08T12:00:00Z" },
     },
   ];
   const map = buildPortfolioRiskMap(docs, {

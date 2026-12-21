@@ -300,7 +300,7 @@ export async function handleV1Api({
           businessUnitId: d.businessUnitId || null,
           vendorId: d.vendorId || null,
           lifecycleState: d.lifecycle?.state || "draft",
-          ballInCourt: d.lifecycle?.ballInCourt || "legal",
+          ballInCourt: d.lifecycle?.ballInCourt || "internal",
           overallRiskScore: risk.overallScore,
           contractValueUsd: risk.dealMetrics.contractValueUsd,
           contractValueSource: risk.dealMetrics.contractValueSource,

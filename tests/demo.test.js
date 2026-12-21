@@ -127,7 +127,7 @@ test("saved contracts have editable revisions, identifiable parties and real ris
 
 test("lifecycle histories pass the activation gate and pending approvals survive policy evaluation", (t) => {
   const { docs, vendors, businessUnits } = seeded(t);
-  for (const state of ["draft", "internal_review", "approval", "signature", "active"]) {
+  for (const state of ["draft", "internal_review", "approval", "out_for_signature", "signed", "active"]) {
     assert.ok(docs.some((d) => d.lifecycle.state === state), state);
   }
   for (const doc of docs) {
@@ -138,7 +138,7 @@ test("lifecycle histories pass the activation gate and pending approvals survive
       assert.ok(!event.gateOverridden);
       last = event.at;
     }
-    if (["signature", "active"].includes(doc.lifecycle.state)) {
+    if (["signed", "active"].includes(doc.lifecycle.state)) {
       assert.ok(checkActivationGate(doc, { approvals: doc.approvals }).canActivate);
       assert.ok(doc.approvals.every((s) => s.status === "approved" && s.decidedAt <= doc.updatedAt));
     }
