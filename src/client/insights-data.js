@@ -18,7 +18,7 @@ export const focusLabels = {
   changes: "Open changes",
   hidden: "Hidden redlines",
   walkaway: "Walk-away clauses",
-  pending: "Pending approval",
+  pending: "Contracts pending approval",
   approvals: "Open approval steps",
   overdue: "Overdue approvals",
   obligations: "Open obligations",

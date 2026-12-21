@@ -86,7 +86,15 @@ function Permissions({ initialId }) {
         shared.
       </p>
       {!data && !error && <p role="status">Loading matters…</p>}
-      {data && !current && <p className="wsEmpty">Import a contract or start a review to manage its access.</p>}
+      {data && !current && (
+        <p className="wsEmpty">
+          Master Services Agreement is the starter sample and always stays shared, so it is not listed here.
+          Import a contract or start a review to manage access for other matters.
+          {!data.users.length
+            ? " Add a reviewer or viewer in Workspace access before granting restricted access."
+            : ""}
+        </p>
+      )}
       {current && (
         <div className="maLayout">
           <div>

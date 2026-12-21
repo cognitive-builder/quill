@@ -448,6 +448,13 @@ test("empty results and advice bypass AI; provider errors, unsupported claims an
   for (const question of ["Give me legal advice on liability", "Is this cap fair?", "What insurance is required?"]) {
     assert.deepEqual(latest(await call({ ...ask, question })).evidence, []);
   }
+  const portfolioAdvice = latest(await call({
+    ...portfolio,
+    question: "What is the market-standard liability cap for SaaS contracts?",
+  }));
+  assert.equal(portfolioAdvice.message, "I can only quote recorded contracts. I can’t verify market practice or give legal advice.");
+  assert.deepEqual(portfolioAdvice.evidence, []);
+  assert.doesNotMatch(portfolioAdvice.message, /this contract/);
   const local = latest(await call(ask, { provider: null }));
   assert.equal(local.source, "local");
   assert.deepEqual(usage, []);

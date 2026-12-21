@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useState } from "react";
 import { Check, Download, Flag, Lock, RefreshCw, Table2, Unlock } from "lucide-react";
-import { response } from "./ui.jsx";
+import { response, useDesk } from "./ui.jsx";
 import { valueSourceLabel } from "./insights-data.js";
 import { PRIVILEGE_HEADER } from "../domain/privilege.js";
 import "./review-matrix.css";
@@ -38,6 +38,8 @@ export default function ReviewMatrix({
   setActiveMatrixId,
   setMatrices,
 }) {
+  const { workspacePolicy } = useDesk();
+  const privilegeOn = Boolean(workspacePolicy?.privilegeHeadersOnInternalNotes);
   const [selected, setSelected] = useState(null);
   const [columnLabel, setColumnLabel] = useState("");
   const [columnType, setColumnType] = useState("text");
@@ -238,10 +240,12 @@ export default function ReviewMatrix({
         </div>
         <p className="clmSub mxLead">
           Click a cell to verify the cited passage, cross-clause reasoning, and Re-run, Lock, Flag, or Approve.
-          Extraction is deterministic and works with AI off. Locked cells stay unchanged on batch re-run.
-          Internal CSV and XLSX exports carry a privilege header.
+          Extraction is deterministic and works with AI off. Locked cells stay unchanged on batch re-run.{" "}
+          {privilegeOn
+            ? "Internal CSV and XLSX exports carry a privilege header."
+            : "Internal CSV and XLSX exports follow the workspace privilege-header policy."}
         </p>
-        {activeMatrix && (
+        {activeMatrix && privilegeOn && (
           <p className="mxPrivilege" role="note">
             {PRIVILEGE_HEADER}
           </p>

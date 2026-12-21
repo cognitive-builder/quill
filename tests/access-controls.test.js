@@ -137,7 +137,7 @@ test("protected roles hide private playbooks, private matrices, and restricted m
   const csv = await call(`matrix?matrixId=${encodeURIComponent(created.matrix.id)}&format=csv`, editor, null, 404);
   assert.equal(csv.includes("Counsel"), false);
   const ownerCsv = await call(`matrix?matrixId=${encodeURIComponent(created.matrix.id)}&format=csv`, admin);
-  assert.match(ownerCsv, /PRIVILEGED AND CONFIDENTIAL/);
+  assert.doesNotMatch(ownerCsv, /PRIVILEGED AND CONFIDENTIAL/);
   await call("matrix", editor, { type: "share", matrixId: created.matrix.id, visibility: "workspace" }, 404);
   const shared = await call("matrix", admin, {
     type: "share",

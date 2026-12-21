@@ -1040,6 +1040,7 @@ function Manuscript() {
   const comments = new Set(doc.comments.filter((c) => !c.resolved).map((c) => c.clauseId));
   const byClause = scoresByClause(risk);
   const ticks = doc.clauses.filter((c) => c.kind === "p" && !c.pendingInsert);
+  const ranked = (risk?.rankedIssues || risk?.clauseScores || []).filter((item) => Number.isFinite(item.score));
   return (
     <section className="workspace">
       <div className="tools">
@@ -1120,6 +1121,36 @@ function Manuscript() {
           trace={firstPass || { ...doc.firstPassTrace, status: "complete" }}
           compact
         />
+      )}
+      {!visible && ranked.length > 0 && (
+        <div className="phoneRanked" aria-label="Ranked review issues">
+          <div className="phoneRankedHead">
+            <strong>Ranked issues</strong>
+            <button type="button" className="outline" onClick={() => toggle(true)}>
+              Outline
+            </button>
+            <button type="button" className="outline" onClick={() => setDrawer(true)}>
+              Inspector
+            </button>
+          </div>
+          <div className="phoneRankedList">
+            {ranked.slice(0, 4).map((item) => (
+              <button
+                key={`${item.clauseId}-${item.ruleId}-${item.changeId || item.findingId || item.rank}`}
+                type="button"
+                onClick={() => {
+                  jump(item.clauseId);
+                  setDrawer(true);
+                }}
+              >
+                <span className={"riskScorePill " + riskTone(item.score)} title={`Risk ${item.score} of 100`}>
+                  {item.score}
+                </span>
+                <span>{item.title}</span>
+              </button>
+            ))}
+          </div>
+        </div>
       )}
       <div className="stage">
         <aside className="riskMinimap" aria-label="Risk minimap">

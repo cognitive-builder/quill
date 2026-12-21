@@ -463,7 +463,7 @@ export function exportPlaybookJson(playbook, meta = {}) {
     playbookVersion: book.version,
     owner: meta.owner || "",
     approvedAt: meta.approvedAt || null,
-    privilege: privilegeMeta(),
+    ...(meta.privilegeHeader === false ? {} : { privilege: privilegeMeta() }),
     rules: book.rules,
   };
 }
@@ -511,8 +511,10 @@ export function playbookExportDoc(playbook) {
   return { title: book.name, clauses, changes: [], comments: [] };
 }
 
-export async function exportPlaybookDocx(playbook) {
-  return writeDocx(playbookExportDoc(playbook), "clean", { recipient: "internal" });
+export async function exportPlaybookDocx(playbook, { privilegeHeader = true } = {}) {
+  return writeDocx(playbookExportDoc(playbook), "clean", {
+    recipient: privilegeHeader ? "internal" : "counterparty",
+  });
 }
 
 export async function readPlaybookUpload({ name, text, dataBase64, json, clauses, comments } = {}) {

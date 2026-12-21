@@ -173,7 +173,7 @@ function Overview({ docs, drill, errors }) {
       <Metric icon={ShieldAlert} tone="red" title="High risk" number={scored ? count(high) : "—"}
         note={scored ? `${percent(high, scored)} of ${count(scored)} scored · 65+` : "No risk scores"}
         onClick={() => drill({ risk: "high" })} />
-      <Metric icon={Clock3} tone="amber" title="Pending approval" number={missing ? "—" : count(pending.length)}
+      <Metric icon={Clock3} tone="amber" title="Contracts pending approval" number={missing ? "—" : count(pending.length)}
         note={missing ? unavailable : `${pending.length} of ${qty(n, "contract")}`}
         onClick={missing ? undefined : () => drill({ focus: "pending" })} />
     </div>

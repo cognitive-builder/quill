@@ -33,6 +33,32 @@ const MCP_TOOL_NAMES = [
   "quill_verify_provenance",
 ];
 
+function displayDate(iso) {
+  if (!iso) return "";
+  const value = /^\d{4}-\d{2}-\d{2}$/.test(iso) ? `${iso}T00:00:00Z` : iso;
+  const parsed = Date.parse(value);
+  if (!Number.isFinite(parsed)) return iso;
+  return new Date(parsed).toLocaleDateString("en-US", {
+    month: "short",
+    day: "numeric",
+    year: "numeric",
+    timeZone: "UTC",
+  });
+}
+
+function displayTextDates(text) {
+  return String(text || "").replace(/\b(\d{4}-\d{2}-\d{2})\b/g, (_, iso) => displayDate(iso));
+}
+
+function displayMonth(ym) {
+  if (!ym || !/^\d{4}-\d{2}$/.test(ym)) return ym || "";
+  return new Date(`${ym}-01T00:00:00Z`).toLocaleDateString("en-US", {
+    month: "short",
+    year: "numeric",
+    timeZone: "UTC",
+  });
+}
+
 const ENDPOINTS = {
   obligations: "/api/v1/obligations",
   roi: "/api/v1/analytics/roi",
@@ -326,7 +352,10 @@ function OperationsPanel({ tab }) {
                 </button>}
               </div>
               <p className="clmSub" style={{ margin: 0 }}>
-                All contracts · {canExtract ? "Extract and schedule applies to" : "Only the matter or workspace owner can extract obligations for"} <strong>{doc.title}</strong>.
+                Showing obligations across all contracts.{" "}
+                {canExtract
+                  ? <>Extract &amp; Schedule Watch runs on the open matter, <strong>{doc.title}</strong>.</>
+                  : <>Only the matter or workspace owner can extract obligations for <strong>{doc.title}</strong>.</>}
               </p>
             </div>}
 
@@ -342,7 +371,7 @@ function OperationsPanel({ tab }) {
                       <span className={`clmPill ${a.urgency === "critical" ? "critical" : "warning"}`}>
                         {a.urgency.toUpperCase()}
                       </span>
-                      <span style={{ flex: 1 }}>{a.message}</span>
+                      <span style={{ flex: 1 }}>{displayTextDates(a.message)}</span>
                       <button
                         type="button"
                         className="outline"
@@ -365,7 +394,7 @@ function OperationsPanel({ tab }) {
                 <div className="clmKpiGrid">
                   {data.monthlyCommitments.map((m) => (
                     <div className="clmKpi" key={m.month}>
-                      <small>{m.month}</small>
+                      <small>{displayMonth(m.month)}</small>
                       <div className="kpiVal">{m.totalCommitmentUsd === null ? "—" : `$${m.totalCommitmentUsd.toLocaleString("en-US")}`}</div>
                       {m.unknownValueCount > 0 && (
                         <span className="kpiMeta">
@@ -404,11 +433,11 @@ function OperationsPanel({ tab }) {
                           <span className="clmSub">{o.docId}</span>
                           <span className="clmPill info">{o.category}</span>
                           <span className={`clmPill ${o.status === "completed" ? "ok" : "warning"}`}>
-                            {["completed", "waived"].includes(o.status) ? o.status : o.dueDate ? `Due ${o.dueDate}`
+                            {["completed", "waived"].includes(o.status) ? o.status : o.dueDate ? `Due ${displayDate(o.dueDate)}`
                               : o.needsReview ? "Needs review" : o.paymentTrigger ? `Awaiting ${o.paymentTrigger}` : "No fixed date"}
                           </span>
                         </div>
-                        <div className="clmSub" style={{ marginTop: 3 }}>{o.summary}</div>
+                        <div className="clmSub" style={{ marginTop: 3 }}>{displayTextDates(o.summary)}</div>
                         <div className="clmSub">Owner: {accountLabel(o.owner, o.ownerUsername)}</div>
                         {!canUpdate(o) && (
                           <div className="clmSub">
@@ -470,8 +499,9 @@ function OperationsPanel({ tab }) {
                 <strong>BU × Clause Family Deviation Heatmap</strong>
                 <span className="clmSub">Deviations / Total (Avg Risk Score) — derived strictly from workspace records</span>
               </div>
-              <div className="clmTableWrap">
-                <table className="clmTable">
+              <p className="clmSub hmScrollHint">Scroll sideways to see every clause family.</p>
+              <div className="clmTableWrap hmTableWrap">
+                <table className="clmTable hmTable">
                   <thead>
                     <tr>
                       <th>Business Unit</th>

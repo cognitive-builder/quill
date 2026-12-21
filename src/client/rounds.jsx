@@ -651,6 +651,34 @@ export default function Rounds() {
           )
         ) : (
           <>
+            {result ? (
+              <>
+                {result.warnings?.map((w) => (
+                  <div className="roundAlert" key={w}>
+                    {w}
+                  </div>
+                ))}
+                {!canEdit && (
+                  <small>Read only · Decisions are available to editors on the latest return.</small>
+                )}
+                <ReviewReturn
+                  key={result.id}
+                  initialIssue={!roundId && !returnId ? route.issue : null}
+                  {...{ result, round, canEdit, busy, submit }}
+                />
+                {canEdit && (
+                  <button className="outline" onClick={() => show({ type: "settings" })}>
+                    Review settings
+                  </button>
+                )}
+              </>
+            ) : (
+              <div className="info">
+                Upload the Word file the counterparty returned. Quill stores it as the next Word version,
+                compares it with the sent text, and checks for edits even when Track Changes was off. Only
+                decisions change your draft.
+              </div>
+            )}
             <WordRoundTrip
               doc={doc}
               round={round}
@@ -797,34 +825,6 @@ export default function Rounds() {
                 </div>
               )}
             </details>
-            {result ? (
-              <>
-                {result.warnings?.map((w) => (
-                  <div className="roundAlert" key={w}>
-                    {w}
-                  </div>
-                ))}
-                {!canEdit && (
-                  <small>Read only · Decisions are available to editors on the latest return.</small>
-                )}
-                <ReviewReturn
-                  key={result.id}
-                  initialIssue={!roundId && !returnId ? route.issue : null}
-                  {...{ result, round, canEdit, busy, submit }}
-                />
-                {canEdit && (
-                  <button className="outline" onClick={() => show({ type: "settings" })}>
-                    Review settings
-                  </button>
-                )}
-              </>
-            ) : (
-              <div className="info">
-                Upload the Word file the counterparty returned. Quill stores it as the next Word version,
-                compares it with the sent text, and checks for edits even when Track Changes was off. Only
-                decisions change your draft.
-              </div>
-            )}
             <NegotiationTimeline doc={doc} compact />
             <RoundHistory round={round} result={result} />
             <small>
