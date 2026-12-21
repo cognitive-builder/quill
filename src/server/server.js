@@ -33,7 +33,8 @@ import {
   runFirstPassTrace,
 } from "../domain/firstpass.js";
 import { buildPreflightProof, composeCoverEmail } from "../domain/handoff.js";
-import { lookupPrecedent, PRECEDENT_LABEL } from "../domain/precedent.js";
+import { acceptedPrecedent } from "../domain/inspector.js";
+import { PRECEDENT_LABEL } from "../domain/precedent.js";
 import { extractDealMetrics, scoreDocumentRisk } from "../domain/risk.js";
 import {
   matchVendorForDoc,
@@ -1204,7 +1205,7 @@ export function createHandler(options) {
         const clauseId = url.searchParams.get("clauseId");
         const clause = doc.clauses.find((item) => item.id === clauseId) || doc.clauses.find((item) => item.kind === "p");
         const query = url.searchParams.get("q") || clause?.text || "";
-        const found = lookupPrecedent(query, [...store.documents()], { excludeId: reviewId });
+        const found = acceptedPrecedent(query, [...store.documents()], { excludeId: reviewId });
         store.log(actor, "Read workspace precedent", reviewId);
         return json({ ...found, label: PRECEDENT_LABEL, clauseId: clause?.id || null });
       }

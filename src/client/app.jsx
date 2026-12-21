@@ -82,8 +82,13 @@ function App({ role = "owner", protectedMode = false, name: login, username, man
   const [modal, show] = useState(null),
     [notice, setNotice] = useState(""),
     [error, setError] = useState("");
-  const [tab, setTab] = useState("Suggestions"),
+  const [tab, setTabState] = useState("Suggestions"),
+    [inspector, setInspector] = useState("TASKS"),
     [filter, filterBy] = useState("All priorities");
+  const setTab = (next) => {
+    setTabState(next);
+    setInspector("TASKS");
+  };
   const [selected, select] = useState(null),
     [visible, toggle] = useState(innerWidth > 1130);
   const [markup, setMarkup] = useState("All markup"),
@@ -153,6 +158,7 @@ function App({ role = "owner", protectedMode = false, name: login, username, man
       const c = next.changes.find((c) => c.status === "proposed") || next.changes.find(openChange);
       select(c?.clauseId || next.clauses[0].id);
       setTab(c?.status === "tracked" ? "Changes" : "Suggestions");
+      setInspector("TASKS");
       filterBy("All priorities");
       find(null);
       setMarkup("All markup");
@@ -389,7 +395,7 @@ function App({ role = "owner", protectedMode = false, name: login, username, man
     if (e.quote && c.text.slice(e.start, e.end) !== e.quote)
       return toast("Source has changed. Rerun review.");
     close();
-    jump(c.id);
+    if (inspector === "TASKS") jump(c.id);
     focus(c.id, {
       evidence: e.quote ? e : null,
       issueId: item.changeId || item.id || "",
@@ -497,6 +503,8 @@ function App({ role = "owner", protectedMode = false, name: login, username, man
     selectedClause,
     tab,
     setTab,
+    inspector,
+    setInspector,
     filter,
     filterBy,
     focus,

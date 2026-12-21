@@ -34,14 +34,18 @@ function Precedent({ clauseId, text }) {
       {open && data && (
         <div className="guideInset guideStack">
           <b>{data.label || PRECEDENT_LABEL}</b>
-          <small>Similar wording from other matters in this workspace folder only.</small>
+          <small>Verified accepted language from other matters in this workspace folder only.</small>
           {!data.results?.length && <small>No workspace precedent in this data folder yet.</small>}
           {(data.results || []).map((item) => (
             <section key={`${item.matterId}-${item.clauseId}-${item.start}`}>
               <small>
                 {item.matter} · {item.clauseId}
               </small>
-              <blockquote className="guideQuote">{item.quote}</blockquote>
+              <blockquote className="guideQuote">
+                {item.start > 0 ? "…" : ""}
+                {item.quote}
+                {item.text && item.end < item.text.length ? "…" : ""}
+              </blockquote>
               {role !== "viewer" && item.text && item.text !== text && (
                 <button
                   className="blueText"
