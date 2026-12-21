@@ -35,6 +35,7 @@ import { valueSourceLabel } from "./insights-data.js";
 import { hiddenRedlines, reviewScopeLabel, scopeSettings } from "../domain/rounds.js";
 import { ReviewScope } from "./review-scope.jsx";
 import { FirstPassTrace, ScopeDisclosure } from "./first-pass.jsx";
+import { ProvenanceLog } from "./provenance.jsx";
 import WordChat from "../word/word-chat.jsx";
 import { placeholderWarnings } from "../domain/word-review.js";
 import { groupRuleEdits, inspectorCounts } from "../domain/inspector.js";
@@ -1023,6 +1024,7 @@ export default function Review() {
             </section>
 
             <ScopeDisclosure doc={doc} disclosure={scopeDisclosure} reveal={reveal} />
+            <ProvenanceLog doc={doc} reveal={reveal} />
           </div>
         ) : (
           <>
@@ -1120,7 +1122,12 @@ export default function Review() {
             )}
           </>
         )}
-        {!checks && !chat && <ScopeDisclosure doc={doc} disclosure={scopeDisclosure} reveal={reveal} />}
+        {!checks && !chat && (
+          <>
+            <ScopeDisclosure doc={doc} disclosure={scopeDisclosure} reveal={reveal} />
+            <ProvenanceLog doc={doc} reveal={reveal} />
+          </>
+        )}
         </>
         )}
       </div>

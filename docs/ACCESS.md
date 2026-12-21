@@ -41,6 +41,8 @@ For a separate trust boundary, set `QUILL_DATA` to a different empty folder befo
 
 The **AI usage log** is metadata only: actor, action, review id, provider label, and prompt version. Separately, Ask Quill saves questions, answers and citations per protected account. The demo shares conversation history. Deleting a review clears conversations that depend on that review.
 
+The **governed provenance log** is a SHA-256 hash-chained record of first-pass review, verified spans, human acceptance or override, and approval decisions. Anyone who can open a matter can read that matter's `Provenance · N governed actions` log and export it as JSON or PDF. Workspace-wide provenance remains unavailable to accounts with a partial view. The log stores playbook version, model label, and verified quotes. It does not store provider keys, approval tokens, or passwords.
+
 ## Assigning protected work
 
 - A new matter belongs to its creator. In **Approvals → Matter decisions**, a workspace owner can change the matter owner and assign each required approval role to an eligible owner or reviewer with access. Unassigned approvals block signature and activation. A vendor inferred from text can trigger review, but a directory vendor and business unit must be confirmed for metadata verification.

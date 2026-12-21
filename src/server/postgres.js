@@ -211,7 +211,10 @@ class PostgresStorage {
     const auth = ["access.enc", "ai.settings"];
     // A single protected review still needs the ACL and project membership
     // to hide links into a restricted project, but not other contract bodies.
-    const scoped = [...auth, store.collectionFile("matter-permissions")];
+    // Matter provenance reads are document-scoped, so the shared ledger must
+    // load with that catalog. Otherwise a missing in-memory collection looks
+    // empty and a GET tries to initialize it outside the loaded catalog.
+    const scoped = [...auth, store.collectionFile("matter-permissions"), store.collectionFile("provenance")];
     let catalog;
     if (recordsOnly) catalog = await rows(`${records} AND record_key=ANY($2)`, [...auth, ...recordsOnly]);
     else if (indexOnly) catalog = await rows(`${records} AND record_key=ANY($2)`, scoped);
