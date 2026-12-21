@@ -3,7 +3,7 @@
 
 import { createHmac, createHash, timingSafeEqual, randomBytes } from "node:crypto";
 import { addBusinessDaysIso, isOpenApproval } from "./lifecycle.js";
-import { starterMsa } from "./playbook.js";
+import { rungLabel, selectedRung, starterMsa } from "./playbook.js";
 import { canonicalJson, sha256Hex } from "./provenance.js";
 import { extractDealMetrics } from "./risk.js";
 import { resolveEffectivePolicy } from "./vendors.js";
@@ -75,6 +75,24 @@ function evaluateCondition(expr, ctx) {
   return false;
 }
 
+export function assignedElapsed(requestedAt, nowMs = Date.now()) {
+  const started = Date.parse(requestedAt);
+  if (!Number.isFinite(started)) return "Assignment time not recorded";
+  const elapsedMs = Math.max(0, nowMs - started);
+  const minutes = Math.floor(elapsedMs / 60_000);
+  if (minutes < 1) return "Assigned just now";
+  if (minutes < 60) return `Assigned ${minutes}m ago`;
+  const hours = Math.floor(minutes / 60);
+  if (hours < 48) return `Assigned ${hours}h ago`;
+  return `Assigned ${Math.floor(hours / 24)}d ago`;
+}
+
+function defaultRungApprover(rungKey) {
+  if (rungKey === "fallback_1") return "legal_manager";
+  if (rungKey === "fallback_2" || rungKey === "walk_away") return "general_counsel";
+  return "reviewer";
+}
+
 export function evaluateApprovals(
   doc,
   {
@@ -143,31 +161,47 @@ export function evaluateApprovals(
     });
   }
 
-  // 1) Clause-scoped triggers from active changes & playbook ladders
+  // 1) Clause-scoped triggers from the selected playbook rung and recorded facts
   for (const chg of activeChanges) {
     const rule = rulesById.get(chg.ruleId);
     const paraNum = clauseIndex.get(chg.clauseId) || "?";
+    const rungKey = selectedRung(chg);
+    const rung = rungKey ? rule?.ladder?.[rungKey] : null;
+    const selectedLabel = rungLabel(rungKey, rule?.ladder);
+    const clauseName = rule?.name || chg.title || "clause";
     if (chg.escalated) {
       addRequirement({
         approverRole: "general_counsel",
         scopeType: "clause",
         clauseId: chg.clauseId,
         ruleId: chg.ruleId || "escalation",
-        logicCondition: `Auto-route triggered: Escalated deviation on ${chg.title || "clause"} (¶ ${paraNum})`,
+        logicCondition: `Auto-route triggered: Escalated deviation on ${clauseName} (¶ ${paraNum})`,
         dependsOnRole: "legal_manager",
       });
-    } else if (chg.position === "Fallback") {
-      const rungApprover = rule?.ladder?.fallback_1?.approverRole || "legal_manager";
+    } else if (rungKey && rungKey !== "standard") {
+      const rungApprover = rung?.approverRole || defaultRungApprover(rungKey);
       if (rungApprover !== "reviewer") {
         addRequirement({
           approverRole: rungApprover,
           scopeType: "clause",
           clauseId: chg.clauseId,
-          ruleId: chg.ruleId || "fallback",
-          predicate: rule?.ladder?.fallback_1,
-          logicCondition: `Auto-route triggered: Fallback position selected on ${rule?.name || chg.title} (¶ ${paraNum})`,
+          ruleId: chg.ruleId || rungKey,
+          predicate: rung || rungKey,
+          logicCondition: `Auto-route triggered: ${selectedLabel} selected on ${clauseName} (¶ ${paraNum})`,
+          dependsOnRole: rungKey === "walk_away" || rungApprover === "general_counsel" ? "legal_manager" : null,
         });
       }
+    }
+
+    if (rung?.extraApprover && evaluateCondition(rung.extraApprover.when, evalCtx)) {
+      addRequirement({
+        approverRole: rung.extraApprover.approverRole,
+        scopeType: "clause",
+        clauseId: chg.clauseId,
+        ruleId: rule?.id || chg.ruleId || rungKey,
+        predicate: rung.extraApprover.when,
+        logicCondition: `Auto-route triggered: ${rung.extraApprover.reason} on ${clauseName} (¶ ${paraNum})`,
+      });
     }
 
     // Playbook conditionalApprovers (e.g. SOX >= $1M, Privacy/DPO for regulated data)
@@ -182,6 +216,15 @@ export function evaluateApprovals(
           logicCondition: `Auto-route triggered: ${cond.reason} on ${rule.name} (¶ ${paraNum})`,
         });
       }
+    }
+  }
+
+  for (const req of required.values()) {
+    const rungSelections = req.conditions.filter((item) => / selected on /.test(item));
+    if (rungSelections.length > 1) {
+      req.conditions.unshift(
+        `Auto-route triggered: ${req.approverLabel} approves ${rungSelections.length} selected playbook-rung clauses`,
+      );
     }
   }
 
@@ -462,6 +505,8 @@ export function buildApproverBoard(docs = [], nowMs = Date.now()) {
         contractValueSource,
         status: step.status,
         logicCondition: step.logicCondition,
+        requestedAt: step.requestedAt || null,
+        elapsedLabel: assignedElapsed(step.requestedAt, nowMs),
         waitingDays,
         overdue,
         nudgeCount: step.nudgeCount || 0,

@@ -2,8 +2,9 @@ import { useEffect, useState } from "react";
 import { ArrowUpRight, Check, RefreshCw, ShieldCheck } from "lucide-react";
 import { Diff, reference, response, useDesk } from "./ui.jsx";
 import { buildPlaybookInspector, INSPECTOR_MODES } from "../domain/inspector.js";
-import { starterMsa } from "../domain/playbook.js";
+import { positionForRung, starterMsa } from "../domain/playbook.js";
 import { PRECEDENT_LABEL } from "../domain/precedent.js";
+import { wordingForRung } from "./rung-picker.jsx";
 
 export function InspectorSwitch({ inspector, setInspector, counts }) {
   return (
@@ -116,16 +117,53 @@ export function PlaybookInspector({ playbook, selected, highlightId }) {
           )}
           {!active.failed && active.finding?.reason && <p className="inspectorMeta">{active.finding.reason}</p>}
           <div className="inspectorLadder" aria-label="Active playbook ladder">
-            {active.rungs.map((rung) => (
-              <article key={rung.key} className={"inspectorRung inspectorRung-" + rung.key + (rung.active ? " active" : "")}>
-                <div className="line">
-                  <b>{rung.label}</b>
-                  {rung.active && <small>Landing rung</small>}
-                  <small className="inspectorApprover">{rung.approver}</small>
-                </div>
-                <p>{rung.guidance}</p>
-              </article>
-            ))}
+            {active.rungs.map((rung) => {
+              const change = active.edits[0];
+              const canSelect = role !== "viewer" && change && change.status === "proposed" && !change.escalated && !change.conflict;
+              const body = (
+                <>
+                  <div className="line">
+                    <b>{rung.label}</b>
+                    {rung.active && <small>{active.change?.rung ? "Selected rung" : "Landing rung"}</small>}
+                    <small className="inspectorApprover">{rung.approver}</small>
+                  </div>
+                  <p>{rung.guidance}</p>
+                </>
+              );
+              if (!canSelect) {
+                return (
+                  <article key={rung.key} className={"inspectorRung inspectorRung-" + rung.key + (rung.active ? " active" : "")}>
+                    {body}
+                  </article>
+                );
+              }
+              return (
+                <button
+                  key={rung.key}
+                  type="button"
+                  className={"inspectorRung inspectorRung-" + rung.key + (rung.active ? " active" : "")}
+                  aria-pressed={rung.active}
+                  disabled={rung.active}
+                  onClick={() =>
+                    act(
+                      {
+                        type: "propose",
+                        id: change.id,
+                        clauseId: change.clauseId,
+                        after: wordingForRung(change, rung.key),
+                        reason: change.reason,
+                        position: positionForRung(rung.key),
+                        rung: rung.key,
+                        expectedRevision: doc.revision,
+                      },
+                      `${rung.label} selected`,
+                    )
+                  }
+                >
+                  {body}
+                </button>
+              );
+            })}
           </div>
           <div className="proposedChangesHead">
             <b>{active.editLabel}</b>

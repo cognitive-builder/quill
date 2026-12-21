@@ -4,6 +4,7 @@ import { useDesk, Modal, Diff, shortTime, response } from "./ui.jsx";
 import { PRECEDENT_LABEL } from "../domain/precedent.js";
 import { ScopeDisclosure } from "./first-pass.jsx";
 import MemoryCitations, { citationsForChange } from "./memory-citations.jsx";
+import { PlaybookRungPicker } from "./rung-picker.jsx";
 
 function Precedent({ clauseId, text }) {
   const { doc, role, act } = useDesk();
@@ -191,9 +192,8 @@ export function Issue() {
   const c = doc.changes.find((c) => c.id === modal.id);
   const [reason, set] = useState(c?.escalation || "");
   if (!c) return <Modal title="Issue updated">Return to the issue list to see the latest wording.</Modal>;
-  const choose = async (position) => {
-    const after = position === "Fallback" ? c.fallback : c.preferredAfter || c.after;
-    if (!after || after === c.after) return;
+  const chooseRung = async (rung, after, position) => {
+    if (!after) return;
     const d = await act(
       {
         type: "propose",
@@ -202,9 +202,10 @@ export function Issue() {
         after,
         reason: c.reason,
         position,
+        rung,
         expectedRevision: doc.revision,
       },
-      position === "Fallback" ? "Fallback proposed" : "Preferred proposed",
+      `${rung === "standard" ? "Standard" : rung === "fallback_1" ? "Fallback 1" : rung === "fallback_2" ? "Fallback 2" : "Walk-away"} selected`,
     );
     if (d) focus(c.clauseId);
   };
@@ -257,27 +258,14 @@ export function Issue() {
         )}
         {!c.conflict && c.fallback && c.fallback !== c.before && (
           <div>
-            <b>Preferred / fallback</b>
+            <b>Fallback 1 wording</b>
             <div className="quote">
               <Diff before={c.before} after={c.fallback} brief />
             </div>
-            {role !== "viewer" && c.status === "proposed" && !c.escalated && (
-              <div className="row">
-                <button
-                  className={c.position === "Fallback" ? "outline" : "primary"}
-                  onClick={() => choose("Preferred")}
-                >
-                  Preferred
-                </button>
-                <button
-                  className={c.position === "Fallback" ? "primary" : "outline"}
-                  onClick={() => choose("Fallback")}
-                >
-                  Fallback
-                </button>
-              </div>
-            )}
           </div>
+        )}
+        {!c.conflict && role !== "viewer" && c.status === "proposed" && !c.escalated && c.ruleId && (
+          <PlaybookRungPicker doc={doc} change={c} onSelect={chooseRung} />
         )}
         {["tracked", "proposed"].includes(c.status) &&
           !c.nativeOnly &&

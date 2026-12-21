@@ -4,8 +4,11 @@ import {
   evaluatePlaybook,
   extraPlaybookRules,
   findingId,
+  LADDER_RUNGS,
   mergePlaybookAi,
   overridesFromPlaybook,
+  positionForRung,
+  selectedRung,
   usesRegexEngine,
   validatePlaybook,
 } from "../domain/playbook.js";
@@ -376,7 +379,7 @@ function record(doc, label, author, original = false) {
     else if (c?.status === "tracked") r.outcome = "Pending";
     else if (c?.status === "proposed")
       r.outcome =
-        c.position === "Fallback" || (c.keptFallback && paragraphs.get(r.clauseId)?.text === r.before)
+        c.rung === "fallback_1" || c.position === "Fallback" || (c.keptFallback && paragraphs.get(r.clauseId)?.text === r.before)
           ? "Fallback acceptable"
           : "Flagged";
     else if (c?.status === "dismissed" || c?.status === "rejected") r.outcome = "Needs review";
@@ -549,7 +552,16 @@ export function update(current, a, author, role = "owner", workspacePolicies = c
       requireValue(!a.id || old, "This suggestion is no longer available.");
       requireValue(!old?.conflict, "An owner must resolve competing proposals first.");
       requireValue(!old?.escalated, "Resolve this escalation before editing.");
-      const span = changedSpan(paragraph.text, a.after);
+      const rung = LADDER_RUNGS.includes(a.rung)
+        ? a.rung
+        : a.position === "Fallback" ? "fallback_1"
+        : a.position === "Preferred" ? "standard"
+        : a.position === "Fallback 2" ? "fallback_2"
+        : a.position === "Walk-away" ? "walk_away"
+        : selectedRung(old);
+      const after = typeof a.after === "string" && a.after ? a.after : old?.after;
+      requireValue(typeof after === "string" && after, "Choose wording for this proposal.");
+      const span = changedSpan(paragraph.text, after);
       const evidence = old?.evidence && validSpan(paragraph, old.evidence) ? old.evidence : span;
       const change = {
         id: uuid(),
@@ -559,11 +571,14 @@ export function update(current, a, author, role = "owner", workspacePolicies = c
         source: "manual",
         origin: old?.origin || old?.source || "manual",
         before: paragraph.text,
-        after: a.after,
+        after,
         author,
         clauseId: a.clauseId,
         status: "proposed",
-        position: a.position === "Fallback" ? "Fallback" : a.position === "Preferred" ? "Preferred" : "Custom",
+        position: rung
+          ? positionForRung(rung)
+          : a.position === "Fallback" ? "Fallback" : a.position === "Preferred" ? "Preferred" : "Custom",
+        ...(rung ? { rung } : {}),
         span,
         evidence,
         revision: version,
@@ -572,7 +587,7 @@ export function update(current, a, author, role = "owner", workspacePolicies = c
         createdAt: now(),
         reason: a.reason || "Proposed by " + author,
       };
-      event(change, old ? "Edited" : "Proposed", author, version, change.position);
+      event(change, old ? "Edited" : "Proposed", author, version, change.rung || change.position);
       if (
         old?.approvedBy ||
         doc.settings.approvalRouting === "all" ||

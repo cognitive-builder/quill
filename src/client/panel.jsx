@@ -40,6 +40,7 @@ import WordChat from "../word/word-chat.jsx";
 import { placeholderWarnings } from "../domain/word-review.js";
 import { groupRuleEdits, inspectorCounts } from "../domain/inspector.js";
 import { InspectorSwitch, PlaybookInspector, PrecedentInspector } from "./inspector.jsx";
+import { ApprovalChain } from "./approval-chain.jsx";
 import { FamilyReviewPanel } from "./contract-family.jsx";
 import MemoryCitations, { citationsForChange } from "./memory-citations.jsx";
 
@@ -1135,6 +1136,7 @@ export default function Review() {
         )}
         </>
         )}
+        <ApprovalChain compact />
       </div>
       {lastUndo.length > 0 && role !== "viewer" && (
         <div className="undoBar line">
