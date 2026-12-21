@@ -98,11 +98,21 @@ import {
   upsertSearchView,
 } from "../domain/repository.js";
 import {
+  attachMemoryCitations,
   createMemoryStore,
+  createPlaybookCatalog,
+  decidePlaybookProposal,
+  editMemoryDecision,
   generateWeeklyPlaybookGapReport,
+  inspectMemory,
+  playbookReleasesForLibrary,
+  proposePlaybookUpdate,
   recordNegotiationOutcome,
   resetCounterpartyMemory,
+  replaceMatterDecisions,
+  syncMemoryFromWorkspace,
   upsertCounterpartyProfile,
+  workspacePlaybook,
 } from "../domain/memory.js";
 import { runDealDeskCopilot } from "../domain/agent.js";
 import { managesMatter, mayDecide } from "../domain/assignments.js";
@@ -142,6 +152,7 @@ import {
   computePlaybookScorecard,
   playbookList,
   resolvePlaybook,
+  starterPlaybooks,
 } from "../domain/playbook.js";
 import { decorateLibraryBook, importPlaybook, readPlaybookUpload } from "../domain/playbook-import.js";
 import {
@@ -273,10 +284,17 @@ export function createHandler(options) {
   const getBusinessUnits = () => store.readCollection("business-units", seedBusinessUnits);
   const getVendors = () => store.readCollection("vendors", seedVendors);
   const getWorkflows = () => store.readCollection("workflows", seedWorkflows);
-  const savedPlaybooks = (settings) =>
-    typeof settings?.playbookId === "string" && !settings.playbookId.startsWith("starter:")
-      ? [...store.savedPolicies()]
-      : [];
+  const getPlaybookCatalog = () => store.readCollection("playbook-releases", createPlaybookCatalog);
+  const savedPlaybooks = (settings) => {
+    const saved =
+      typeof settings?.playbookId === "string" && !settings.playbookId.startsWith("starter:")
+        ? [...store.savedPolicies()]
+        : [];
+    const id = settings?.playbookId || "starter:msa";
+    const released = workspacePlaybook(getPlaybookCatalog(), id);
+    if (released) saved.push({ id: released.id || id, name: released.name, version: released.version, playbook: released });
+    return saved;
+  };
   function approvalInputs(doc) {
     const settings = doc.settings || {};
     const businessUnit = getBusinessUnits().find((b) => b.id === doc.businessUnitId) || null;
@@ -306,8 +324,19 @@ export function createHandler(options) {
   const getWorkflowSessions = () => store.readCollection("workflow-sessions", []);
   const getMatrices = () => store.readCollection("matrices", []);
   const getFamilies = () => store.readCollection("families", []);
-  const getMemory = () =>
-    store.readCollection("memory", () => store.writeCollection("memory", createMemoryStore()));
+  const getMemory = () => store.readCollection("memory", createMemoryStore);
+  const persistMemory = (docs = [...store.documents()]) => {
+    const next = syncMemoryFromWorkspace(getMemory(), docs, { now: new Date(store.now()) });
+    store.writeCollection("memory", next);
+    return next;
+  };
+  const memoryForRead = () => {
+    try {
+      return persistMemory();
+    } catch {
+      return syncMemoryFromWorkspace(getMemory(), [...store.documents()], { now: new Date(store.now()) });
+    }
+  };
   const getObligations = () => store.readCollection("obligations", []);
   const getSearchViews = () => store.readCollection("search-views", []);
   // Reading provenance must not initialize the ledger. Document-scoped
@@ -795,12 +824,19 @@ export function createHandler(options) {
         if (route === "/api/playbooks") {
           const docs = [...store.playbookHistoryDocs()];
           const viewer = actor?.name || "";
+          const catalog = getPlaybookCatalog();
+          const released = playbookReleasesForLibrary(catalog, starterPlaybooks());
+          const listed = playbookList(items).map((book) => {
+            const next = released.find((item) => item.id === book.id);
+            return next ? { ...book, ...next, starter: true } : book;
+          });
           return json(
-            playbookList(items)
+            listed
               .sort((a, b) => Number(b.starter) - Number(a.starter) || b.createdAt.localeCompare(a.createdAt))
               .map((book) => ({
                 ...decorateLibraryBook(book, viewer),
                 history: computePlaybookHistory(docs, book.playbook),
+                changelog: book.changelog || catalog.books?.[book.id]?.releases || [],
               })),
           );
         }
@@ -1093,7 +1129,7 @@ export function createHandler(options) {
         }
         if (route === "/api/doc") {
           store.log(actor, "Read review", id);
-          return json(view(doc));
+          return json({ ...view(doc), memoryCitations: attachMemoryCitations(doc, getMemory()) });
         }
         if (route === "/api/consistency") {
           return json(checkConsistency(doc));
@@ -1626,36 +1662,79 @@ export function createHandler(options) {
       }
       // Layer 5: Institutional Memory & Weekly Playbook Gap Report
       if (req.method === "GET" && route === "/api/memory") {
-        const memory = getMemory();
         const docs = [...store.documents()];
+        const memory = memoryForRead();
+        const catalog = getPlaybookCatalog();
         const playbooks = [...docs.flatMap((d) => d.policies || [])];
-        const windowDays = Number(url.searchParams.get("windowDays")) || 7;
-        const gapReport = generateWeeklyPlaybookGapReport(docs, playbooks, memory, { windowDays });
-        return json({ memory, gapReport });
+        const rawWindow = url.searchParams.get("windowDays");
+        const windowDays = rawWindow === "all" ? "all" : Number(rawWindow) || 7;
+        const inspect = url.searchParams.get("counterparty");
+        const gapReport = generateWeeklyPlaybookGapReport(docs, playbooks, memory, {
+          windowDays,
+          now: new Date(store.now()),
+          catalog,
+        });
+        return json({
+          memory,
+          gapReport,
+          catalog,
+          ...(inspect ? { inspection: inspectMemory(memory, inspect) } : {}),
+        });
       }
       if (post && route === "/api/memory") {
         const user = store.require(req);
         store.authorize(user, "round");
-        let memory = getMemory();
+        let memory = memoryForRead();
         const author = user.name || body.author || "Reviewer";
+        const docs = [...store.documents()];
 
         if (body.type === "upsert") {
           memory = upsertCounterpartyProfile(memory, body.counterparty, body.patch || body, author);
           store.writeCollection("memory", memory);
           store.log(user, `Updated counterparty memory · ${body.counterparty}`, null);
+          return json({ memory, inspection: inspectMemory(memory, body.counterparty) });
+        }
+        if (body.type === "edit") {
+          memory = editMemoryDecision(memory, body.decisionId, body.patch || body, author);
+          store.writeCollection("memory", memory);
+          store.log(user, `Edited memory decision · ${body.decisionId}`, null);
           return json({ memory });
         }
         if (body.type === "outcome") {
+          check(typeof body.matterId === "string" && store.has(body.matterId), "Link the decision to a verified matter.", 404);
           memory = recordNegotiationOutcome(memory, { ...body, actor: author });
           store.writeCollection("memory", memory);
           store.log(user, `Recorded negotiation outcome · ${body.counterparty}`, body.matterId || null);
           return json({ memory });
         }
         if (body.type === "reset") {
-          const result = resetCounterpartyMemory(memory, body.counterparty);
+          const result = resetCounterpartyMemory(memory, body.counterparty, author);
           store.writeCollection("memory", result.store);
           store.log(user, `Reset counterparty memory · ${body.counterparty}`, null);
           return json({ memory: result.store, removed: result.removed });
+        }
+        if (body.type === "propose" || body.type === "approve" || body.type === "reject") {
+          check(user.role === "owner" || !store.protectedMode, "Only owners can propose or approve playbook updates.", 403);
+          let catalog = getPlaybookCatalog();
+          const playbooks = [...docs.flatMap((d) => d.policies || [])];
+          const gapReport = generateWeeklyPlaybookGapReport(docs, playbooks, memory, {
+            windowDays: body.windowDays === "all" ? "all" : Number(body.windowDays) || 7,
+            now: new Date(store.now()),
+            catalog,
+          });
+          if (body.type === "propose") {
+            catalog = proposePlaybookUpdate(catalog, gapReport, body.gapId, { actor: author });
+            store.writeCollection("playbook-releases", catalog);
+            store.log(user, `Proposed playbook update · ${body.gapId}`, null);
+            return json({ catalog, gapReport: { ...gapReport, pendingProposals: catalog.proposals.filter((item) => item.status === "proposed") } });
+          }
+          const decided = decidePlaybookProposal(catalog, body.proposalId, {
+            approve: body.type === "approve",
+            actor: author,
+          });
+          store.writeCollection("playbook-releases", decided.catalog);
+          store.log(user, `${body.type === "approve" ? "Approved" : "Rejected"} playbook proposal · ${body.proposalId}`, null);
+          return json({ catalog: decided.catalog, release: decided.release, playbook: decided.playbook });
         }
         check(false, "Unknown memory action.");
       }
@@ -2248,6 +2327,14 @@ export function createHandler(options) {
             }),
           );
         }
+        if (["decide", "run", "returnDecision"].includes(nextAction.type) || route === "/api/first-pass") {
+          try {
+            const current = store.load(doc.id);
+            store.writeCollection("memory", replaceMatterDecisions(getMemory(), current));
+          } catch {
+            // Keep the recorded review even if memory cannot be rewritten.
+          }
+        }
         if (nextAction.type === "rewrite") {
           const usedAi = Boolean(nextAction.rewriteAfter);
           recordProvenance({
@@ -2290,14 +2377,15 @@ export function createHandler(options) {
             },
           });
         }
+        const cited = { ...view(doc), memoryCitations: attachMemoryCitations(doc, getMemory()) };
         return json(
           route === "/api/first-pass"
             ? {
-                ...view(doc),
+                ...cited,
                 promptVersion: store.aiEnabled() && provider ? FIRST_PASS_VERSION : null,
                 ...(aiError ? { aiError } : {}),
               }
-            : { ...view(doc), ...(aiError ? { aiError } : {}) },
+            : { ...cited, ...(aiError ? { aiError } : {}) },
         );
       }
       return json({ error: "Not found" }, 404);

@@ -7,7 +7,6 @@ import {
   Sparkles,
   Search,
   ArrowUpRight,
-  ShieldCheck,
 } from "lucide-react";
 import { PendingEdit, response, useDesk } from "./ui.jsx";
 import { taskRoute } from "./navigation.js";
@@ -17,6 +16,7 @@ import ReviewMatrix from "./review-matrix.jsx";
 import ContractFamilies from "./contract-family.jsx";
 import PortfolioRiskMap from "./risk-map.jsx";
 import { RepositorySearchPanel } from "./repository-search.jsx";
+import MemoryGaps from "./memory-gaps.jsx";
 import "./portfolio.css";
 import "./risk-map.css";
 
@@ -206,6 +206,7 @@ export default function PortfolioPage() {
   const [families, setFamilies] = useState(null);
   const [precedence, setPrecedence] = useState(null);
   const [memoryData, setMemoryData] = useState(null);
+  const [memoryWindow, setMemoryWindow] = useState("7");
   const [searchQ, setSearchQ] = useState("");
   const [searchRes, setSearchRes] = useState(null);
   const [qaQ, setQaQ] = useState("");
@@ -243,9 +244,9 @@ export default function PortfolioPage() {
       setFamilies(data.families || []);
       setPrecedence(data.precedence || null);
     });
-    loadTab("memory", "/api/memory", setMemoryData);
+    loadTab("memory", `/api/memory?windowDays=${encodeURIComponent(memoryWindow)}`, setMemoryData);
     return () => controller.abort();
-  }, [doc?.id, revision]);
+  }, [doc?.id, revision, memoryWindow]);
 
   async function createNewFamily(e) {
     e.preventDefault();
@@ -325,20 +326,6 @@ export default function PortfolioPage() {
       toast(error.message);
     } finally {
       setBusy(false);
-    }
-  }
-
-  async function resetMemory(counterparty) {
-    try {
-      await response("/api/memory", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ type: "reset", counterparty }),
-      });
-      refreshAll();
-      toast(`Reset memory for ${counterparty}`);
-    } catch (error) {
-      toast(error.message);
     }
   }
 
@@ -519,69 +506,15 @@ export default function PortfolioPage() {
         )}
 
         {tab === "memory" && memoryData && (
-          <div style={{ display: "grid", gap: 12 }}>
-            <div className="clmCard tinted">
-              <div className="clmCardHead">
-                <strong>Weekly Playbook Gap Report</strong>
-                <span className={`clmPill ${memoryData.gapReport.gapCount ? "warning" : "ok"}`}>
-                  {memoryData.gapReport.gapCount} gap(s) · {memoryData.gapReport.totalMattersAnalyzed} matter(s)
-                </span>
-              </div>
-              {memoryData.gapReport.gaps.length === 0 ? (
-                <div className="checkOk">
-                  <ShieldCheck size={16} /> No playbook gaps detected in the current window.
-                </div>
-              ) : (
-                <div className="clmScrollFeed">
-                  {memoryData.gapReport.gaps.map((g, i) => (
-                    <div className="clmFeedRow" key={i}>
-                      <span className={`clmPill ${g.severity === "high" ? "high" : "warning"}`}>
-                        {g.severity.toUpperCase()} · {g.frequency}×
-                      </span>
-                      <span style={{ flex: 1 }}>
-                        <strong>{g.topic}</strong> — {g.suggestedPlaybookUpdate}
-                      </span>
-                    </div>
-                  ))}
-                </div>
-              )}
-            </div>
-            <div className="clmCard">
-              <div className="clmCardHead">
-                <strong>Inspectable Institutional Memory (Counterparty Profiles)</strong>
-                <span className="clmSub">Fully transparent — edit or reset any counterparty at any time</span>
-              </div>
-              <div className="govGrid">
-                {Object.values(memoryData.memory.counterparties || {}).map((cp) => (
-                  <article className="checkCard" key={cp.key}>
-                    <div className="line">
-                      <strong>{cp.name}</strong>
-                      {role !== "viewer" && (
-                        <button
-                          type="button"
-                          className="outline"
-                          style={{ padding: "4px 8px", fontSize: 11.5 }}
-                          onClick={() => resetMemory(cp.name)}
-                        >
-                          Reset Memory
-                        </button>
-                      )}
-                    </div>
-                    <p>{cp.notes}</p>
-                    <div style={{ display: "grid", gap: 4, marginTop: 4 }}>
-                      {(cp.knownPositions || []).map((p, idx) => (
-                        <div key={idx} style={{ fontSize: 12 }}>
-                          <span className="clmPill info" style={{ marginRight: 6 }}>{p.topic}</span>
-                          <span className="clmPill neutral" style={{ marginRight: 6 }}>{p.concessionTier}</span>
-                          {p.stance}
-                        </div>
-                      ))}
-                    </div>
-                  </article>
-                ))}
-              </div>
-            </div>
-          </div>
+          <MemoryGaps
+            data={memoryData}
+            role={role}
+            refreshAll={refreshAll}
+            toast={toast}
+            openDoc={openDoc}
+            windowDays={memoryWindow}
+            setWindowDays={setMemoryWindow}
+          />
         )}
 
         {tab === "copilot" && (

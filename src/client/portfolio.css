@@ -145,3 +145,91 @@
     white-space: normal;
   }
 }
+
+.memoryWrap {
+  display: grid;
+  gap: 12px;
+}
+.memoryWrap h3 {
+  margin: 12px 0 6px;
+  font-size: 14px;
+}
+.memoryWindow {
+  display: flex;
+  flex-wrap: nowrap;
+  gap: 8px;
+  align-items: center;
+  font-size: 13px;
+  margin: 8px 0 4px;
+  white-space: nowrap;
+}
+.memoryWindow select {
+  width: auto;
+  min-width: 180px;
+  flex: 1 1 auto;
+}
+.memoryGap,
+.memoryDiff,
+.memoryInspect {
+  display: grid;
+  gap: 6px;
+}
+.memoryDiff pre {
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  font-size: 12px;
+  background: #f6f8fc;
+  padding: 8px;
+  border-radius: 8px;
+}
+.memoryMatterLinks,
+.memoryEdit,
+.memoryPositions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  margin-top: 6px;
+}
+.memoryEdit {
+  display: grid;
+}
+.memoryCitations {
+  margin: 8px 0;
+  padding: 8px 10px;
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  background: #f8fafc;
+}
+.memoryCitations ul {
+  margin: 6px 0 0;
+  padding-left: 18px;
+}
+.memoryCitations li {
+  margin: 4px 0;
+}
+.memoryCitations .issueSource,
+.issue .memoryCitations .issueSource {
+  display: block;
+  height: auto;
+  overflow: visible;
+  text-overflow: unset;
+  white-space: normal;
+  overflow-wrap: anywhere;
+  text-align: left;
+  padding: 0;
+}
+.memoryCitations small {
+  display: block;
+  overflow-wrap: anywhere;
+}
+.memoryChangelog,
+.wsChangelog ol {
+  margin: 6px 0 0;
+  padding-left: 18px;
+}
+.memoryChangelog li,
+.wsChangelog li {
+  display: grid;
+  gap: 2px;
+  margin: 6px 0;
+}

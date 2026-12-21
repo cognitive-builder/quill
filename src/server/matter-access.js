@@ -310,7 +310,7 @@ export function installMatterAccess(store) {
   wrap("readCollection", (s, read, name, fallback) => {
     checkCollection(s, name, false);
     // ROI and Copilot can still run on visible documents without shared memory.
-    if (s.hidden.size && name === "memory") return { version: 1, counterparties: {}, outcomes: [] };
+    if (s.hidden.size && name === "memory") return { version: 2, counterparties: {}, outcomes: [], decisions: [], edits: [], resets: [] };
     // Fallback factories can call back into the store. Keep them scoped.
     let data = raw(() => read(name));
     if (data === undefined) data = typeof fallback === "function" ? fallback() : structuredClone(fallback);
