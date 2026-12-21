@@ -17,7 +17,12 @@ import {
   updateObligationStatus,
 } from "../domain/obligations.js";
 import { computeLegalOpsRoi } from "../domain/analytics.js";
-import { exportProvenanceMarkdown, verifyProvenanceChain } from "../domain/provenance.js";
+import {
+  exportProvenanceJson,
+  exportProvenanceMarkdown,
+  exportProvenancePdf,
+  verifyProvenanceChain,
+} from "../domain/provenance.js";
 import { assignableAccounts } from "./matter-access.js";
 
 export const WEBHOOK_EVENTS = [
@@ -436,6 +441,21 @@ export async function handleV1Api({
     if (url.searchParams.get("format") === "markdown") {
       res.writeHead(200, { "Content-Type": "text/markdown; charset=utf-8" });
       return res.end(exportProvenanceMarkdown(ledger, { docId }));
+    }
+    if (url.searchParams.get("format") === "json") {
+      res.writeHead(200, {
+        "Content-Type": "application/json; charset=utf-8",
+        "Content-Disposition": `attachment; filename="quill-provenance${docId ? `-${docId}` : ""}.json"`,
+      });
+      return res.end(JSON.stringify(exportProvenanceJson(ledger, { docId }), null, 2));
+    }
+    if (url.searchParams.get("format") === "pdf") {
+      const pdf = exportProvenancePdf(ledger, { docId });
+      res.writeHead(200, {
+        "Content-Type": "application/pdf",
+        "Content-Disposition": `attachment; filename="quill-provenance${docId ? `-${docId}` : ""}.pdf"`,
+      });
+      return res.end(pdf);
     }
     const verification = verifyProvenanceChain(ledger);
     const entries = docId ? ledger.entries.filter((e) => e.docId === docId) : ledger.entries;
