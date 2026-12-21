@@ -99,7 +99,13 @@ export function NegotiationTimeline({ doc, compact = false, hideTitle = false })
                       <span>{formatRecordedDuration(stage.durationMs) || "Duration not recorded"}</span>
                       <small>
                         {stage.enteredAt ? `Entered ${shortTime(stage.enteredAt)}` : "Start time not recorded"}
-                        {stage.open ? " · still in this stage" : stage.leftAt ? ` · left ${shortTime(stage.leftAt)}` : ""}
+                      </small>
+                      <small>
+                        {stage.open
+                          ? "Still in this stage"
+                          : stage.leftAt
+                            ? `Left ${shortTime(stage.leftAt)}`
+                            : "Leave time not recorded"}
                       </small>
                     </div>
                   ))

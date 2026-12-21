@@ -1,5 +1,6 @@
 dialog.wide:has(.negTimeline) {
   width: min(1220px, calc(100vw - 24px));
+  max-height: calc(100dvh - 24px);
 }
 dialog.wide:has(.rounds .negTimeline) {
   width: min(1280px, calc(100vw - 24px));
@@ -144,6 +145,9 @@ dialog.wide:has(.rounds .negTimeline) {
   margin-top: 3px;
   color: #54627a;
   line-height: 1.4;
+  white-space: normal;
+  overflow: visible;
+  overflow-wrap: break-word;
 }
 .negTimeline.compact .negTimelineDay {
   flex-basis: min(220px, 78vw);
