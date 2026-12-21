@@ -19,7 +19,8 @@
 }
 .useHeading, .usePanelHead, .useEvents li { justify-content: space-between; flex-wrap: wrap; }
 .useHeading p, .useMeta, .useFacts span, .useEmpty p { color: var(--use-sub); }
-.useHeading p { margin-top: 6px; max-width: 62ch; }
+.useHeading p { margin-top: 6px; max-width: 72ch; }
+.useWhen { white-space: nowrap; }
 .usePanel, .useMetric {
   background: white;
   border: 1px solid var(--use-line);

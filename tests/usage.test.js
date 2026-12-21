@@ -94,9 +94,38 @@ test("counts come from stored versions, decisions, values, and usage rows", () =
   assert.equal(usage.intake.selfService, 1);
   assert.equal(usage.units[0].buName, "Operations");
   assert.equal(usage.units[0].contracts, 1);
-  assert.ok(usage.months.some((row) => row.month === "2026-01" && row.count > 0));
+  assert.equal(usage.activity.counted, 8);
+  assert.equal(usage.activity.dated, 8);
+  assert.equal(usage.activity.undated, 0);
+  assert.equal(usage.months.reduce((sum, row) => sum + row.count, 0), usage.activity.counted);
+  assert.deepEqual(usage.months, [{ month: "2026-01", count: 8 }]);
   assert.equal(usage.recent[0].kind, "ai_usage");
   assert.equal(usage.usageLog[0].action, "ask");
+});
+
+test("month bars count only the same dated activity items as the tiles", () => {
+  const usage = computeUsageDashboard([
+    {
+      id: "msa",
+      createdAt: "2026-03-01T00:00:00Z",
+      versions: [{ createdAt: "2026-01-02T00:00:00Z" }, { createdAt: "not-a-date" }],
+      comments: [{ createdAt: "2026-02-02T00:00:00Z" }],
+      lifecycle: { history: [{ to: "active", at: "2026-04-01T00:00:00Z" }] },
+      approvals: [{ status: "approved", decidedAt: "2026-04-02T00:00:00Z" }],
+    },
+  ], {
+    workflowSessions: [{ createdAt: "2026-02-03T00:00:00Z" }],
+    usageLog: [{ at: "2026-01-09T00:00:00Z", action: "ask" }],
+  });
+  assert.equal(usage.totals.savedVersions, 2);
+  assert.equal(usage.activity.counted, 5);
+  assert.equal(usage.activity.dated, 4);
+  assert.equal(usage.activity.undated, 1);
+  assert.deepEqual(usage.months, [
+    { month: "2026-01", count: 2 },
+    { month: "2026-02", count: 2 },
+  ]);
+  assert.equal(usage.months.reduce((sum, row) => sum + row.count, 0), usage.activity.dated);
 });
 
 test("stored playbook rules count as a recorded review without a first-pass timestamp", () => {
@@ -117,4 +146,7 @@ test("missing timestamps and unfinished intake do not invent outcomes", () => {
   assert.equal(usage.intake.tracked, 0);
   assert.equal(usage.intake.deflectionRatePct, null);
   assert.equal(usage.recent.length, 0);
+  assert.equal(usage.activity.counted, 2);
+  assert.equal(usage.activity.undated, 2);
+  assert.deepEqual(usage.months, []);
 });

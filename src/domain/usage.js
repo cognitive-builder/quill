@@ -71,6 +71,18 @@ export function computeUsageDashboard(
   let recordedValueCount = 0;
   let inferredValueCount = 0;
   let unknownValueCount = 0;
+  let datedActivity = 0;
+  let undatedActivity = 0;
+
+  const countActivity = (iso) => {
+    const month = monthKey(iso);
+    if (!month) {
+      undatedActivity += 1;
+      return;
+    }
+    datedActivity += 1;
+    bump(months, month);
+  };
 
   const ensureUnit = (buId) => {
     const key = buId || "unassigned";
@@ -109,7 +121,7 @@ export function computeUsageDashboard(
 
     for (const version of doc.versions || []) {
       savedVersions += 1;
-      bump(months, monthKey(version.createdAt));
+      countActivity(version.createdAt);
       pushEvent(events, {
         at: version.createdAt,
         kind: "version",
@@ -120,7 +132,7 @@ export function computeUsageDashboard(
 
     for (const comment of doc.comments || []) {
       comments += 1;
-      bump(months, monthKey(comment.createdAt));
+      countActivity(comment.createdAt);
       pushEvent(events, {
         at: comment.createdAt,
         kind: "comment",
@@ -131,7 +143,7 @@ export function computeUsageDashboard(
 
     for (const round of doc.rounds || []) {
       sentRounds += 1;
-      bump(months, monthKey(round.createdAt));
+      countActivity(round.createdAt);
       pushEvent(events, {
         at: round.createdAt,
         kind: "round",
@@ -140,7 +152,7 @@ export function computeUsageDashboard(
       });
       for (const returned of round.returns || []) {
         returnedRounds += 1;
-        bump(months, monthKey(returned.createdAt));
+        countActivity(returned.createdAt);
         pushEvent(events, {
           at: returned.createdAt,
           kind: "return",
@@ -159,7 +171,6 @@ export function computeUsageDashboard(
       approvals.push(step);
       unit.recordedApprovals += 1;
       if (step.decidedAt) {
-        bump(months, monthKey(step.decidedAt));
         pushEvent(events, {
           at: step.decidedAt,
           kind: "approval",
@@ -170,7 +181,6 @@ export function computeUsageDashboard(
     }
 
     for (const entry of doc.lifecycle?.history || []) {
-      bump(months, monthKey(entry.at));
       pushEvent(events, {
         at: entry.at,
         kind: "lifecycle",
@@ -191,13 +201,11 @@ export function computeUsageDashboard(
         unknownValueCount += 1;
       }
     }
-
-    bump(months, monthKey(doc.createdAt));
   }
 
   const usageRows = Array.isArray(usageLog) ? usageLog : [];
   for (const row of usageRows) {
-    bump(months, monthKey(row.at));
+    countActivity(row.at);
     pushEvent(events, {
       at: row.at,
       kind: "ai_usage",
@@ -208,9 +216,10 @@ export function computeUsageDashboard(
 
   const sessions = Array.isArray(workflowSessions) ? workflowSessions : [];
   for (const session of sessions) {
-    bump(months, monthKey(session.createdAt || session.updatedAt));
+    const sessionAt = finiteTime(session.createdAt) != null ? session.createdAt : session.updatedAt;
+    countActivity(sessionAt);
     pushEvent(events, {
-      at: session.createdAt || session.updatedAt,
+      at: sessionAt,
       kind: "intake",
       title: session.title || session.workflowId || "Intake session",
       docId: session.reviewId || session.docId || null,
@@ -266,6 +275,12 @@ export function computeUsageDashboard(
       tracked: outcomes.totals.intakeTracked,
       selfService: outcomes.totals.selfServiceDeflected,
       deflectionRatePct: outcomes.deflectionRatePct,
+    },
+    activity: {
+      counted: savedVersions + comments + sentRounds + returnedRounds + sessions.length + usageRows.length,
+      dated: datedActivity,
+      undated: undatedActivity,
+      kinds: ["saved versions", "comments", "sent rounds", "returned drafts", "intake sessions", "AI usage events"],
     },
     months: [...months.entries()]
       .sort((a, b) => a[0].localeCompare(b[0]))

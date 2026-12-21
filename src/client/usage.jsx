@@ -125,7 +125,12 @@ export default function UsagePage() {
           <h1>Usage</h1>
           <p>
             Usage and review outcomes from recorded workspace activity
-            {data.generatedAt ? ` · ${dateLabel(data.generatedAt)}` : ""}.
+            {data.generatedAt ? (
+              <>
+                {" · "}
+                <time className="useWhen" dateTime={data.generatedAt}>{dateLabel(data.generatedAt)}</time>
+              </>
+            ) : null}.
             Counts come from stored records. This is not a business ROI result.
           </p>
         </div>
@@ -182,10 +187,20 @@ export default function UsagePage() {
               && !totals.intakeSessions && !(data.usageLogAvailable && totals.aiUsageEvents) ? (
               <Empty title="No recorded versions, comments, rounds, intake sessions, or AI usage exist." />
             ) : data.months.length ? (
-              <Bars
-                total={data.months.reduce((sum, row) => sum + row.count, 0)}
-                rows={data.months.map((row) => ({ id: row.month, label: monthLabel(row.month), n: row.count }))}
-              />
+              <>
+                <p className="useMeta">
+                  Each bar counts one saved version, comment, sent round, returned draft, intake session, or AI usage event
+                  with a stored timestamp in that month. The chart shows months with recorded activity.
+                  {data.activity?.dated != null && (
+                    <> {count(data.activity.dated)} of {count(data.activity.counted)} recorded activity items have a stored month.</>
+                  )}
+                  {data.activity?.undated ? ` ${count(data.activity.undated)} have no stored timestamp.` : ""}
+                </p>
+                <Bars
+                  total={data.activity?.dated || data.months.reduce((sum, row) => sum + row.count, 0)}
+                  rows={data.months.map((row) => ({ id: row.month, label: monthLabel(row.month), n: row.count }))}
+                />
+              </>
             ) : (
               <Empty title="No recorded activity timestamps exist." />
             )}
