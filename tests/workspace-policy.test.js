@@ -73,6 +73,42 @@ test("plain-English policy statements use saved workspace figures and do not inv
   assert.doesNotMatch(labels, /market[- ]standard|ROI|dispute history/i);
 });
 
+test("a governing-law heading stored as a paragraph is not scored when the next sentence is the accepted clause", () => {
+  const doc = uploaded(
+    "1. Governing Law",
+    "This Agreement shall be governed by the laws of the State of Delaware without regard to its conflict of laws principles.",
+  );
+  const settings = {
+    jurisdiction: "New York",
+    workspacePolicy: { ...DEFAULT_WORKSPACE_POLICY, autoAcceptFallback1GoverningLaw: true },
+  };
+  const rows = analyze(doc, settings).filter((row) => row.ruleId === "law" && row.clauseId);
+  assert.equal(rows.length, 1);
+  assert.equal(rows[0].clauseId, "p2");
+  assert.equal(rows[0].outcome, "Passed");
+  assert.equal(rows[0].autoAccepted, true);
+  assert.equal(
+    analyze(doc, settings).some((row) => row.clauseId === "p1"),
+    false,
+  );
+
+  const sampleLaw = analyze(
+    {
+      clauses: [
+        { id: "h9", kind: "heading", text: "9. Governing Law" },
+        {
+          id: "p9",
+          kind: "p",
+          text: "This Agreement shall be governed by the laws of the State of New York without regard to its conflict of laws principles.",
+        },
+      ],
+    },
+    { jurisdiction: "New York", workspacePolicy: DEFAULT_WORKSPACE_POLICY },
+  ).find((row) => row.ruleId === "law");
+  assert.equal(sampleLaw.clauseId, "p9");
+  assert.equal(sampleLaw.outcome, "Passed");
+});
+
 test("deterministic review auto-accepts vetted Fallback 1 governing law only when the toggle is on", () => {
   const doc = uploaded(
     "This Agreement shall be governed by the laws of the State of Delaware without regard to its conflict of laws principles.",
@@ -205,7 +241,7 @@ test("workspace policy API saves toggles and first-pass review honors them with 
       doc: {
         title: "Delaware supplier MSA",
         clauses: [
-          { id: "h1", kind: "heading", text: "1. Governing Law" },
+          { id: "h1", kind: "p", text: "1. Governing Law" },
           {
             id: "p1",
             kind: "p",
@@ -229,9 +265,15 @@ test("workspace policy API saves toggles and first-pass review honors them with 
     settings: { party: "Client", style: "Market", jurisdiction: "New York" },
   });
   assert.equal(reviewed.status, 200, reviewed.data.error);
-  const law = (reviewed.data.rules || []).find((row) => row.ruleId === "law");
-  assert.equal(law?.outcome, "Passed");
-  assert.equal(law?.autoAccepted, true);
+  const lawRows = (reviewed.data.rules || []).filter((row) => row.ruleId === "law" && row.clauseId);
+  assert.equal(lawRows.length, 1);
+  assert.equal(lawRows[0].clauseId, "p1");
+  assert.equal(lawRows[0].outcome, "Passed");
+  assert.equal(lawRows[0].autoAccepted, true);
+  assert.equal(
+    (reviewed.data.rules || []).some((row) => row.clauseId === "h1"),
+    false,
+  );
 
   const comment = await call(`action?id=${encodeURIComponent(id)}`, {
     action: {
