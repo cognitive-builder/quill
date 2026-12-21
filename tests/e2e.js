@@ -1652,15 +1652,19 @@ try {
   const internal = "Keep the negotiating limit private.";
   const external = "Can we approve this?";
   const reply = "Yes, confirmed.";
+  const commentBox = (page) => dialog(page).getByRole("textbox", { name: "Comment", exact: true });
   await click(a, "Add comment");
-  await dialog(a).getByLabel("Comment", { exact: true }).fill(internal);
+  await commentBox(a).fill(internal);
   await click(dialog(a), "Post comment");
   await visible(thread(a, internal).getByText("Internal only"));
   await click(a, "Add comment");
+  const draftReady = a.waitForResponse((res) => res.url().includes("/api/comment-draft") && res.ok());
   await dialog(a)
     .getByLabel(/Audience/)
     .selectOption("external");
-  await dialog(a).getByLabel("Comment", { exact: true }).fill(external);
+  await draftReady;
+  await commentBox(a).fill(external);
+  assert.equal(await commentBox(a).inputValue(), external);
   await click(dialog(a), "Post comment");
   await visible(thread(a, external));
   await click(b, "Comments 4");
