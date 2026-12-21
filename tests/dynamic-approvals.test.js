@@ -20,6 +20,7 @@ import {
   verifyEmailApprovalToken,
   waitingLabel,
 } from "../src/domain/approvals.js";
+import { boardChipLabel } from "../src/domain/approval-board.js";
 import { starterMsa } from "../src/domain/playbook.js";
 import { seedBusinessUnits, seedVendors } from "../src/domain/vendors.js";
 import { createHandler } from "../src/server/server.js";
@@ -150,6 +151,23 @@ test("bottleneck board reports holders, scoped cards, dependency pills and wait 
   assert.ok(items.every((item) => item.lifecycleLabel === "Approval" && item.currentlyWith === "Internal"));
   assert.ok(items.some((item) => item.holding && item.dependencyLabel === "Yours to approve"));
   assert.ok(items.some((item) => !item.holding && item.dependencyLabel === "After counsel approves"));
+  const alexStep = items.find((item) => item.holding && item.assignee === "Alex Morgan");
+  const otherStep = items.find((item) => item.holding && item.assignee && item.assignee !== "Alex Morgan");
+  assert.ok(alexStep, "fixture needs a pending Legal Manager step for Alex Morgan");
+  assert.equal(boardChipLabel(alexStep, { name: "Alex Morgan" }), "Yours to approve");
+  assert.ok(otherStep, "fixture needs a pending step held by someone other than Alex");
+  assert.equal(boardChipLabel(otherStep, { name: "Alex Morgan" }), `Waiting on ${otherStep.assignee}`);
+  assert.equal(boardChipLabel(otherStep, { name: otherStep.assignee }), "Yours to approve");
+  assert.equal(
+    boardChipLabel(otherStep, { username: "alex", name: otherStep.assignee }),
+    `Waiting on ${otherStep.assignee}`,
+  );
+  assert.equal(
+    boardChipLabel({ ...otherStep, assigneeUsername: "alex" }, { username: "alex", name: "Someone Else" }),
+    "Yours to approve",
+  );
+  const waiting = items.find((item) => !item.holding);
+  assert.equal(boardChipLabel(waiting, { name: "Alex Morgan" }), "After counsel approves");
   const holders = buildApproverHolders(columns);
   assert.ok(holders.some((holder) => holder.matterCount >= 1 && holder.matters[0].reviewId === "rev-hold"));
   assert.equal(holders.some((holder) => holder.approverRole === "general_counsel"), false);

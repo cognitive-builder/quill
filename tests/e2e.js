@@ -758,8 +758,14 @@ async function checkHandbook() {
   await page.keyboard.press("Enter");
   await visible(page.getByRole("heading", { name: "3. Glossary", exact: true }));
   await visible(page.getByText("Saved review rules"));
-  const demo = await page.locator(".hbBody pre").first().innerText();
-  assert.match(demo, /npm ci\n/);
+  const handbook = await page.locator(".hbBody").innerText();
+  assert.match(handbook, /Monday, December 21, 2026/);
+  assert.match(handbook, /e9a6788a09cb921be407e78b97a8a03a6d3b587e/);
+  assert.doesNotMatch(handbook, /npm ci/);
+  assert.doesNotMatch(handbook, /5cef933/);
+  assert.equal(await page.getByRole("heading", { name: "5.21 Word add-in", exact: true }).count(), 1);
+  await visible(page.getByRole("heading", { name: "5.22 PDF, scan, and image intake", exact: true }));
+  await visible(page.getByRole("heading", { name: "5.23 Compare, share, and hygiene", exact: true }));
   await page.getByRole("button", { name: "Ask Quill panel", exact: true }).focus();
   await page.keyboard.press("Enter");
   await visible(page.locator(".aqPanel"));
@@ -1316,7 +1322,8 @@ async function checkApproverBottleneckBoard(page) {
   await page.goto(`${origin}/?view=approvals&tab=board`);
   await visible(page.getByRole("heading", { name: "Who is holding matters" }));
   await visible(page.getByRole("heading", { name: "Approver bottleneck board" }));
-  await visible(page.getByText("Yours to approve").first());
+  assert.equal(await page.getByText("Yours to approve").count(), 0);
+  await visible(page.getByText(/Waiting on /).first());
   await visible(page.getByText(/Waiting /).first());
   await visible(page.getByText("LOGIC CONDITION").first());
   await visible(page.getByText(/Assigned /).first());

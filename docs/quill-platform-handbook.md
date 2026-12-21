@@ -2,10 +2,10 @@
 
 Quill is a contract-review web app and Microsoft Word add-in. This handbook is for in-house legal readers and for anyone using Quill as a public reference.
 
-**Build walked:** `5cef933bf17084f1eaea090ea0d680308b79ed62`  
-**Commit subject:** Add workspace memories, counterparty profiles, and weekly playbook gap reports (#52)  
-**Walk date:** Sunday, December 20, 2026  
-**Walk mode:** local unprotected demo, file-backed, `QUILL_AI_KEY` unset  
+**Build walked:** `e9a6788a09cb921be407e78b97a8a03a6d3b587e`  
+**Commit subject:** Add Word round-trip versions for returned drafts (#65)  
+**Walk date:** Monday, December 21, 2026  
+**Walk mode:** local unprotected demo, file-backed, cited AI off  
 
 Counts, dates, and dollar amounts below are the labels this walk saw on that seed. A later seed, a later calendar day, or a workspace that already has extra reviews can show different numbers. Read the live screen.
 
@@ -13,34 +13,26 @@ Quill quotes recorded workspace text. It does not invent market statistics, disp
 
 ---
 
-## 1. Start a fresh demo
+## 1. Open the demo
 
-Requires Node.js 22 or newer. From the repository root:
-
-```sh
-npm ci
-unset QUILL_AI_KEY QUILL_AI_ENDPOINT OPENAI_API_KEY QUILL_AI_PROVIDER QUILL_DATABASE_URL
-QUILL_DATA="$(mktemp -d)" QUILL_DEMO=1 PORT=4180 node server.js
-```
-
-Open **http://localhost:4180**. The default port is 4173; set `PORT` when that port is already in use. Never open the HTML files as `file://`.
-
-The empty local demo folder loads the synthetic portfolio. Existing data is never reset on startup. For a walkthrough that matches this handbook, point `QUILL_DATA` at a new folder as above.
+This handbook is for a reader already in the workspace. Open **Home**. The local demo needs no sign-in. The synthetic portfolio is already loaded.
 
 Home on this walk showed:
 
-- **Sunday, December 20, 2026**
-- **Good evening, Alex**
+- **Monday, December 21, 2026**
+- **Good morning, Alex**
 - Daily brief: **15** Urgent items · **9** Pending approvals · **1** With counterparties · **7** Open renewals
 - Signed in as **Alex Morgan** · **Local demo**
 
-Protected workspaces, encryption, and account roles are in [ACCESS.md](ACCESS.md). Word sideload is in [WORD.md](WORD.md). Database mode is in [POSTGRES.md](POSTGRES.md).
+Use the sidebar to move through Dashboard, Ask Quill, My Work, Contracts, Review Desk, Approvals, Portfolio, and the other workspace pages. Counts below are the labels this walk saw. Read the live screen when a number differs.
+
+Protected workspaces, Word sideload, and database mode are listed under Related documentation.
 
 ---
 
-## 2. What works when `QUILL_AI_KEY` is unset
+## 2. What works with cited AI off
 
-This walk left `QUILL_AI_KEY`, `QUILL_AI_ENDPOINT`, `OPENAI_API_KEY`, and `QUILL_AI_PROVIDER` unset. `/api/ai` reported `enabled: false` and `provider: none`. Administration showed **Ask Quill · Local citations · no provider configured**. Ask Quill showed **Local mode**.
+This walk ran with cited AI off. Administration showed **Ask Quill · Local citations · no provider configured**. Ask Quill showed **Local mode**.
 
 These paths ran with AI unset:
 
@@ -147,7 +139,7 @@ Each procedure uses labels from the running app. Confirm the live numbers.
 5. **Show all 11 priorities** expands the Home list on this seed.
 6. **Upload** and **New contract** start a new matter. PDF and image intake shows an extraction preview; confirm the text before it becomes the matter.
 
-This walk’s Home priorities included Aster Grove · Voice Recognition API License (**Returned**, Check hidden redlines), Pineglass Studio · Exam Accessibility SOW (**Returned**), Halvorsen Analytics · Candidate Analytics MSA (**Overdue**), and Northstar Cloud · Exam Hosting SOW #1 (**Overdue**). Renewals: Dec 24 Exam Hosting MSA, Dec 29 Test Kit Fulfillment Agreement, Jan 5 Recruiting Portal Subscription, Jan 14 Research Archive License.
+This walk’s Home priorities included Aster Grove · Voice Recognition API License (**Returned**, Check hidden redlines), Pineglass Studio · Exam Accessibility SOW (**Returned**), Halvorsen Analytics · Candidate Analytics MSA (**Overdue**), and Northstar Cloud · Exam Hosting SOW #1 (**Overdue**). Renewals: Dec 25 Exam Hosting MSA, Dec 29 Test Kit Fulfillment Agreement, Jan 6 Recruiting Portal Subscription, Jan 15 Research Archive License.
 
 ### 5.2 Repository search
 
@@ -156,7 +148,7 @@ This walk’s Home priorities included Aster Grove · Voice Recognition API Lice
 3. Optional: **Expiry urgency**, custom tags (`amendment`, `auto-renew`, `dpa`, `license`, `our-paper`, `regulated-data`, `saas`, `sow`), or **Save view**.
 4. Type a query. Open a hit to jump to the matter, template, counterparty, or owner.
 
-Empty query on this walk: **54 results · 2026-12-20 · recorded workspace data only** · Matters 25 · Templates 10 · Counterparties 13 · Owners 6.  
+Empty query on this walk: **54 results · 2026-12-21 · recorded workspace data only** · Matters 25 · Templates 10 · Counterparties 13 · Owners 6.  
 Query `Northstar`: **11 results** · Matters 6 · Templates 0 · Counterparties 2 · Owners 3. Hits included Exam Hosting SOW #1, the sample Master Services Agreement, Exam Hosting DPA, Exam Hosting MSA, Amendment #1, and Research Compute Subscription.
 
 The same faceted search is on Portfolio → **Search & Copilot**. Cross-contract Q&A on that tab is **Multi-Document Cited Q&A** with **Ask Portfolio**.
@@ -220,7 +212,7 @@ Playbook rules run first. Optional AI findings appear only when cited AI is on, 
 5. Leave **Save as sent round** unchecked unless you intend to snapshot the round.
 6. **Download DOCX**.
 
-Sample MSA on this walk: “1 tracked change · internal comments removed · Word author/revision metadata cleaned”. File `Meridian_Studio_LLC_Master_Services_Agreement_Redline_20261220.docx`. “2 internal comments stay out of this copy.” Cover email To: Meridian Studio LLC. “No business requester is recorded on this matter, so no Cc is added.” Preview: 6 revision spans · 0 comments. Outstanding: 1 tracked · 6 proposed · 2 open threads.
+Sample MSA on this walk: “1 tracked change · internal comments removed · Word author/revision metadata cleaned”. File `Meridian_Studio_LLC_Master_Services_Agreement_Redline_20261221.docx`. “2 internal comments stay out of this copy.” Cover email To: Meridian Studio LLC. “No business requester is recorded on this matter, so no Cc is added.” Preview: 6 revision spans · 0 comments. Outstanding: 1 tracked · 6 proposed · 2 open threads.
 
 The date stamp follows the walk day. A later day produces a later `YYYYMMDD` suffix.
 
@@ -234,7 +226,7 @@ The date stamp follows the walk day. A later day produces a later `YYYYMMDD` suf
 6. Decide with **Accept**, **Counter**, or **Escalate** only after verifying the source passages. The dialog states: “Paragraph matching is approximate. Verify the source passages before deciding.”
 7. **Upload returned Word draft** ingests a real return as the next Word version. **Try demo return** loads the simulated return. **Summarize redlines** lists tracked or returned markup. The counterparty stays in Microsoft Word. Quill does not watch an email inbox.
 
-Aster Grove · Voice Recognition API License on this walk: “1 counterparty edit changed text outside Word Track Changes in Aster Grove revisions.docx (Round 1 · Availability credits).” Inspect: Amount changed from 99.9% to 99.5%. Preferred · Hold sent position. 1 unresolved hidden · 0 unresolved tracked. Returned Dec 19, 11:45 AM ET.
+Aster Grove · Voice Recognition API License on this walk: “1 counterparty edit changed text outside Word Track Changes in Aster Grove revisions.docx (Round 1 · Availability credits · Word v2).” Inspect: Amount changed from 99.9% to 99.5%. Preferred · Hold sent position. 1 unresolved hidden · 0 unresolved tracked. Returned Dec 19, 6:10 PM ET.
 
 ### 5.10 Portfolio morning brief and risk map
 
@@ -330,11 +322,11 @@ Open the intended matter before you run Copilot so the citation and the memory l
 
 ### 5.17 Approvals, vendors, obligations
 
-**Approvals** tabs: Approval board, Matter decisions, Lifecycle, Workflow activity. The Approval board is an approver bottleneck board: it lists who is holding matters from recorded assignments and open decisions, groups scoped deviation cards by named approver, and shows `Yours to approve` or `After counsel approves`, wait duration from the recorded assignment, LOGIC CONDITION badges, elapsed assignment time, lifecycle state, and Currently with. **Nudge** logs a reminder in the workspace and does not send email. **Prepare approval link** creates a signed one-click link for copying; Quill does not send that link. A decision from the link is recorded with an exact timestamp and `from email link`. This walk: All open steps **9** · Pending decision **9** · Past due **4**. Roles on the board included Privacy / DPO, Finance / SOX, Vendor Management, and InfoSec / TPRM.
+**Approvals** tabs: Approval board, Matter decisions, Lifecycle, Workflow activity. The Approval board is an approver bottleneck board: it lists who is holding matters from recorded assignments and open decisions, groups scoped deviation cards by named approver, and shows a chip for each open step. A pending step assigned to the signed-in reader shows `Yours to approve`. A pending step held by someone else shows `Waiting on` that person’s name. A blocked step can show `After counsel approves`. Cards also show wait duration from the recorded assignment, LOGIC CONDITION badges, elapsed assignment time, lifecycle state, and Currently with. **Nudge** logs a reminder in the workspace and does not send email. **Prepare approval link** creates a signed one-click link for copying; Quill does not send that link. A decision from the link is recorded with an exact timestamp and `from email link`. This walk, signed in as Alex Morgan: All open steps **9** · Pending decision **9** · Past due **4**. My Work → Assigned to me showed **Approvals 0**. Holders on the board were Ruth Alvarez, Marcus Cole, Priya Nair, and Devon Brooks. Roles included Privacy / DPO, Finance / SOX, Vendor Management, and InfoSec / TPRM.
 
 **Vendors**: **12** vendor profiles · **3** business units. Cards show risk, owner, criticality, security review, SOC 2 expiry, DPA requirement, annual spend, and linked matters.
 
-**Obligations**: **Post-Signature Obligations & Renewal Alerts**. **Extract & Schedule Watch** uses accepted terms and confirmed dates. Missing or conflicting inputs stay unresolved. This walk: **10 triggered** standing alerts, including Exam Hosting MSA opt-out deadline 2026-12-24.
+**Obligations**: **Post-Signature Obligations & Renewal Alerts**. **Extract & Schedule Watch** uses accepted terms and confirmed dates. Missing or conflicting inputs stay unresolved. This walk: **10 triggered** standing alerts, including Exam Hosting MSA opt-out deadline 2026-12-25.
 
 ### 5.18 Usage
 
@@ -355,7 +347,7 @@ Read those tiles as counts from this demo workspace. They are not a business ROI
 3. **Ask Quill**: Local citations · no provider configured.
 4. **Microsoft Word**: Connect the review add-in.
 5. **Workspace policy**: turnaround SLA, early-escalation thresholds, third-party-paper deflection, vetted Fallback 1 governing-law acceptance, Privacy / DPO and Finance / SOX routing, and privilege headers on internal notes. Saved settings apply to deterministic review and escalation with AI off.
-6. **Native Model Context Protocol (MCP) Server**: JSON-RPC 2.0 · Read-Only Verified Tools. Tools listed: `quill_check_consistency`, `quill_check_hygiene`, `quill_evaluate_playbook`, `quill_review`, `quill_brief_qa`, `quill_cited_qa`, `quill_lifecycle`, `quill_matrix_extract`, `quill_prefill_workflow`, `quill_verify_provenance`. Streamable HTTP: `POST /api/mcp` (or `POST /mcp`). Stdio CLI: `npm run mcp`. Versioned HTTP is `GET /api/v1`. These tools talk to this Quill server. They do not connect Slack, Teams, or a CRM.
+6. **Native Model Context Protocol (MCP) Server**: JSON-RPC 2.0 · Read-Only Verified Tools. Tools listed: `quill_check_consistency`, `quill_check_hygiene`, `quill_evaluate_playbook`, `quill_review`, `quill_brief_qa`, `quill_cited_qa`, `quill_lifecycle`, `quill_matrix_extract`, `quill_prefill_workflow`, `quill_verify_provenance`. Streamable HTTP: `POST /api/mcp` (or `POST /mcp`). Versioned HTTP is `GET /api/v1`. These tools talk to this Quill server. They do not connect Slack, Teams, or a CRM.
 7. **HMAC-SHA256 Signed Lifecycle Webhooks**: `POST /api/v1/webhooks`.
 
 Protected-mode Administration also covers people, retention, activity, and cited-AI toggles. See [ACCESS.md](ACCESS.md).
@@ -364,15 +356,15 @@ Protected-mode Administration also covers people, retention, activity, and cited
 
 `/word.html` on this walk showed **Word is not connected.** and **Sync • Web Desk**, with the same Review Entire Document / Review Tracked Changes / Review Changes Since Version scope and the TASKS / PLAYBOOK / PRECEDENT inspector. A browser tab on `/word.html` is not Word.
 
-To sideload the add-in, follow [WORD.md](WORD.md): Node 22, `npm run cert`, `npm run word`, then upload `public/manifest.xml`. Use **Review open document**. Keep one connected task pane. Wait for **Synced with Word** before editing the opposite side.
+Sideload steps are in [WORD.md](WORD.md). Use **Review open document**. Keep one connected task pane. Wait for **Synced with Word** before editing the opposite side.
 
-Word was not opened on this walk. The handbook therefore records the pane labels and the runbook, and leaves live Word sync unverified here.
+Word was not opened on this walk. The handbook therefore records the pane labels and leaves live Word sync unverified here.
 
-### 5.21 PDF, scan, and image intake
+### 5.22 PDF, scan, and image intake
 
-Text PDFs extract locally. Scanned PDFs and PNG/JPEG images use local OCR when Tesseract and Poppler are installed. Extracted text is previewed and must be confirmed before it becomes a matter. This walk environment did not have Tesseract or Poppler on `PATH`, so OCR intake was not exercised.
+Text PDFs extract locally. Scanned PDFs and PNG/JPEG images use local OCR when Tesseract and Poppler are installed. Extracted text is previewed and must be confirmed before it becomes a matter. This walk did not exercise OCR intake.
 
-### 5.22 Compare, share, and hygiene
+### 5.23 Compare, share, and hygiene
 
 **Compare** opens version compare. **Share** opens a second browser seat on the same local server. Pre-signature hygiene flags unfilled placeholders, legal-entity mismatches, and missing referenced exhibits with AI off. Defined-term and cross-reference checks sit with those drafting checks.
 
