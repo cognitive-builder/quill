@@ -178,7 +178,7 @@ export function Sidebar({ compact = false }) {
 }
 
 export function Workspace() {
-  const { route, navigate, setNavOpen, ask, assistantOpen } = useDesk();
+  const { route, navigate, setNavOpen, ask, assistantOpen, openRepoSearch } = useDesk();
   const [, label, , Page] = pages.find(([key]) => key === route.view) || ["", "Page not found"];
   const ownTitle = ["home", "dashboard", "contracts", "work"].includes(route.view);
   useEffect(() => {
@@ -205,7 +205,7 @@ export function Workspace() {
           <button
             className="wsSearch"
             aria-label="Search contracts"
-            onClick={() => navigate("contracts", { search: "1" })}
+            onClick={() => openRepoSearch?.()}
           >
             <Search />
             <span>Search contracts</span>

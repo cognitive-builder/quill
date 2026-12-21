@@ -977,6 +977,56 @@ async function checkHorizonMorningBrief(page) {
   console.log("Horizon morning legal brief queues, recorded dates, and Review Desk routing ✓");
 }
 
+async function checkRepositorySearch(page) {
+  await page.goto(origin);
+  await visible(page.getByRole("heading", { name: /Good (morning|afternoon|evening), Alex/ }));
+  await page.keyboard.press("Meta+K");
+  const dialog = page.getByRole("dialog", { name: "Search repository" });
+  if (!(await dialog.count())) await page.keyboard.press("Control+K");
+  await visible(dialog);
+  await visible(dialog.getByRole("tab", { name: "All" }));
+  await visible(dialog.getByRole("tab", { name: "Matters" }));
+  await visible(dialog.getByRole("tab", { name: "Templates" }));
+  await visible(dialog.getByRole("tab", { name: "Counterparties" }));
+  await visible(dialog.getByRole("tab", { name: "Owners" }));
+  await dialog.getByLabel("Search repository").fill("Northstar");
+  await visible(dialog.getByRole("tab", { name: /Templates 0/ }));
+  await visible(dialog.getByRole("option", { name: /Exam Hosting MSA/ }).first());
+  await dialog.getByRole("tab", { name: "Templates" }).click();
+  await dialog.getByLabel("Search repository").fill("NDA");
+  await visible(dialog.getByRole("option", { name: /Mutual NDA/ }).first());
+  await dialog.getByRole("tab", { name: "Owners" }).click();
+  await dialog.getByLabel("Search repository").fill("Maya");
+  await visible(dialog.getByRole("option", { name: /Maya Chen/ }).first());
+  await visible(dialog.getByText(/\d+ matters?/));
+  await dialog.getByRole("tab", { name: "Matters" }).click();
+  await dialog.getByLabel("Search repository").fill("");
+  await dialog.getByLabel("Expiry urgency").selectOption("unrecorded");
+  await dialog.getByRole("button", { name: /saas/ }).click();
+  await dialog.getByLabel("Saved view name").fill("SaaS matters");
+  await dialog.getByRole("button", { name: "Save view" }).click();
+  await visible(dialog.getByRole("button", { name: "SaaS matters", exact: true }));
+  await page.keyboard.press("Escape");
+  await dialog.waitFor({ state: "hidden" });
+  await page.goto(`${origin}/?view=portfolio&tab=copilot`);
+  await visible(page.getByText("Faceted repository search"));
+  const qa = page.locator("form").filter({ has: page.getByLabel("Ask a portfolio question") });
+  await qa.getByLabel("Ask a portfolio question").fill("Which active vendor contracts permit unilateral price increases above 5%?");
+  await click(qa, "Ask Portfolio");
+  await visible(qa.getByText(/will not invent a citation/i));
+  assert.equal(await qa.locator(".clmFeedRow").count(), 0);
+  await page.setViewportSize({ width: 390, height: 844 });
+  await page.goto(origin);
+  await page.getByRole("button", { name: "Search contracts" }).click();
+  await visible(page.getByRole("dialog", { name: "Search repository" }));
+  await noOverflow(page);
+  await page.keyboard.press("Escape");
+  await page.setViewportSize({ width: 1440, height: 900 });
+  await page.goto(`${origin}/?view=review`);
+  await visible(page.locator(".desk .stage"));
+  console.log("Faceted Cmd+K repository search, saved views, tags, expiry, and cited Q&A abstention ✓");
+}
+
 async function checkPortfolioRiskMap(page) {
   await page.goto(`${origin}/?view=portfolio&tab=risk`);
   await visible(page.getByRole("tab", { name: /Horizon & Risk Map/ }));
@@ -1765,6 +1815,7 @@ try {
   await checkPlaybookImport(a);
   await checkInspector(a);
   await checkHorizonMorningBrief(a);
+  await checkRepositorySearch(a);
   await checkPortfolioRiskMap(a);
   await checkContractHierarchy(a);
   await checkProvenance(a);
