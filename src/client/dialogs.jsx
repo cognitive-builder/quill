@@ -37,7 +37,10 @@ function Write({ comment }) {
   const [reason, why] = useState(modal.change?.reason || "");
   const [drafting, setDrafting] = useState(false);
   const userTyped = useRef(false);
+  const valueRef = useRef(value);
+  valueRef.current = value;
   const draftAbort = useRef(null);
+  const canApplyDraft = () => !userTyped.current && !valueRef.current.trim();
   const cancelDraft = () => {
     draftAbort.current?.abort();
     draftAbort.current = null;
@@ -100,7 +103,7 @@ function Write({ comment }) {
                 setStyle(next);
                 setAudience(next === "counterparty" ? "external" : "internal");
                 cancelDraft();
-                if (userTyped.current) return;
+                if (!canApplyDraft()) return;
                 const ctrl = new AbortController();
                 draftAbort.current = ctrl;
                 setDrafting(true);
@@ -111,7 +114,7 @@ function Write({ comment }) {
                     body: JSON.stringify({ clauseId: c.id, style: next }),
                     signal: ctrl.signal,
                   });
-                  if (!ctrl.signal.aborted && !userTyped.current) {
+                  if (!ctrl.signal.aborted && canApplyDraft()) {
                     if (draft?.text) set(draft.text);
                     if (draft?.audience)
                       setAudience(draft.audience === "external" ? "external" : "internal");
@@ -143,7 +146,7 @@ function Write({ comment }) {
                 const next = e.target.value;
                 setAudience(next);
                 cancelDraft();
-                if (next === "internal" || userTyped.current) return;
+                if (next === "internal" || !canApplyDraft()) return;
                 const ctrl = new AbortController();
                 draftAbort.current = ctrl;
                 setDrafting(true);
@@ -154,9 +157,9 @@ function Write({ comment }) {
                     body: JSON.stringify({ clauseId: c.id, style: "counterparty" }),
                     signal: ctrl.signal,
                   });
-                  if (!ctrl.signal.aborted && !userTyped.current && draft?.text) set(draft.text);
+                  if (!ctrl.signal.aborted && canApplyDraft() && draft?.text) set(draft.text);
                 } catch {
-                  if (!ctrl.signal.aborted && !userTyped.current) set("");
+                  if (!ctrl.signal.aborted && canApplyDraft()) set("");
                 } finally {
                   if (!ctrl.signal.aborted) setDrafting(false);
                 }
@@ -179,11 +182,13 @@ function Write({ comment }) {
           {comment ? "Comment" : "Proposed paragraph"}
           <textarea
             autoFocus
+            aria-label={comment ? "Comment" : "Proposed paragraph"}
             value={value}
             maxLength={comment ? 5000 : 100000}
             rows={comment ? 4 : 6}
             onChange={(e) => {
               userTyped.current = true;
+              valueRef.current = e.target.value;
               cancelDraft();
               set(comment ? e.target.value : e.target.value.replace(/[\r\n]/g, " "));
             }}

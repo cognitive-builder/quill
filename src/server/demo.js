@@ -11,6 +11,7 @@ import { starterMsa } from "../domain/playbook.js";
 import { resolveEffectivePolicy, seedBusinessUnits, seedVendors, validateVendorProfile } from "../domain/vendors.js";
 import { createWorkflowSession, seedWorkflows } from "../domain/workflows.js";
 import { briefCalendarDay } from "../domain/portfolio.js";
+import { demoMatterTags } from "../domain/repository.js";
 import { create, update } from "./state.js";
 
 const client = "Meridian Global, Inc.";
@@ -332,6 +333,7 @@ function buildMatter(deal, businessUnit, vendor, workflows, at) {
   const source = contract(deal, vendor, metadata.dealVariables, session);
   const policy = resolveEffectivePolicy(undefined, businessUnit);
   let doc = Object.assign(create(metadata.id, source, owner), metadata);
+  doc.tags = demoMatterTags(deal, vendor);
   doc.versions[0].createdAt = doc.createdAt;
   doc.settings = { ...doc.settings, clientName: client, providerName: vendor.legalName, jurisdiction: doc.dealVariables.governingLaw };
   doc.lifecycle = defaultLifecycle(doc.createdAt, policy.turnaroundTargetBusinessDays);

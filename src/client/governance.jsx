@@ -514,6 +514,7 @@ function Lifecycle({ id, data, approvalsOpen, canEdit, busy, run }) {
   const [vendor, setVendor] = useState(inferred ? "" : data.vendor?.id || "");
   const [value, setValue] = useState(data.dealVariables?.contractValueUsd ?? "");
   const [closeDate, setCloseDate] = useState(data.dealVariables?.estimatedCloseDate || "");
+  const [tags, setTags] = useState((data.tags || []).join(", "));
   const { lifecycle, gate } = data;
   const { state } = lifecycle;
   const current = stages.indexOf(state === "counterparty_review" ? "internal_review" : state);
@@ -532,6 +533,7 @@ function Lifecycle({ id, data, approvalsOpen, canEdit, busy, run }) {
           contractValueUsd: value === "" ? null : Number(value),
           estimatedCloseDate: closeDate || null,
         },
+        tags: tags.split(",").map((item) => item.trim()).filter(Boolean),
       },
       "Matter details saved",
     );
@@ -661,6 +663,16 @@ function Lifecycle({ id, data, approvalsOpen, canEdit, busy, run }) {
               <span className="clmSub">
                 {closeDate ? "Recorded close date used by the Horizon morning brief." : "Close date not recorded."}
               </span>
+            </label>
+            <label>
+              Custom tags
+              <input
+                value={tags}
+                disabled={disabled}
+                onChange={(e) => setTags(e.target.value)}
+                placeholder="saas, auto-renew"
+              />
+              <span className="clmSub">Comma-separated tags used by repository search.</span>
             </label>
           </div>
           {canEdit && (

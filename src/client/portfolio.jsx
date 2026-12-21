@@ -16,6 +16,7 @@ import EvidenceGroups from "./review-exceptions.jsx";
 import ReviewMatrix from "./review-matrix.jsx";
 import ContractFamilies from "./contract-family.jsx";
 import PortfolioRiskMap from "./risk-map.jsx";
+import { RepositorySearchPanel } from "./repository-search.jsx";
 import "./portfolio.css";
 import "./risk-map.css";
 
@@ -641,40 +642,15 @@ export default function PortfolioPage() {
             </form>
 
             <div className="govGrid">
-              <form onSubmit={runSearch} className="clmCard">
+              <div className="clmCard">
                 <div className="clmCardHead">
                   <strong>
-                    <Search size={14} /> Repository Search
+                    <Search size={14} /> Faceted repository search
                   </strong>
+                  <span className="clmPill info">Cmd+K · recorded data</span>
                 </div>
-                <div className="clmInlineRow">
-                  <input
-                    aria-label="Search contracts"
-                    value={searchQ}
-                    onChange={(e) => setSearchQ(e.target.value)}
-                    placeholder="Search clauses, caps, indemnity, governing law..."
-                  />
-                  <button className="outline" disabled={busy}>Search</button>
-                </div>
-                {searchRes && (
-                  <div className="clmScrollFeed">
-                    <div className="clmSub">Found {searchRes.total} match(es)</div>
-                    {searchRes.results.map((r) => (
-                      <div className="clmFeedRow" key={r.docId}>
-                        <div style={{ minWidth: 0 }}>
-                          <strong>{r.title}</strong>{" "}
-                          Risk <RiskPill score={r.overallRiskScore} />
-                          <div className="clmSub">{contractDetail(r)}</div>
-                          <div className="clmSub" style={{ marginTop: 2 }}>
-                            {r.citation?.quote || "—"}
-                          </div>
-                        </div>
-                        <OpenContract contract={r} />
-                      </div>
-                    ))}
-                  </div>
-                )}
-              </form>
+                <RepositorySearchPanel compact />
+              </div>
 
               <form onSubmit={runPortfolioQa} className="clmCard">
                 <div className="clmCardHead">

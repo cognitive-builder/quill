@@ -84,11 +84,19 @@ import {
   unlinkFamilyMember,
 } from "../domain/families.js";
 import {
-  answerPortfolioQuestion,
   buildHorizonBrief,
   buildPortfolioRiskMap,
   searchRepository,
 } from "../domain/portfolio.js";
+import {
+  answerRepositoryQuestion,
+  demoMatterTags,
+  normalizeMatterTags,
+  parseSearchFilters,
+  removeSearchView,
+  searchWorkspace,
+  upsertSearchView,
+} from "../domain/repository.js";
 import {
   createMemoryStore,
   generateWeeklyPlaybookGapReport,
@@ -188,6 +196,7 @@ const bodyLimits = {
   "/api/assist": 8192, "/api/comment-draft": 8192, "/api/approvals/email": 16_384,
   "/api/business-units": 32_768, "/api/portfolio/qa": 32_768, "/api/v1/webhooks": 32_768,
   "/api/cover-email": 64_000, "/api/workflows/lint": 100_000,
+  "/api/search/views": 8_192, "/api/search/tags": 4_096,
   "/api/families": 128_000, "/api/memory": 128_000,
   "/api/workflows": 200_000, "/api/workflows/sessions": 200_000, "/api/workflows/sessions/update": 200_000,
   "/api/playbooks/generate": 200_000, "/api/playbooks/import": 28_000_000, "/api/projects": 200_000,
@@ -229,7 +238,8 @@ function requestCatalog(url) {
   return {
     includeObligations: route.startsWith("/api/v1/contracts/") ||
       ["/api/notifications", "/api/v1/obligations", "/api/assignments",
-      "/api/matter-access", "/api/access", "/api/lifecycle", "/api/portfolio"].includes(route),
+      "/api/matter-access", "/api/access", "/api/lifecycle", "/api/portfolio",
+      "/api/search", "/api/search/views", "/api/portfolio/qa"].includes(route),
   };
 }
 
@@ -299,6 +309,7 @@ export function createHandler(options) {
   const getMemory = () =>
     store.readCollection("memory", () => store.writeCollection("memory", createMemoryStore()));
   const getObligations = () => store.readCollection("obligations", []);
+  const getSearchViews = () => store.readCollection("search-views", []);
   // Reading provenance must not initialize the ledger. Document-scoped
   // PostgreSQL catalogs can load the collection, but they cannot write it.
   const getProvenance = () => store.readCollection("provenance", createProvenanceLedger);
@@ -1155,6 +1166,7 @@ export function createHandler(options) {
             policy,
             dealVariables: doc.dealVariables || {},
             dealMetrics: extractDealMetrics(doc),
+            tags: normalizeMatterTags(doc.tags),
           });
         }
         if (route === "/api/approvals") {
@@ -1529,7 +1541,12 @@ export function createHandler(options) {
       if (req.method === "GET" && route === "/api/search") {
         const docs = [...store.documents()];
         const q = url.searchParams.get("q") || "";
-        const filters = {
+        const filters = parseSearchFilters({
+          facet: url.searchParams.get("facet") || "all",
+          expiry: url.searchParams.get("expiry") || "",
+          tags: url.searchParams.get("tags") || url.searchParams.get("tag") || "",
+          owner: url.searchParams.get("owner") || "",
+          counterparty: url.searchParams.get("counterparty") || "",
           buId: url.searchParams.get("buId") || undefined,
           vendorId: url.searchParams.get("vendorId") || undefined,
           lifecycleState: url.searchParams.get("lifecycleState") || undefined,
@@ -1537,16 +1554,75 @@ export function createHandler(options) {
           maxRisk: url.searchParams.has("maxRisk") ? Number(url.searchParams.get("maxRisk")) : undefined,
           minValueUsd: url.searchParams.has("minValueUsd") ? Number(url.searchParams.get("minValueUsd")) : undefined,
           hasHiddenRedlines: url.searchParams.get("hasHiddenRedlines") === "true" ? true : undefined,
+          limit: url.searchParams.has("limit") ? Number(url.searchParams.get("limit")) : undefined,
+        });
+        const catalog = {
+          vendors: getVendors(),
+          playbooks: [...store.savedPolicies()],
+          workflows: getWorkflows(),
+          obligations: getObligations(),
+          now: new Date(),
         };
-        return json(searchRepository(docs, q, filters));
+        const faceted = url.searchParams.has("facet") || url.searchParams.has("expiry") ||
+          url.searchParams.has("tags") || url.searchParams.has("tag") || url.searchParams.has("owner") ||
+          url.searchParams.has("counterparty") || url.searchParams.get("view") === "1";
+        if (!faceted) return json(searchRepository(docs, q, filters));
+        return json({
+          ...searchWorkspace(docs, q, filters, catalog),
+          views: getSearchViews(),
+          aiAvailable: store.aiEnabled() && Boolean(provider),
+        });
+      }
+      if (req.method === "GET" && route === "/api/search/views") {
+        return json({ views: getSearchViews() });
+      }
+      if (post && route === "/api/search/views") {
+        const user = store.require(req);
+        store.authorize(user, "round");
+        const views = getSearchViews();
+        if (body.type === "delete") {
+          const next = removeSearchView(views, body.id);
+          store.writeCollection("search-views", next);
+          store.log(user, `Deleted saved search view · ${body.id}`, null);
+          return json({ views: next });
+        }
+        const next = upsertSearchView(views, body, {
+          now: new Date(),
+          id: body.id || `view-${Date.now().toString(36)}`,
+        });
+        store.writeCollection("search-views", next);
+        store.log(user, `Saved search view · ${body.name || body.id}`, null);
+        return json({ views: next, view: next.find((item) => item.id === (body.id || next.at(-1).id)) });
+      }
+      if (post && route === "/api/search/tags") {
+        const user = store.require(req);
+        store.authorize(user, "round");
+        check(typeof body.docId === "string" && store.has(body.docId), "Document not found", 404);
+        let doc = store.load(body.docId);
+        check(managesMatter(user, doc.ownerUsername), "Only the matter or workspace owner can update tags.", 403);
+        doc = { ...doc, tags: normalizeMatterTags(body.tags) };
+        save(doc);
+        store.log(user, `Updated matter tags · ${doc.tags.join(", ") || "none"}`, doc.id);
+        return json({ docId: doc.id, tags: doc.tags });
       }
       if (post && route === "/api/portfolio/qa") {
         check(typeof body.question === "string" && body.question.trim() && body.question.length <= 2_000,
           "Ask a portfolio question of up to 2,000 characters.");
         const docs = [...store.documents()];
-        const result = answerPortfolioQuestion(docs, body.question, { limit: Number(body.limit) });
+        const { enabled, run } = modelRequest(actor, () => docs.map((doc) => doc.id));
+        const result = await run(() => answerRepositoryQuestion(docs, body.question, {
+          limit: Number(body.limit),
+          aiEnabled: enabled,
+          complete: enabled
+            ? (request) => complete(provider, request, { timeoutMs, secrets })
+            : null,
+        }));
         const display = citationView(store);
-        return json({ ...display.coverage(result), citations: display.citations(result.citations) });
+        return json({
+          ...display.coverage(result),
+          citations: display.citations(result.citations || []),
+          aiAvailable: enabled,
+        });
       }
       // Layer 5: Institutional Memory & Weekly Playbook Gap Report
       if (req.method === "GET" && route === "/api/memory") {
@@ -1724,6 +1800,7 @@ export function createHandler(options) {
         check(managesMatter(user, doc.ownerUsername), "Only the matter or workspace owner can update the lifecycle.", 403);
         if (body.businessUnitId !== undefined) doc = { ...doc, businessUnitId: body.businessUnitId || null };
         if (body.vendorId !== undefined) doc = { ...doc, vendorId: body.vendorId || null };
+        if (body.tags !== undefined) doc = { ...doc, tags: normalizeMatterTags(body.tags) };
         if (body.dealVariables && typeof body.dealVariables === "object") {
           const value = body.dealVariables.contractValueUsd;
           check(value == null || (Number.isFinite(value) && value > 0 && Number.isSafeInteger(Math.round(value * 100))),

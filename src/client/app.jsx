@@ -38,6 +38,7 @@ import Assistant from "./assistant.jsx";
 import Review from "./panel.jsx";
 import { FirstPassTrace } from "./first-pass.jsx";
 import Dialogs from "./dialogs.jsx";
+import RepositorySearchDialog from "./repository-search.jsx";
 import { readDocx } from "../domain/docx.js";
 import { starterMsa } from "../domain/playbook.js";
 import { riskTone, scoreDocumentRisk, scoresByClause } from "../domain/risk.js";
@@ -104,6 +105,7 @@ function App({ role = "owner", protectedMode = false, name: login, username, man
   const [highlightId, setHighlightId] = useState("");
   const author = useRef(name);
   const [search, find] = useState(null);
+  const [repoSearchOpen, setRepoSearchOpen] = useState(false);
   const { route, navigate } = useNavigation(() => show(null), current);
   const [navOpen, setNavOpen] = useState(false);
   const [assistantOpen, setAssistantOpen] = useState(false);
@@ -183,13 +185,14 @@ function App({ role = "owner", protectedMode = false, name: login, username, man
         !document.querySelector("dialog")
       ) {
         e.preventDefault();
-        navigate("contracts", { search: "1" });
+        setRepoSearchOpen(true);
       }
       if (e.key === "Escape" && !document.querySelector("dialog")) {
         find(null);
         setDrawer(false);
         setNavOpen(false);
         closeAssistant();
+        setRepoSearchOpen(false);
       }
     };
     window.addEventListener("keydown", listener);
@@ -466,6 +469,9 @@ function App({ role = "owner", protectedMode = false, name: login, username, man
     doc,
     route,
     navigate,
+    repoSearchOpen,
+    openRepoSearch: () => setRepoSearchOpen(true),
+    closeRepoSearch: () => setRepoSearchOpen(false),
     navOpen,
     setNavOpen,
     assistantOpen,
@@ -622,6 +628,7 @@ function App({ role = "owner", protectedMode = false, name: login, username, man
         <Workspace />
       )}
       {modal && <Dialogs key={modal.type} />}
+      <RepositorySearchDialog open={repoSearchOpen} onClose={() => setRepoSearchOpen(false)} />
       {notice && !modal && (
         <div className="toast" role="status">
           {notice}
