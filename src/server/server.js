@@ -420,7 +420,7 @@ export function createHandler(options) {
       "Another reviewer updated this document. Check the changes and retry.",
       409,
     );
-    const playbook = playbookFor({ ...current, settings: { ...(current.settings || {}), ...(body.settings || {}) } });
+    const playbook = playbookFor({ ...current, settings: { ...(current.settings || {}), ...(body.settings || {}) } }, user);
     const linked = loadLinkedProject(docId);
     const settings = applyProjectSettings(
       {
