@@ -1,5 +1,8 @@
 dialog.wide:has(.negTimeline) {
-  width: min(1180px, calc(100vw - 24px));
+  width: min(1220px, calc(100vw - 24px));
+}
+dialog.wide:has(.rounds .negTimeline) {
+  width: min(1280px, calc(100vw - 24px));
 }
 .negTimeline {
   display: flex;
@@ -34,7 +37,8 @@ dialog.wide:has(.negTimeline) {
   scroll-snap-type: x proximity;
 }
 .negTimelineDay {
-  flex: 0 0 min(196px, 78vw);
+  flex: 0 0 min(220px, 78vw);
+  min-width: 0;
   scroll-snap-align: start;
   border: 1px solid var(--line);
   border-radius: 10px;
@@ -43,9 +47,11 @@ dialog.wide:has(.negTimeline) {
   display: flex;
   flex-direction: column;
   gap: 8px;
+  overflow-wrap: break-word;
 }
 .negTimelineDay > b {
   font-size: 13px;
+  overflow-wrap: break-word;
 }
 .negTimelineVersions {
   display: flex;
@@ -76,6 +82,8 @@ dialog.wide:has(.negTimeline) {
   border: 1px solid var(--line);
   border-radius: 8px;
   padding: 8px 10px;
+  min-width: 0;
+  overflow: visible;
 }
 .negTimelineKind {
   display: inline-block;
@@ -89,6 +97,9 @@ dialog.wide:has(.negTimeline) {
   display: block;
   margin-top: 2px;
   font-size: 13.5px;
+  white-space: normal;
+  overflow: visible;
+  overflow-wrap: break-word;
 }
 .negTimelineDay li small,
 .negTimelineDay li p {
@@ -97,6 +108,9 @@ dialog.wide:has(.negTimeline) {
   color: #54627a;
   font-size: 12.5px;
   line-height: 1.4;
+  white-space: normal;
+  overflow: visible;
+  overflow-wrap: break-word;
 }
 .negTimelineCycle {
   display: flex;
@@ -132,13 +146,24 @@ dialog.wide:has(.negTimeline) {
   line-height: 1.4;
 }
 .negTimeline.compact .negTimelineDay {
-  flex-basis: min(196px, 78vw);
+  flex-basis: min(220px, 78vw);
 }
 .rounds .negTimeline {
   border: 1px solid var(--line);
   border-radius: 10px;
   padding: 10px 12px;
   background: #fff;
+}
+.workflowPage .negTimelineRail {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(240px, 100%), 1fr));
+  overflow-x: visible;
+  scroll-snap-type: none;
+}
+.workflowPage .negTimelineDay {
+  flex: none;
+  width: auto;
+  min-width: 0;
 }
 @media (max-width: 720px) {
   .negTimelineCycle .outline,
@@ -151,5 +176,14 @@ dialog.wide:has(.negTimeline) {
   }
   .negTimelineRail {
     padding-bottom: 12px;
+  }
+  .negTimelineDay,
+  .negTimeline.compact .negTimelineDay {
+    flex: 0 0 100%;
+    width: 100%;
+    max-width: 100%;
+  }
+  .workflowPage .negTimelineRail {
+    grid-template-columns: 1fr;
   }
 }

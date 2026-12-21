@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useRef, useState } from "react";
+import { useMemo, useState } from "react";
 import { Clock3 } from "lucide-react";
 import { formatRecordedDuration, negotiationTimeline } from "../domain/timeline.js";
 import { Modal, shortTime, useDesk } from "./ui.jsx";
@@ -29,16 +29,7 @@ function eventTime(at) {
 export function NegotiationTimeline({ doc, compact = false, hideTitle = false }) {
   const timeline = useMemo(() => negotiationTimeline(doc), [doc, doc?.revision, doc?.updatedAt, doc?.lifecycle?.enteredStateAt]);
   const [cycleOpen, setCycleOpen] = useState(!compact);
-  const rail = useRef(null);
   const recorded = timeline.counts.events > 0;
-  useEffect(() => {
-    const node = rail.current;
-    if (!node) return;
-    const frame = requestAnimationFrame(() => {
-      node.scrollLeft = node.scrollWidth;
-    });
-    return () => cancelAnimationFrame(frame);
-  }, [timeline.days.length, doc?.id]);
 
   return (
     <section className={`negTimeline ${compact ? "compact" : ""}`} aria-label="Negotiation timeline">
@@ -60,7 +51,7 @@ export function NegotiationTimeline({ doc, compact = false, hideTitle = false })
         </p>
       ) : (
         <>
-          <div className="negTimelineRail" role="list" aria-label="Versions and activities by day" ref={rail}>
+          <div className="negTimelineRail" role="list" aria-label="Versions and activities by day">
             {timeline.days.map((day) => (
               <article className="negTimelineDay" role="listitem" key={day.day}>
                 <b>{dayLabel(day.day)}</b>
