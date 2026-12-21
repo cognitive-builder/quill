@@ -1,7 +1,8 @@
-import { useMemo, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
 import { Check, Download, Flag, Lock, RefreshCw, Table2, Unlock } from "lucide-react";
 import { response } from "./ui.jsx";
 import { valueSourceLabel } from "./insights-data.js";
+import { PRIVILEGE_HEADER } from "../domain/privilege.js";
 import "./review-matrix.css";
 
 const TYPE_LABELS = {
@@ -45,6 +46,10 @@ export default function ReviewMatrix({
   const [shareWith, setShareWith] = useState([]);
   const activeMatrix = matrices?.find((m) => m.id === activeMatrixId) || matrices?.[0];
   const canEdit = role !== "viewer";
+  useEffect(() => {
+    setShareVisibility(activeMatrix?.visibility || "workspace");
+    setShareWith(activeMatrix?.sharedWith || []);
+  }, [activeMatrix?.id, activeMatrix?.visibility, activeMatrix?.sharedWith]);
 
   const selectedCell = useMemo(() => {
     if (!selected || !activeMatrix) return null;
@@ -176,8 +181,6 @@ export default function ReviewMatrix({
 
   function openCell(row, column) {
     setSelected({ docId: row.docId, columnId: column.id });
-    setShareVisibility(activeMatrix?.visibility || "workspace");
-    setShareWith(activeMatrix?.sharedWith || []);
   }
 
   const locked = selectedCell?.cell.status === "locked";
@@ -236,7 +239,13 @@ export default function ReviewMatrix({
         <p className="clmSub mxLead">
           Click a cell to verify the cited passage, cross-clause reasoning, and Re-run, Lock, Flag, or Approve.
           Extraction is deterministic and works with AI off. Locked cells stay unchanged on batch re-run.
+          Internal CSV and XLSX exports carry a privilege header.
         </p>
+        {activeMatrix && (
+          <p className="mxPrivilege" role="note">
+            {PRIVILEGE_HEADER}
+          </p>
+        )}
       </div>
 
       {activeMatrix ? (
@@ -347,22 +356,27 @@ export default function ReviewMatrix({
                 {shareVisibility === "shared" && (
                   <fieldset className="mxShareList">
                     <legend>Share with</legend>
-                    {(accounts.length ? accounts : [{ username: "reviewer", name: "Named reviewer" }]).map((account) => (
-                      <label key={account.username}>
-                        <input
-                          type="checkbox"
-                          checked={shareWith.includes(account.username)}
-                          onChange={(e) =>
-                            setShareWith((prev) =>
-                              e.target.checked
-                                ? [...prev, account.username]
-                                : prev.filter((name) => name !== account.username),
-                            )
-                          }
-                        />
-                        {account.name || account.username}
-                      </label>
-                    ))}
+                    {accounts.length ? (
+                      accounts.map((account) => (
+                        <label key={account.username}>
+                          <input
+                            type="checkbox"
+                            checked={shareWith.includes(account.username)}
+                            onChange={(e) =>
+                              setShareWith((prev) =>
+                                e.target.checked
+                                  ? [...prev, account.username]
+                                  : prev.filter((name) => name !== account.username),
+                              )
+                            }
+                          />
+                          {account.name || account.username}
+                          {account.username ? ` · @${account.username}` : ""}
+                        </label>
+                      ))
+                    ) : (
+                      <p className="clmSub">Add workspace accounts before sharing this matrix with named people.</p>
+                    )}
                   </fieldset>
                 )}
                 <p className="clmSub">

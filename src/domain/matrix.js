@@ -5,6 +5,7 @@
 import { randomUUID } from "node:crypto";
 import JSZip from "jszip";
 import { detectParties } from "./brief.js";
+import { csvWithPrivilege, PRIVILEGE_HEADER } from "./privilege.js";
 import { extractDealMetrics } from "./risk.js";
 import { contractDates, renewalTerms, termStatements } from "./terms.js";
 
@@ -592,7 +593,7 @@ export function exportMatrixCsv(matrix) {
     ];
     lines.push(vals.map(escapeCsvCell).join(","));
   }
-  return lines.join("\r\n");
+  return csvWithPrivilege(lines.join("\r\n"));
 }
 
 export function rerunMatrixCell(matrix, doc, { docId, columnId, force = false } = {}) {
@@ -688,6 +689,7 @@ function xlsxCell(value, row, col) {
 export async function exportMatrixXlsx(matrix) {
   const headers = ["Document ID", "Matter", ...(matrix.columns || []).map((c) => c.label)];
   const rows = [
+    [PRIVILEGE_HEADER],
     headers,
     ...(matrix.rows || []).map((row) => [
       row.docId,

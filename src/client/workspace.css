@@ -450,8 +450,22 @@
   justify-content: space-between;
 }
 .wsScopeTabs button,
-.wsLibraryActions button {
+.wsLibraryActions button,
+.wsVisibility select {
+  min-width: 44px;
   min-height: 44px;
+}
+.wsPrivilege {
+  margin: 8px 0 0;
+  color: #7a4207;
+  font-size: 12px;
+  line-height: 1.45;
+  overflow-wrap: anywhere;
+}
+.wsVisibility {
+  display: grid;
+  gap: 6px;
+  margin-top: 10px;
 }
 .wsScopeTabs button[aria-selected="true"] {
   color: #2147c1;

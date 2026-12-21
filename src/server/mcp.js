@@ -7,7 +7,7 @@ import { Workspace } from "./access.js";
 import { create } from "./state.js";
 import { checkConsistency } from "../domain/consistency.js";
 import { checkHygiene } from "../domain/hygiene.js";
-import { resolvePlaybook, starterMsa } from "../domain/playbook.js";
+import { playbookVisibleTo, resolvePlaybook, starterMsa } from "../domain/playbook.js";
 import { createMatrix } from "../domain/matrix.js";
 import { createWorkflowSession, seedWorkflows } from "../domain/workflows.js";
 import { appendProvenanceEntry, createProvenanceLedger, verifyProvenanceChain } from "../domain/provenance.js";
@@ -138,7 +138,18 @@ export function createMcpServer({
     return store.load(id);
   };
 
-  async function callTool(name, args = {}) {
+  const playbookForDoc = (doc, actor) => {
+    if (typeof resolvePlaybookFor === "function") {
+      const resolved = resolvePlaybookFor(doc, actor);
+      if (resolved) return resolved;
+    }
+    const saved = [...store.documents()]
+      .flatMap((d) => d.policies || [])
+      .filter((item) => playbookVisibleTo(item, actor));
+    return resolvePlaybook(doc.settings || {}, saved) || starterMsa();
+  };
+
+  async function callTool(name, args = {}, actor = null) {
     let result;
     if (name === "quill_check_consistency") {
       const doc = loadDoc(args.docId);
@@ -148,10 +159,7 @@ export function createMcpServer({
       result = checkHygiene(doc);
     } else if (name === "quill_evaluate_playbook") {
       const doc = loadDoc(args.docId);
-      const playbook =
-        (typeof resolvePlaybookFor === "function" ? resolvePlaybookFor(doc) : null) ||
-        resolvePlaybook(doc.settings || {}, []) ||
-        starterMsa();
+      const playbook = playbookForDoc(doc, actor);
       result = playbookSnapshot(
         doc,
         playbook,
@@ -159,10 +167,7 @@ export function createMcpServer({
       );
     } else if (name === "quill_review") {
       const doc = loadDoc(args.docId);
-      const playbook =
-        (typeof resolvePlaybookFor === "function" ? resolvePlaybookFor(doc) : null) ||
-        resolvePlaybook(doc.settings || {}, []) ||
-        starterMsa();
+      const playbook = playbookForDoc(doc, actor);
       result = reviewSnapshot(doc, {
         playbook,
         aiEnabled: typeof aiEnabled === "function" ? aiEnabled() : Boolean(aiEnabled),
@@ -220,7 +225,7 @@ export function createMcpServer({
     };
   }
 
-  async function handleJsonRpc(message) {
+  async function handleJsonRpc(message, actor = null) {
     if (!message || typeof message !== "object" || message.jsonrpc !== "2.0" || typeof message.method !== "string") {
       return {
         jsonrpc: "2.0",
@@ -259,7 +264,7 @@ export function createMcpServer({
             error: { code: -32602, message: "tools/call requires params.name." },
           };
         }
-        const toolResult = await callTool(params.name, params.arguments || {});
+        const toolResult = await callTool(params.name, params.arguments || {}, actor);
         return { jsonrpc: "2.0", id, result: toolResult };
       }
       return {

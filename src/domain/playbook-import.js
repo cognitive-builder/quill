@@ -1,6 +1,7 @@
 import { claimedAdvice } from "./brief.js";
 import { readDocx, writeDocx } from "./docx.js";
-import { APPROVER_ROLE_LABELS, LADDER_RUNGS, normalizeRule, validatePlaybook } from "./playbook.js";
+import { APPROVER_ROLE_LABELS, LADDER_RUNGS, normalizeRule, playbookAuthorUsername, validatePlaybook } from "./playbook.js";
+import { privilegeMeta } from "./privilege.js";
 
 export const PAPER_TYPES = ["third_party", "our_paper"];
 export const PAPER_LABELS = {
@@ -11,6 +12,7 @@ export const LIBRARY_SCOPES = [
   ["all", "All"],
   ["mine", "My Playbooks"],
   ["shared", "Shared"],
+  ["private", "Private"],
   ["starters", "Starter Templates"],
 ];
 export const KIND_LABELS = {
@@ -405,24 +407,31 @@ function looksLikeJson(text) {
   return trimmed.startsWith("{") && trimmed.endsWith("}");
 }
 
-export function libraryScopeOf(book, viewerName) {
+export function libraryScopeOf(book, viewerName, viewerUsername) {
   if (book?.starter) return "starters";
+  const authorUsername = playbookAuthorUsername(book);
+  if (viewerUsername && authorUsername) return authorUsername === viewerUsername ? "mine" : "shared";
+  // Demo labels are not protected identities. Match display names only when no
+  // username was recorded.
+  if (viewerUsername) return "shared";
   const author = String(book?.author || "").trim();
   const viewer = String(viewerName || "").trim();
   if (viewer && author && author.toLowerCase() === viewer.toLowerCase()) return "mine";
   return "shared";
 }
 
-export function playbookVisibleInScope(book, scope, viewerName) {
+export function playbookVisibleInScope(book, scope, viewerName, viewerUsername) {
   if (!scope || scope === "all") return true;
-  const bucket = libraryScopeOf(book, viewerName);
+  const visibility = book?.playbook?.visibility || book?.visibility || "shared";
+  if (scope === "private") return !book?.starter && visibility === "private";
+  const bucket = libraryScopeOf(book, viewerName, viewerUsername);
   if (scope === "starters") return bucket === "starters";
   if (scope === "mine") return bucket === "mine";
-  if (scope === "shared") return !book?.starter && (book?.playbook?.visibility || book?.visibility || "shared") !== "private";
+  if (scope === "shared") return !book?.starter && visibility !== "private";
   return true;
 }
 
-export function decorateLibraryBook(book, viewerName) {
+export function decorateLibraryBook(book, viewerName, viewerUsername) {
   const playbook = book.playbook || {};
   const paper = PAPER_TYPES.includes(playbook.paper) ? playbook.paper : "third_party";
   const visibility = playbook.visibility === "private" ? "private" : "shared";
@@ -435,8 +444,9 @@ export function decorateLibraryBook(book, viewerName) {
     owner: book.starter ? "Quill" : book.author || "Workspace",
     approvedAt: book.starter ? null : book.createdAt || null,
     visibility,
+    authorUsername: playbookAuthorUsername(book),
     sourceKind: playbook.sourceKind || (book.starter ? "authored" : "authored"),
-    library: libraryScopeOf(book, viewerName),
+    library: libraryScopeOf(book, viewerName, viewerUsername),
   };
 }
 
@@ -453,6 +463,7 @@ export function exportPlaybookJson(playbook, meta = {}) {
     playbookVersion: book.version,
     owner: meta.owner || "",
     approvedAt: meta.approvedAt || null,
+    privilege: privilegeMeta(),
     rules: book.rules,
   };
 }
@@ -501,7 +512,7 @@ export function playbookExportDoc(playbook) {
 }
 
 export async function exportPlaybookDocx(playbook) {
-  return writeDocx(playbookExportDoc(playbook), "clean");
+  return writeDocx(playbookExportDoc(playbook), "clean", { recipient: "internal" });
 }
 
 export async function readPlaybookUpload({ name, text, dataBase64, json, clauses, comments } = {}) {

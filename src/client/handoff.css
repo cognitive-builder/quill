@@ -15,7 +15,7 @@
   gap: 13px;
 }
 .ho-controls {
-  max-height: min(72dvh, 680px);
+  max-height: min(52dvh, 520px);
   overflow: auto;
   padding-right: 4px;
 }
@@ -36,6 +36,9 @@
   padding: 12px;
   border-radius: 9px;
   gap: 9px;
+}
+.ho-privilege {
+  overflow-wrap: anywhere;
 }
 .ho-picker {
   max-height: 17dvh;
@@ -122,7 +125,9 @@
   color: #156453;
 }
 .ho-count button {
-  padding: 2px 3px;
+  min-width: 44px;
+  min-height: 44px;
+  padding: 8px 10px;
   font-size: 12px;
 }
 .ho-text + small {
@@ -134,7 +139,7 @@
   border-radius: 9px;
   padding: 17px 20px;
   overflow: auto;
-  height: clamp(315px, 52dvh, 560px);
+  height: clamp(220px, 42dvh, 460px);
   scrollbar-gutter: stable;
 }
 .ho-paragraph {
@@ -172,8 +177,28 @@
   .handoff .ho-grid {
     grid-template-columns: minmax(0, 1fr);
   }
+  .handoff .ho-controls {
+    max-height: none;
+    overflow: visible;
+    padding-right: 0;
+  }
   .handoff .ho-paper {
     padding: 12px;
-    height: 42dvh;
+    height: 28dvh;
+  }
+  .handoff .choice button,
+  .handoff select,
+  .handoff .primary,
+  .handoff .ho-private label,
+  .handoff .ho-release button {
+    min-width: 44px;
+    min-height: 44px;
+  }
+  .handoff .ho-private label {
+    align-items: center;
+  }
+  dialog .modalTitle .icon {
+    min-width: 44px;
+    min-height: 44px;
   }
 }

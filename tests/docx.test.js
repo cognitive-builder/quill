@@ -120,6 +120,9 @@ test("redline uses focused native Word revisions, author attribution, comments a
   assert.equal(ext[1].getAttributeNS(W15, "paraIdParent"), ext[0].getAttributeNS(W15, "paraId"));
   assert.match(String(parts["word/styles.xml"]), /Georgia/);
   assert.match(String(parts["word/footer1.xml"]), /Quill/);
+  assert.match(String(parts["word/header1.xml"]), /PRIVILEGED AND CONFIDENTIAL/);
+  const counterparty = await xmlParts(await writeDocx(doc, "redline", { recipient: "counterparty" }));
+  assert.equal(counterparty["word/header1.xml"], undefined);
   assert.match(String(parts["word/settings.xml"]), /trackRevisions/);
   const targets = [...parts["word/_rels/document.xml.rels"].getElementsByTagName("Relationship")];
   for (const rel of targets) {

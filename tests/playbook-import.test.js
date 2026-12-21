@@ -83,6 +83,7 @@ test("annotated templates and gold-standard agreements import without AI", () =>
 test("JSON and DOCX exports round-trip through deterministic import", async () => {
   const source = importPlaybook({ name: "Client MSA Word Playbook", text: labeled });
   const json = exportPlaybookJson(source, { owner: "Alex Morgan" });
+  assert.match(json.privilege.header, /PRIVILEGED AND CONFIDENTIAL/);
   const fromJson = importPlaybook({ name: json.name, json });
   assert.equal(fromJson.sourceKind, "json");
   assert.equal(fromJson.rules[0].preferred, "forty-five (45) days");
@@ -127,6 +128,27 @@ test("library scopes and badges stay on workspace facts", () => {
   assert.equal(mine.paperLabel, "Our Paper");
   assert.equal(playbookVisibleInScope(mine, "mine", "Alex Morgan"), true);
   assert.equal(playbookVisibleInScope(mine, "shared", "Alex Morgan"), true);
+  const hidden = decorateLibraryBook(
+    {
+      id: "private-1",
+      name: "Private",
+      version: 1,
+      starter: false,
+      author: "Alex Morgan",
+      authorUsername: "alex",
+      playbook: validatePlaybook({
+        name: "Private",
+        kind: "custom",
+        visibility: "private",
+        rules: starterMsa().rules.slice(0, 1),
+      }),
+    },
+    "Alex Morgan",
+    "alex",
+  );
+  assert.equal(playbookVisibleInScope(hidden, "private", "Alex Morgan", "alex"), true);
+  assert.equal(playbookVisibleInScope(hidden, "shared", "Alex Morgan", "alex"), false);
+  assert.equal(playbookVisibleInScope(hidden, "mine", "Someone Else", "alex"), true);
 });
 
 function options(t) {

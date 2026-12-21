@@ -167,6 +167,7 @@ import {
   computePlaybookHistory,
   computePlaybookScorecard,
   playbookList,
+  playbookVisibleTo,
   resolvePlaybook,
   starterPlaybooks,
 } from "../domain/playbook.js";
@@ -302,15 +303,22 @@ export function createHandler(options) {
   const getVendors = () => store.readCollection("vendors", seedVendors);
   const getWorkflows = () => store.readCollection("workflows", seedWorkflows);
   const getPlaybookCatalog = () => store.readCollection("playbook-releases", createPlaybookCatalog);
-  const savedPlaybooks = (settings) => {
+  const savedPlaybooks = (settings, actor) => {
     const saved =
       typeof settings?.playbookId === "string" && !settings.playbookId.startsWith("starter:")
-        ? [...store.savedPolicies()]
+        ? [...store.savedPolicies()].filter((item) => !actor || playbookVisibleTo(item, actor))
         : [];
     const id = settings?.playbookId || "starter:msa";
     const released = workspacePlaybook(getPlaybookCatalog(), id);
     if (released) saved.push({ id: released.id || id, name: released.name, version: released.version, playbook: released });
     return saved;
+  };
+  const visibleDoc = (doc, actor) => {
+    if (!doc?.policies) return doc;
+    return {
+      ...doc,
+      policies: doc.policies.filter((policy) => !policy.playbook || playbookVisibleTo(policy, actor)),
+    };
   };
   function approvalInputs(doc) {
     const settings = doc.settings || {};
@@ -652,7 +660,7 @@ export function createHandler(options) {
     setApprovals(doc, steps);
     await notifyApprovalRequests(doc, previous);
   }
-  const playbookFor = (doc) => resolvePlaybook(doc.settings || {}, savedPlaybooks(doc.settings));
+  const playbookFor = (doc, user) => resolvePlaybook(doc.settings || {}, savedPlaybooks(doc.settings, user));
   const lifecycleContextFor = (doc) => {
     const inputs = approvalInputs(doc);
     const { businessUnit: bu, vendor } = inputs;
@@ -1052,7 +1060,7 @@ export function createHandler(options) {
       // Layer 6: Native Streamable HTTP Model Context Protocol (MCP) endpoint
       // Accepts both /api/mcp (receives Path=/api protected-mode cookies) and /mcp
       if (post && (route === "/mcp" || route === "/api/mcp")) {
-        const rpcResponse = await mcpServer.handleJsonRpc(body);
+        const rpcResponse = await mcpServer.handleJsonRpc(body, actor);
         if (!rpcResponse) {
           res.writeHead(204);
           return res.end();
@@ -1156,8 +1164,14 @@ export function createHandler(options) {
       }
       if (req.method === "GET" && (route === "/api/policies" || route === "/api/playbooks")) {
         const items = [];
-        for (const { id, name, version, settings, author, createdAt, playbook } of store.savedPolicies()) {
-          items.push({ id, name, version, settings, author, createdAt, ...(playbook && { playbook }) });
+        for (const policy of store.savedPolicies()) {
+          if (policy.playbook && !playbookVisibleTo(policy, actor)) continue;
+          const { id, name, version, settings, author, authorUsername, createdAt, playbook } = policy;
+          items.push({
+            id, name, version, settings, author, createdAt,
+            ...(authorUsername && { authorUsername }),
+            ...(playbook && { playbook }),
+          });
         }
         if (route === "/api/playbooks") {
           const docs = [...store.playbookHistoryDocs()];
@@ -1170,9 +1184,10 @@ export function createHandler(options) {
           });
           return json(
             listed
+              .filter((book) => playbookVisibleTo(book, actor))
               .sort((a, b) => Number(b.starter) - Number(a.starter) || b.createdAt.localeCompare(a.createdAt))
               .map((book) => ({
-                ...decorateLibraryBook(book, viewer),
+                ...decorateLibraryBook(book, viewer, actor?.username),
                 history: computePlaybookHistory(docs, book.playbook),
                 changelog: book.changelog || catalog.books?.[book.id]?.releases || [],
               })),
@@ -1205,6 +1220,29 @@ export function createHandler(options) {
           statements: policyStatements(policy),
           canEdit: true,
         });
+      }
+      if (post && route === "/api/playbooks") {
+        const owner = store.require(req, true);
+        check(typeof body.id === "string" && body.id, "Choose a playbook.");
+        check(body.visibility === "private" || body.visibility === "shared", "Choose private or shared.");
+        let found = null;
+        for (const docId of store.documentIds()) {
+          if (!store.has(docId)) continue;
+          const doc = store.load(docId);
+          const index = (doc.policies || []).findIndex((policy) => policy.id === body.id && policy.playbook);
+          if (index < 0) continue;
+          const policies = doc.policies.map((policy, i) => {
+            if (i !== index) return policy;
+            const playbook = { ...policy.playbook, visibility: body.visibility };
+            return { ...policy, playbook, settings: { ...policy.settings, playbook } };
+          });
+          found = policies[index];
+          save({ ...doc, policies });
+          store.log(owner, `Updated playbook visibility · ${found.name}`, docId);
+          break;
+        }
+        check(found, "Playbook not found", 404);
+        return json({ id: found.id, visibility: found.playbook.visibility });
       }
       if (req.method === "GET" && route === "/api/business-units") {
         return json(getBusinessUnits());
@@ -1498,7 +1536,7 @@ export function createHandler(options) {
         if (route === "/api/doc") {
           store.log(actor, "Read review", id);
           return json({
-            ...view(doc),
+            ...view(visibleDoc(doc, actor)),
             lifecycle: normalizeLifecycle(
               doc,
               resolveEffectivePolicy(getWorkspacePolicy(), getBusinessUnits().find((b) => b.id === doc.businessUnitId) || null),
@@ -1544,7 +1582,7 @@ export function createHandler(options) {
         }
         if (route === "/api/risk") {
           const linked = loadLinkedProject(id);
-          const playbook = resolvePlaybook(doc.settings || {}, savedPlaybooks(doc.settings));
+          const playbook = resolvePlaybook(doc.settings || {}, savedPlaybooks(doc.settings, actor));
           return json({
             risk: scoreDocumentRisk(doc, {
               playbook,
@@ -1665,7 +1703,7 @@ export function createHandler(options) {
         check(store.has(id), "Document not found", 404);
         const { enabled, run, inputs: { doc, playbook } } = modelRequest(actor, () => {
           const doc = store.load(id);
-          return { doc, playbook: activePlaybook(doc, savedPlaybooks(doc.settings)) };
+          return { doc, playbook: activePlaybook(doc, savedPlaybooks(doc.settings, actor)) };
         });
         const draft = await run(() => collectCommentDraft(
           doc,
@@ -1991,7 +2029,7 @@ export function createHandler(options) {
         });
         const catalog = {
           vendors: getVendors(),
-          playbooks: [...store.savedPolicies()],
+          playbooks: [...store.savedPolicies()].filter((item) => playbookVisibleTo(item, actor)),
           workflows: getWorkflows(),
           obligations: getObligations(),
           now: new Date(),
@@ -2062,7 +2100,7 @@ export function createHandler(options) {
         const docs = [...store.documents()];
         const memory = memoryForRead();
         const catalog = getPlaybookCatalog();
-        const playbooks = [...docs.flatMap((d) => d.policies || [])];
+        const playbooks = [...docs.flatMap((d) => d.policies || [])].filter((item) => playbookVisibleTo(item, actor));
         const rawWindow = url.searchParams.get("windowDays");
         const windowDays = rawWindow === "all" ? "all" : Number(rawWindow) || 7;
         const inspect = url.searchParams.get("counterparty");
@@ -2113,7 +2151,7 @@ export function createHandler(options) {
         if (body.type === "propose" || body.type === "approve" || body.type === "reject") {
           check(user.role === "owner" || !store.protectedMode, "Only owners can propose or approve playbook updates.", 403);
           let catalog = getPlaybookCatalog();
-          const playbooks = [...docs.flatMap((d) => d.policies || [])];
+          const playbooks = [...docs.flatMap((d) => d.policies || [])].filter((item) => playbookVisibleTo(item, user));
           const gapReport = generateWeeklyPlaybookGapReport(docs, playbooks, memory, {
             windowDays: body.windowDays === "all" ? "all" : Number(body.windowDays) || 7,
             now: new Date(store.now()),
@@ -2203,7 +2241,7 @@ export function createHandler(options) {
           );
           save(linked);
           store.log(user, "Created project", reviewId);
-          return json({ project: publicProject(project, []), doc: view(linked) });
+          return json({ project: publicProject(project, []), doc: view(visibleDoc(linked, user)) });
         }
         const projectId = body.projectId || body.id;
         check(store.hasProject(projectId), "Project not found", 404);
@@ -2264,7 +2302,7 @@ export function createHandler(options) {
           );
           save(linked);
           store.log(user, "Linked project", reviewId);
-          return json({ project: publicProject(project, store.attachmentsFor(project)), doc: view(linked) });
+          return json({ project: publicProject(project, store.attachmentsFor(project)), doc: view(visibleDoc(linked, user)) });
         }
         check(false, "Unknown project action.");
       }
@@ -2362,7 +2400,7 @@ export function createHandler(options) {
         save(doc);
         store.log(user, `lifecycle · ${doc.lifecycle?.state || "metadata"}`, doc.id);
         return json({
-          doc: view(doc),
+          doc: view(visibleDoc(doc, user)),
           lifecycle: normalizeLifecycle(doc, policy),
           gate: checkActivationGate(doc, {
             approvals,
@@ -2524,7 +2562,7 @@ export function createHandler(options) {
         const doc = create(randomUUID(), parsed, author);
         save(doc, user);
         store.log(user, `confirm-intake · v${doc.revision}`, doc.id);
-        return json(view(doc));
+        return json(view(visibleDoc(doc, user)));
       }
       if (post && route === "/api/import-pdf") {
         const user = store.require(req);
@@ -2538,7 +2576,7 @@ export function createHandler(options) {
         const doc = create(randomUUID(), parsed, author);
         save(doc, user);
         store.log(user, `import-pdf · v${doc.revision}`, doc.id);
-        return json(view(doc));
+        return json(view(visibleDoc(doc, user)));
       }
       if (post && (route === "/api/action" || route === "/api/first-pass")) {
         const user = store.require(req);
@@ -2572,7 +2610,7 @@ export function createHandler(options) {
           const { enabled, run, inputs: { current, playbook } } = modelRequest(user, () => {
             const current = currentReview();
             const settings = action.settings || current.settings || {};
-            return { current, playbook: resolvePlaybook(settings, savedPlaybooks(settings)) };
+            return { current, playbook: resolvePlaybook(settings, savedPlaybooks(settings, user)) };
           });
           const review = summarizeRedlines(current, {
             source: ["tracked", "return", "auto"].includes(action.source) ? action.source : "auto",
@@ -2604,7 +2642,7 @@ export function createHandler(options) {
         }
         if (action.type === "insertMissing") {
           const current = store.load(id);
-          const playbook = resolvePlaybook(current.settings || {}, savedPlaybooks(current.settings));
+          const playbook = resolvePlaybook(current.settings || {}, savedPlaybooks(current.settings, user));
           const linked = loadLinkedProject(id);
           const { playbook: _draft, attachments: _files, dealContext: _facts, ...safe } = action;
           nextAction = {
@@ -2619,7 +2657,7 @@ export function createHandler(options) {
         if (action.type === "run") {
           const { enabled, run, inputs: { current, playbook, linked } } = modelRequest(user, () => ({
             current: currentReview(),
-            playbook: resolvePlaybook(action.settings || {}, savedPlaybooks(action.settings)),
+            playbook: resolvePlaybook(action.settings || {}, savedPlaybooks(action.settings, user)),
             linked: loadLinkedProject(id),
           }));
           const settings = applyProjectSettings(
@@ -2679,6 +2717,11 @@ export function createHandler(options) {
               user.role,
               nextAction.type === "policy" ? [...store.savedPolicies()] : undefined,
             );
+        if (nextAction.type === "policy" && user.username && doc.policies?.length) {
+          const last = doc.policies.at(-1);
+          last.authorUsername = user.username;
+          if (last.playbook) last.playbook = { ...last.playbook, authorUsername: user.username };
+        }
         if (doc.settings) {
           const linked = store.projectForReview(doc.id);
           doc.settings = stripProjectRuntime(doc.settings);
@@ -2779,7 +2822,7 @@ export function createHandler(options) {
             },
           });
         }
-        const cited = { ...view(doc), memoryCitations: attachMemoryCitations(doc, getMemory()) };
+        const cited = { ...view(visibleDoc(doc, user)), memoryCitations: attachMemoryCitations(doc, getMemory()) };
         return json(
           route === "/api/first-pass"
             ? {

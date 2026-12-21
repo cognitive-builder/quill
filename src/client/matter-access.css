@@ -37,10 +37,20 @@
   white-space: nowrap;
 }
 .maList label {
+  min-height: 44px;
   padding: 9px 5px;
   gap: 11px;
   border-top: 1px solid var(--line);
   cursor: pointer;
+}
+.matterAccess button,
+.matterAccess input[type="search"],
+.maLayout .outline {
+  min-height: 44px;
+}
+.maList input[type="checkbox"] {
+  width: 20px;
+  height: 20px;
 }
 .maList label:hover {
   background: var(--hover);
