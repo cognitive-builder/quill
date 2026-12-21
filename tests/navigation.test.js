@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { assistantMatter, readRoute, locationFor, pageParams, reviewMatter, taskRoute } from "../src/client/navigation.js";
+import { assistantMatter, draftingMatter, readRoute, locationFor, pageParams, reviewMatter, taskRoute } from "../src/client/navigation.js";
 
 test("Home has no hidden matter in its URL; legacy share links open the desk", () => {
   assert.deepEqual(readRoute(""), { view: "home" });
@@ -23,6 +23,13 @@ test("Review Desk opens the review workspace and resumes an explicit or last ope
   assert.equal(locationFor("review", { id: reviewMatter(readRoute(""), "") }), "/?view=review");
   assert.equal(locationFor("review", { id: reviewMatter(readRoute(""), "demo-voice") }), "/?id=demo-voice");
   assert.equal(locationFor("contracts"), "/?view=contracts");
+});
+
+test("Drafting Canvas keeps the matter in the URL and resumes the last opened review", () => {
+  assert.equal(locationFor("draft", pageParams("draft", "sample")), "/?view=draft&id=sample");
+  assert.deepEqual(readRoute("?view=draft&id=nda"), { view: "draft", id: "nda" });
+  assert.equal(draftingMatter(readRoute("?view=draft"), "demo-voice"), "demo-voice");
+  assert.equal(locationFor("draft", { id: draftingMatter(readRoute("?view=contracts"), "sample") }), "/?view=draft&id=sample");
 });
 
 test("Ask Quill starts at portfolio scope unless a review, individual task or explicit link selects a matter", () => {
