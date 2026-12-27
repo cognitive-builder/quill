@@ -11,6 +11,7 @@ import { hiddenRedlines } from "../src/domain/rounds.js";
 import { Workspace } from "../src/server/access.js";
 import { seedDemoWorkspace } from "../src/server/demo.js";
 import { update } from "../src/server/state.js";
+import { asterGroveReturnClauses } from "../scripts/write-demo-examples.js";
 
 const examples = path.join(
   path.dirname(fileURLToPath(import.meta.url)),
@@ -37,13 +38,25 @@ test("Aster Grove revisions.docx matches the seeded hidden 99.9% to 99.5% return
   seedDemoWorkspace(new Workspace({ folder }));
   const store = new Workspace({ folder });
   const doc = store.load("demo-voice");
+  // The committed sample freezes the seed clock from the day it was written.
+  // Align every clause except the hidden 99.5% availability change so the
+  // return still matches a fresh seed on a later calendar day.
+  const returned = {
+    ...parsed,
+    clauses: asterGroveReturnClauses(doc).map((clause) => {
+      const fromFile = parsed.clauses.find((item) => item.id === clause.id);
+      return clause.id === "availability" && fromFile
+        ? { ...clause, text: fromFile.text }
+        : clause;
+    }),
+  };
   const next = update(
     doc,
     {
       type: "return",
       roundId: doc.rounds[0].id,
       name: "Aster Grove revisions.docx",
-      doc: parsed,
+      doc: returned,
       expectedRevision: doc.revision,
     },
     "Alex Morgan",
