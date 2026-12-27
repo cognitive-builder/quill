@@ -1370,6 +1370,14 @@ async function checkContractHierarchy(page) {
   await visible(tree.getByRole("button", { name: /Exam Hosting DPA/ }));
   await visible(tree.getByRole("button", { name: /Exam Hosting SOW #1/ }));
   await visible(tree.getByRole("button", { name: /Amendment #1 to Exam Hosting SOW/ }));
+  const linkDoc = families.getByLabel("Document to link");
+  await linkDoc.locator("option", { hasText: "Research Compute Subscription" }).waitFor({ state: "attached" });
+  assert.equal(
+    await linkDoc.evaluate((el) => el.options[el.selectedIndex]?.textContent || ""),
+    "Select a contract",
+    "Add a child document must not preselect a contract from another Northstar matter",
+  );
+  assert.equal(await families.getByRole("button", { name: "Link into family" }).isDisabled(), true);
   const treeText = await tree.innerText();
   assert.doesNotMatch(treeText, /market standard|off standard in \d+%/i);
   await tree.getByRole("button", { name: /Exam Hosting SOW #1/ }).click();

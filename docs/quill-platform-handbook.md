@@ -252,7 +252,7 @@ Halvorsen Analytics · Candidate Analytics MSA: Escalate early · $2,400,000 Rec
 2. Read the seeded family **Northstar Cloud · Exam Hosting** · 4 document(s) · Counterparty: Northstar Cloud Services, LLC.
 3. The tree is MSA → DPA → SOW → Amendment.
 4. Click a child to open Review Desk. Parent override cards appear on the child.
-5. **Link Contract Family Hierarchy** and **Add a child document** create or extend a family. “Parent links stay inside this family. Cycles are rejected.”
+5. **Link Contract Family Hierarchy** and **Add a child document** create or extend a family. **Add a child document** starts on **Select a contract** when no unlinked document matches the family on screen. “Parent links stay inside this family. Cycles are rejected.”
 
 Exam Hosting SOW #1 on this walk: **4 unintended overrides**. Child SOW liability cap (3 months) conflicts with parent DPA (6 months) and parent MSA (6 months). Child governing law California versus parent New York. “Governing parent clauses load with AI off. Quotes are exact spans from the linked family.” Fees for the initial term total USD 480,000. Why it matters: recorded value $480,000, stated term 6 months, liability limited to fees paid in the prior 3 months, dollar exposure from stated figures $240,000.
 
