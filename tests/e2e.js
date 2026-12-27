@@ -1949,7 +1949,7 @@ try {
   await a.keyboard.press("Alt+ArrowUp");
   await heading(a, renewal);
   await a.keyboard.press("Alt+e");
-  await heading(dialog(a), "Edit suggestion");
+  await visible(a.getByLabel("Document paragraph"));
   await a.keyboard.press("Escape");
   await button(a, "Dismiss").press("Enter");
   await visible(button(b, "Suggestions 5"));
@@ -2050,8 +2050,9 @@ try {
 
   const proposed = "The parties will approve each statement of work in writing.";
   await a.locator("#clause-p1").dblclick();
-  await dialog(a).getByLabel("Proposed paragraph").fill(proposed);
-  await click(dialog(a), "Save suggestion");
+  await a.getByLabel("Document paragraph").fill(proposed);
+  await click(a, "Propose edit");
+  await visible(a.locator("#clause-p1.proposed"));
   await click(b, /^Suggestions \d+/);
   const reviewer = pane || b;
   await reviewer.locator(".cards").getByRole("button", { name: /Suggested wording/ }).click();

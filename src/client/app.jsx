@@ -33,6 +33,8 @@ import {
   NotebookText,
 } from "lucide-react";
 import { Context, useDesk, Avatar, Menu, Icon, Diff, PendingEdit, headingFor, word, openChange, response } from "./ui.jsx";
+import { InlineEditor, ReviewBalloon, SelectionBar, TrackChangesToggle } from "./document-edit.jsx";
+import { canEditParagraph, draftFromEdit, workingText } from "../domain/document-edit.js";
 import { useNavigation } from "./navigation.js";
 import { Workspace, Sidebar } from "./workspace.jsx";
 import Assistant from "./assistant.jsx";
@@ -108,6 +110,12 @@ function App({ role = "owner", protectedMode = false, name: login, username, man
   const [range, setRange] = useState(null);
   const [source, setSource] = useState(null);
   const [highlightId, setHighlightId] = useState("");
+  const [editing, setEditing] = useState(null);
+  const [trackChanges, setTrackChangesState] = useState(() => sessionStorage.getItem("quill.trackChanges") !== "off");
+  const setTrackChanges = (on) => {
+    sessionStorage.setItem("quill.trackChanges", on ? "on" : "off");
+    setTrackChangesState(on);
+  };
   const author = useRef(name);
   const [search, find] = useState(null);
   const [repoSearchOpen, setRepoSearchOpen] = useState(false);
@@ -155,6 +163,7 @@ function App({ role = "owner", protectedMode = false, name: login, username, man
     if (!first && next.revision <= current.current.revision) return;
     current.current = next;
     setSource(null);
+    setEditing(null);
     setDoc(next);
     if (first) {
       setPlaybookDraft(null);
@@ -194,6 +203,7 @@ function App({ role = "owner", protectedMode = false, name: login, username, man
         setRepoSearchOpen(true);
       }
       if (e.key === "Escape" && !document.querySelector("dialog")) {
+        setEditing(null);
         find(null);
         setDrawer(false);
         setNavOpen(false);
@@ -441,17 +451,89 @@ function App({ role = "owner", protectedMode = false, name: login, username, man
     focus(clauseId, { scroll: false });
   }
   function propose(clauseId) {
-    const c = doc.changes.find((c) => c.clauseId === clauseId && openChange(c));
-    if (c?.conflict || c?.escalated) return show({ type: "issue", id: c.id });
-    if (doc.clauses.find((p) => p.id === clauseId)?.nativeOnly)
-      return toast("This paragraph requires Microsoft Word.");
-    if (c?.status === "tracked") {
+    startDocumentEdit(clauseId);
+  }
+  function startDocumentEdit(clauseId, range = null) {
+    if (role === "viewer") return toast("Viewers can read the draft. Ask a reviewer to edit.");
+    const clause = doc.clauses.find((item) => item.id === clauseId);
+    const change = doc.changes.find((item) => item.clauseId === clauseId && openChange(item));
+    if (change?.conflict || change?.escalated) return show({ type: "issue", id: change.id });
+    if (clause?.nativeOnly) return toast("This paragraph requires Microsoft Word.");
+    if (change?.status === "tracked") {
       jump(clauseId);
-      setDrawer(true);
       toast("Accept or reject this change before editing.");
+      requestAnimationFrame(() => document.getElementById("balloon-" + clauseId)?.scrollIntoView({ block: "center" }));
       return;
     }
-    show({ type: "edit", clauseId, change: c });
+    if (!canEditParagraph({ role, clause, change })) return;
+    const source = workingText(clause, change);
+    const span =
+      range &&
+      range.clauseId === clauseId &&
+      range.revision === doc.revision &&
+      source.slice(range.start, range.end) === range.quote
+        ? range
+        : null;
+    setEditing({
+      clauseId,
+      draft: source,
+      replacement: span?.quote || "",
+      ...(span && { start: span.start, end: span.end, quote: span.quote }),
+    });
+    select(clauseId);
+    requestAnimationFrame(() => document.getElementById("clause-" + clauseId)?.scrollIntoView({ block: "center" }));
+  }
+  async function commitDocumentEdit({ clauseId, after, reason, track, start, end, quote, replacement }) {
+    const clause = doc.clauses.find((item) => item.id === clauseId);
+    const change = doc.changes.find((item) => item.clauseId === clauseId && openChange(item));
+    if (!clause) return toast("Paragraph removed");
+    if (!canEditParagraph({ role, clause, change })) {
+      if (change?.status === "tracked") toast("Accept or reject this change before editing.");
+      return null;
+    }
+    const nextAfter = (
+      after ??
+      draftFromEdit({ clause, change, start, end, quote, replacement, draft: workingText(clause, change) })
+    ).replace(/[\r\n]/g, " ");
+    if (nextAfter === workingText(clause, change)) return toast("Change some text before proposing.");
+    if (nextAfter === clause.text && change?.status === "proposed") {
+      const dismissed = await act(
+        { type: "decide", ids: [change.id], status: "dismissed", expectedRevision: doc.revision },
+        "Suggestion dismissed",
+      );
+      setEditing(null);
+      return dismissed;
+    }
+    try {
+      const next = await send({
+        type: "propose",
+        id: change?.status === "proposed" ? change.id : undefined,
+        clauseId,
+        after: nextAfter,
+        reason: reason || "Edited in the document",
+      });
+      const suggestion = next.changes.find((item) => item.clauseId === clauseId && item.status === "proposed");
+      if (track && suggestion && !suggestion.escalated && !suggestion.conflict) {
+        await send({
+          type: "decide",
+          ids: [suggestion.id],
+          status: "tracked",
+          expectedRevision: next.revision,
+        });
+        toast("Tracked change applied");
+      } else if (suggestion?.escalated || suggestion?.conflict) {
+        show({ type: "issue", id: suggestion.id });
+        toast(suggestion.conflict ? "An owner must resolve competing proposals." : "Owner approval is required before tracking.");
+      } else {
+        toast("Suggestion proposed");
+      }
+      setEditing(null);
+      setMarkup("All markup");
+      focus(clauseId, { panel: false, scroll: true });
+      return next;
+    } catch {
+      return null;
+    }
   }
   async function openDoc(docId, citation, { keepConversation = false, turn } = {}) {
     if (bridge.current) return toast("Disconnect Word before switching documents.");
@@ -533,6 +615,12 @@ function App({ role = "owner", protectedMode = false, name: login, username, man
     jump,
     thread,
     propose,
+    startDocumentEdit,
+    commitDocumentEdit,
+    editing,
+    setEditing,
+    trackChanges,
+    setTrackChanges,
     openDoc,
     role,
     protectedMode,
@@ -1037,7 +1125,9 @@ function Manuscript() {
     setDrawer,
     risk,
     firstPass,
+    editing,
   } = useDesk();
+
   const changes = new Map(doc.changes.filter(openChange).map((c) => [c.clauseId, c]));
   const comments = new Set(doc.comments.filter((c) => !c.resolved).map((c) => c.clauseId));
   const byClause = scoresByClause(risk);
@@ -1089,9 +1179,10 @@ function Manuscript() {
             Check selection
           </button>
         )}
+        <TrackChangesToggle />
         <button
           disabled={role === "viewer"}
-          title="Suggest edit to selected paragraph"
+          title="Edit selected paragraph in the document"
           onClick={() => propose(selected)}
         >
           <PenLine />
@@ -1118,6 +1209,7 @@ function Manuscript() {
           onClick={() => show({ type: "comment", clauseId: selected })}
         />
       </div>
+      <SelectionBar />
       {(firstPass || doc.firstPassTrace) && (
         <FirstPassTrace
           trace={firstPass || { ...doc.firstPassTrace, status: "complete" }}
@@ -1185,7 +1277,10 @@ function Manuscript() {
             const plain = change?.status === "tracked" && markup === "Clean draft" ? change.after : c.text;
             const cited = source?.clauseId === c.id && c.text.slice(source.start, source.end) === source.quote;
             const Tag = c.kind === "title" ? "h1" : c.kind === "heading" ? "h2" : "p";
-            const paragraph = (
+            const editingHere = editing?.clauseId === c.id;
+            const paragraph = editingHere ? (
+              <InlineEditor clause={c} change={change} />
+            ) : (
               <Tag
                 id={"clause-" + c.id}
                 aria-describedby={cited && change ? `pending-${c.id}` : undefined}
@@ -1233,7 +1328,7 @@ function Manuscript() {
                       onClick={(e) => {
                         e.stopPropagation();
                         jump(c.id, false);
-                        setDrawer(true);
+                        document.getElementById("balloon-" + c.id)?.scrollIntoView({ block: "center" });
                       }}
                     >
                       <PenLine size={14} />
@@ -1254,6 +1349,7 @@ function Manuscript() {
                     change={change.before === c.text && change.after !== c.text ? change : null}
                   />
                 )}
+                {render && !editingHere && <ReviewBalloon change={change} />}
               </Fragment>
             );
           })}

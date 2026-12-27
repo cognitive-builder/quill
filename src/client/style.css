@@ -1848,6 +1848,139 @@ input[type="checkbox"] {
     display: none;
   }
 }
+.trackChanges.on {
+  background: #e8efff;
+  color: #2447b8;
+}
+.selectionBar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+  padding: 8px 16px;
+  border-bottom: 1px solid var(--line);
+  background: #f8faff;
+}
+.selectionBar small {
+  color: #48556d;
+  margin-right: auto;
+}
+.selectionBar button,
+.inlineActions button,
+.reviewBalloonActions button {
+  min-height: 36px;
+}
+.inlineEditor {
+  margin: 0.4em 0 0.8em;
+  padding: 12px 14px 14px;
+  border: 1px solid #c9d6f5;
+  border-radius: 8px;
+  background: #f7faff;
+  box-shadow: 0 0 0 4px #eef3ff;
+  font-family: Inter, system-ui, sans-serif;
+  font-size: 14px;
+  line-height: 1.45;
+}
+.inlineEditorHead,
+.inlineActions,
+.reviewBalloon,
+.reviewBalloonActions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+}
+.inlineEditorHead {
+  justify-content: space-between;
+  margin-bottom: 8px;
+}
+.inlineEditorHead small,
+.inlineHint,
+.reviewBalloonCopy small,
+.inlinePreview small {
+  color: #5b6880;
+}
+.inlineEditor label {
+  display: grid;
+  gap: 4px;
+  margin: 8px 0;
+  font-size: 12px;
+  color: #48556d;
+}
+.inlineEditor textarea,
+.inlineEditor input {
+  width: 100%;
+  font: inherit;
+  color: #232b3c;
+  border: 1px solid #cfd6e4;
+  border-radius: 6px;
+  padding: 8px 10px;
+  background: white;
+}
+.inlineEditor textarea {
+  font: 1.02em/1.6 var(--serif);
+  resize: vertical;
+}
+.inlineContext {
+  font: 1em/1.6 var(--serif);
+  margin: 0 0 8px;
+}
+.inlinePreview {
+  margin: 8px 0;
+}
+.inlinePreview .quote {
+  font: 1em/1.6 var(--serif);
+}
+.reviewBalloon {
+  justify-content: space-between;
+  margin: -0.15em 0 0.85em;
+  padding: 8px 10px;
+  border: 1px solid #e2e6ee;
+  border-radius: 8px;
+  background: #fbfcfe;
+  font-family: Inter, system-ui, sans-serif;
+  font-size: 13px;
+}
+.reviewBalloon.tracked {
+  border-color: #b7e4d4;
+  background: #f3fbf7;
+}
+.reviewBalloon.proposed {
+  border-color: #d5def3;
+  background: #f7f9ff;
+}
+.reviewBalloonCopy {
+  display: grid;
+  gap: 2px;
+}
+@media (max-width: 640px) {
+  .selectionBar,
+  .inlineEditor,
+  .reviewBalloon {
+    padding: 10px;
+  }
+  .inlineEditor textarea {
+    min-height: 7.5rem;
+  }
+  .reviewBalloonActions {
+    width: 100%;
+  }
+  .reviewBalloonActions button {
+    flex: 1 1 auto;
+  }
+  .selectionBar button,
+  .inlineActions button,
+  .reviewBalloonActions button,
+  .trackChanges {
+    min-height: 44px;
+    min-width: 44px;
+  }
+  .reviewBalloon,
+  .reviewBalloonActions,
+  .inlineActions {
+    width: 100%;
+  }
+}
 @media (prefers-reduced-motion: reduce) {
   * {
     transition: none !important;

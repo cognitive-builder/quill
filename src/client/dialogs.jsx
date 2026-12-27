@@ -635,11 +635,12 @@ export default function Dialogs() {
           <div className="form">
             <p>
               Click a suggestion to locate its wording. Red marks deletions; green marks insertions.
-              Double-click a paragraph to propose your own edit.
+              Double-click a paragraph, or select wording and choose Replace, to edit in the document.
             </p>
             <p>
-              <b>Track edit</b> creates a tracked change. In Changes, <b>Accept</b> commits it to the text, or{" "}
-              <b>Reject</b> keeps the old wording. Use Compare to view any saved version.
+              <b>Track Changes</b> applies a tracked redline. <b>Propose edit</b> saves a suggestion. Accept,
+              Reject, Track edit, or Dismiss from the document balloon, or from the inspector. Use Compare to
+              view any saved version.
             </p>
             <p>
               Use Alt + ↑ / ↓ to navigate, Alt + H for the next high priority, Alt + E to edit. Double-click a
