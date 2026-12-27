@@ -2,8 +2,9 @@
 # Usage:
 #   docker compose -f deploy/docker-compose.temporal.yml up -d
 #   npm install @temporalio/client @temporalio/worker @temporalio/workflow
-#   QUILL_WORKFLOW_RUNTIME=temporal TEMPORAL_ADDRESS=localhost:7233 node server.js
+#   QUILL_WORKFLOW_RUNTIME=temporal TEMPORAL_ADDRESS=localhost:7233 PORT=4181 node server.js
 #   Temporal Web UI: http://localhost:8080
+# Full runbook: docs/WORKFLOW_RUNTIME.md
 
 services:
   temporal:

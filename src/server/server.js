@@ -1358,6 +1358,7 @@ export function createHandler(options) {
       }
       if (req.method === "GET" && route === "/api/workflows/runtime") {
         const workflowRuntime = await runtime();
+        if (typeof workflowRuntime.refresh === "function") await workflowRuntime.refresh();
         return json({
           runtime: workflowRuntime.info(),
           workflows: workflowRuntime.listWorkflows(),
@@ -2963,7 +2964,11 @@ export function createHandler(options) {
     if (storage) await storage.pool.end();
   };
   serve.workflowRuntime = localRuntime;
-  serve.ready = seedDemoActivity();
+  serve.ready = (async () => {
+    if (typeof localRuntime?.init === "function") await localRuntime.init();
+    if (typeof localRuntime?.refresh === "function") await localRuntime.refresh();
+    await seedDemoActivity();
+  })();
   return serve;
 }
 

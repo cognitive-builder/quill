@@ -2,7 +2,8 @@
 # Usage:
 #   docker compose -f deploy/docker-compose.dbos.yml up -d
 #   npm install @dbos-inc/dbos-sdk
-#   QUILL_WORKFLOW_RUNTIME=dbos DBOS_DATABASE_URL=postgres://quill:quill@localhost:5432/quill node server.js
+#   QUILL_WORKFLOW_RUNTIME=dbos DBOS_DATABASE_URL=postgres://quill:quill@localhost:5432/quill PORT=4180 node server.js
+# Full runbook: docs/WORKFLOW_RUNTIME.md
 
 services:
   postgres:

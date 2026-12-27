@@ -323,5 +323,9 @@ export class LocalDurableRuntime {
     };
   }
 
+  async init() {}
+
+  async refresh() {}
+
   async close() {}
 }
