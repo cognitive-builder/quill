@@ -384,6 +384,19 @@ function IntakeSnapshot({ session, workflow, fields, units, canEdit, busy, copy 
   );
 }
 
+function FieldLabel({ label, required }) {
+  return (
+    <span className="wpFieldLabel">
+      {label}
+      {required ? (
+        <span className="wpRequired" aria-hidden="true">
+          Required
+        </span>
+      ) : null}
+    </span>
+  );
+}
+
 function ScalarField({ question, value, disabled, unknownChoice, onChange }) {
   const label = fieldLabel(question);
   const required = Boolean(question.required);
@@ -403,9 +416,11 @@ function ScalarField({ question, value, disabled, unknownChoice, onChange }) {
     }
     return (
       <label className="wpFull">
-        {label}
+        <FieldLabel label={label} required={required} />
         <select
           required
+          aria-required="true"
+          aria-label={label}
           disabled={disabled}
           value={value === true ? "true" : value === false ? "false" : ""}
           onChange={(e) => onChange(e.target.value === "true")}
@@ -422,8 +437,8 @@ function ScalarField({ question, value, disabled, unknownChoice, onChange }) {
   if (question.type === "single_select") {
     return (
       <label>
-        {label}
-        <select required={required} disabled={disabled} value={value ?? ""} onChange={(e) => onChange(e.target.value)}>
+        <FieldLabel label={label} required={required} />
+        <select required={required} aria-required={required || undefined} aria-label={label} disabled={disabled} value={value ?? ""} onChange={(e) => onChange(e.target.value)}>
           <option value="">{required ? `Choose ${label.toLowerCase()}` : "Optional"}</option>
           {unknownChoice && <option disabled>{String(value)}</option>}
           {(question.choices || []).map((choice) => (
@@ -439,9 +454,11 @@ function ScalarField({ question, value, disabled, unknownChoice, onChange }) {
     question.type === "number" ? "number" : question.type === "date" ? "date" : question.type === "email" ? "email" : "text";
   return (
     <label className={question.type === "text" && /purpose|description|notes/i.test(question.variable) ? "wpFull" : ""}>
-      {label}
+      <FieldLabel label={label} required={required} />
       <input
         required={required}
+        aria-required={required || undefined}
+        aria-label={label}
         disabled={disabled}
         type={inputType}
         pattern={question.type === "text" && required ? ".*\\S.*" : undefined}
@@ -604,9 +621,11 @@ function IntakeForm(props) {
                     const source = listRows(fields[question.sourceVariable]);
                     return (
                       <label key={question.id || question.variable}>
-                        {fieldLabel(question)}
+                        <FieldLabel label={fieldLabel(question)} required={Boolean(question.required)} />
                         <select
                           required={question.required}
+                          aria-required={question.required || undefined}
+                          aria-label={fieldLabel(question)}
                           value={fields[question.variable] ?? ""}
                           onChange={(e) => change({ [question.variable]: e.target.value })}
                         >

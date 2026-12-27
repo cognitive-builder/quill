@@ -70,6 +70,11 @@ test("Layer 6 Obligations: extracts renewal opt-out, payment, security SLA, comp
 
   // Completing an obligation removes it from open alerts
   const updated = updateObligationStatus(obs, renewal.id, { status: "completed", actor: "Maya Lin" });
+  const undated = obs.find((item) => !item.dueDate);
+  if (undated) {
+    const confirmed = updateObligationStatus(obs, undated.id, { dueDate: "2026-12-01", actor: "Maya Lin" });
+    assert.equal(confirmed.find((item) => item.id === undated.id).dueDate, "2026-12-01");
+  }
   const alertsAfter = evaluateStandingAlerts(updated, DEFAULT_STANDING_RULES, {
     now: new Date("2026-10-27T00:00:00Z"),
   });
@@ -497,4 +502,15 @@ test("broader post-signature duties keep recorded cadence and leave missing date
     { now: new Date("2026-11-20T00:00:00Z") },
   );
   assert.equal(insuranceAlerts.length, 1);
+});
+
+test("confirming an undated obligation records the chosen date", () => {
+  const items = extractObligations(activeMsa);
+  const undated = items.find((item) => !item.dueDate);
+  assert.ok(undated, "sample MSA extraction includes an undated obligation");
+  const confirmed = updateObligationStatus(items, undated.id, { dueDate: "2026-12-01", actor: "Maya Lin" });
+  const next = confirmed.find((item) => item.id === undated.id);
+  assert.equal(next.dueDate, "2026-12-01");
+  assert.equal(next.needsReview, false);
+  assert.throws(() => updateObligationStatus(items, undated.id, { dueDate: "not-a-date" }), /valid obligation date/);
 });

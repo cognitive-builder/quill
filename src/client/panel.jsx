@@ -196,9 +196,12 @@ function Suggestion({ item: c, decide, active, riskItem }) {
             <div className="whyItMatters">
               <b>Why it matters</b>
               <p>{riskItem.whyItMatters}</p>
-              {Number.isFinite(riskItem.exposureUsd) && riskItem.exposureUsd > 0 && (
-                <p className="exposureAmount">Dollar exposure from stated figures: {formatUsd(riskItem.exposureUsd)}</p>
-              )}
+              {riskItem.quote && <p className="issueQuote">Quote: “{riskItem.quote}”</p>}
+              <p className="exposureAmount">
+                {Number.isFinite(riskItem.exposureUsd) && riskItem.exposureUsd > 0
+                  ? `Dollar exposure from stated figures: ${formatUsd(riskItem.exposureUsd)}`
+                  : riskItem.exposureBasis || "Exposure is not stated."}
+              </p>
             </div>
           )}
           {c.attachment?.quote && (

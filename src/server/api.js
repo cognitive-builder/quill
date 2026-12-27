@@ -536,6 +536,7 @@ export async function handleV1Api({
         owner: body.owner,
         note: body.note,
         paymentStartDate: body.paymentStartDate,
+        dueDate: body.dueDate,
         actor: actor.username || actor.name || "Reviewer",
       });
       const { docId } = obligations.find((o) => o.id === body.obligationId);

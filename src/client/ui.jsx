@@ -182,3 +182,23 @@ export async function response(url, opts) {
   if (!res.ok) throw new Error(data.error);
   return data;
 }
+export function focusMain() {
+  const main = document.getElementById("main");
+  if (!main) return;
+  if (!main.hasAttribute("tabindex")) main.tabIndex = -1;
+  main.focus({ preventScroll: true });
+}
+export function SkipLink() {
+  return (
+    <a
+      className="skipLink"
+      href="#main"
+      onClick={(event) => {
+        event.preventDefault();
+        focusMain();
+      }}
+    >
+      Skip to main content
+    </a>
+  );
+}

@@ -78,8 +78,29 @@ input:focus-visible,
 select:focus-visible,
 textarea:focus-visible,
 [tabindex]:focus-visible {
-  outline: 2px solid #7397ef;
+  outline: 2px solid var(--blue);
   outline-offset: 2px;
+}
+.skipLink {
+  position: absolute;
+  left: 12px;
+  top: 8px;
+  z-index: 80;
+  padding: 8px 12px;
+  background: #fff;
+  color: var(--text);
+  border: 2px solid var(--blue);
+  border-radius: 8px;
+  font-weight: 620;
+  transform: translateY(-160%);
+}
+.skipLink:focus,
+.skipLink:focus-visible {
+  transform: none;
+}
+#main:focus {
+  outline: 2px solid var(--blue);
+  outline-offset: -2px;
 }
 svg {
   flex-shrink: 0;
@@ -725,7 +746,7 @@ kbd {
 }
 .rankedIssues button {
   display: flex;
-  align-items: center;
+  align-items: flex-start;
   gap: 8px;
   width: 100%;
   text-align: left;
@@ -735,9 +756,14 @@ kbd {
   font-size: 12px;
 }
 .rankedIssues button div {
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
+  display: grid;
+  gap: 2px;
+  min-width: 0;
+}
+.rankedIssues .rankedTitle,
+.rankedIssues button div {
+  white-space: normal;
+  overflow-wrap: anywhere;
 }
 .phoneRanked {
   display: none;
@@ -760,8 +786,9 @@ kbd {
     font-size: 13px;
   }
   .phoneRankedHead .outline {
-    min-height: 36px;
-    padding: 6px 10px;
+    min-height: 44px;
+    min-width: 44px;
+    padding: 8px 12px;
   }
   .phoneRankedList {
     display: flex;
@@ -781,10 +808,12 @@ kbd {
     color: #48556d;
     font-size: 13px;
   }
-  .phoneRankedList button span:last-child {
-    overflow: hidden;
-    text-overflow: ellipsis;
-    white-space: nowrap;
+  .phoneRankedList button span:last-child,
+  .phoneRankedList button .rankedTitle {
+    overflow: visible;
+    text-overflow: unset;
+    white-space: normal;
+    overflow-wrap: anywhere;
   }
 }
 .paper {
@@ -1560,7 +1589,8 @@ input[type="checkbox"] {
     display: none;
   }
   .matterLifecycle .clmPill:last-child {
-    display: none;
+    display: inline-flex;
+    white-space: normal;
   }
   header {
     gap: 8px;

@@ -457,7 +457,6 @@ button.aqSource {
 }
 .aqInput textarea {
   border: 0;
-  outline: none;
   resize: none;
   font-size: 14px;
   padding: 2px 6px;
@@ -465,6 +464,10 @@ button.aqSource {
   field-sizing: content;
   min-height: 46px;
   max-height: 16dvh;
+}
+.aqInput textarea:focus-visible {
+  outline: 2px solid #315bdb;
+  outline-offset: 2px;
 }
 .aqInput button.primary {
   flex-shrink: 0;

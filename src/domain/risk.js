@@ -263,25 +263,58 @@ function exposureFor(ruleId, metrics) {
       return { amountUsd: capUsd, kind: "cap", basis };
     }
   }
-  return { amountUsd: null, kind: "unknown", basis: null };
+  return { amountUsd: null, kind: "unknown", basis: "Exposure is not stated." };
 }
 
-function whyItMatters(ruleId, metrics, exposure) {
+const RULE_WHY = {
+  liability: "This liability clause sets how much a party can recover after a claim.",
+  indemnity: "This indemnity clause decides who defends and pays third-party claims.",
+  ownership: "This ownership clause decides who holds deliverables and related intellectual property.",
+  data_protection: "This data clause sets how personal or regulated data is handled.",
+  confidentiality: "This confidentiality clause sets what stays protected and for how long.",
+  payment: "This payment clause sets when undisputed amounts are due.",
+  renewal: "This renewal clause sets notice and whether the agreement continues.",
+  law: "This governing-law clause decides which law applies to a dispute.",
+  cure: "This cure clause sets how long a party has to fix a breach.",
+  amendments: "This amendments clause sets how the agreement can be changed.",
+};
+
+function issueQuote(clause, citation, change) {
+  const raw = citation?.quote || change?.before || clause?.text || "";
+  const text = String(raw).replace(/\s+/g, " ").trim();
+  if (!text) return "";
+  return text.length > 280 ? `${text.slice(0, 277)}…` : text;
+}
+
+function whyItMatters(ruleId, metrics, exposure, detail = {}) {
   const bits = [];
-  if (metrics.contractValueUsd != null) {
-    bits.push(
-      `${metrics.contractValueSource === "metadata" ? "Recorded" : "Stated"} contract value is ${formatUsd(metrics.contractValueUsd)}.`,
-    );
+  if (RULE_WHY[ruleId]) bits.push(RULE_WHY[ruleId]);
+  else if (detail.reason) bits.push(String(detail.reason).replace(/\s+/g, " ").trim());
+  else bits.push(detail.title ? `This issue needs review: ${detail.title}.` : "This clause needs review against the recorded playbook.");
+  if (ruleId === "liability") {
+    if (metrics.contractValueUsd != null) {
+      bits.push(
+        `${metrics.contractValueSource === "metadata" ? "Recorded" : "Stated"} contract value is ${formatUsd(metrics.contractValueUsd)}.`,
+      );
+    }
+    if (metrics.uncapped) bits.push("Liability is uncapped.");
+    else if (metrics.liabilityCapUsd != null) bits.push(`Stated liability cap is ${formatUsd(metrics.liabilityCapUsd)}.`);
+    else if (metrics.liabilityCapMonths) bits.push(`Liability is limited to fees paid in the prior ${metrics.liabilityCapMonths} months.`);
+    if (exposure?.basis && exposure.basis !== "Exposure is not stated.") bits.push(exposure.basis);
+    else if (metrics.liabilityCapMonths && metrics.contractValueUsd != null && exposure?.amountUsd == null)
+      bits.push("A dollar cap cannot be calculated because the fee period is not stated in the contract or project facts.");
   }
-  if (metrics.termMonths) bits.push(`Stated term is ${metrics.termMonths} months.`);
-  if (metrics.uncapped) bits.push("Liability is uncapped.");
-  else if (metrics.liabilityCapUsd != null) bits.push(`Stated liability cap is ${formatUsd(metrics.liabilityCapUsd)}.`);
-  else if (metrics.liabilityCapMonths) bits.push(`Liability is limited to fees paid in the prior ${metrics.liabilityCapMonths} months.`);
-  if (exposure?.basis) bits.push(exposure.basis);
-  else if ((ruleId === "liability" || ruleId === "indemnity") && metrics.liabilityCapMonths && metrics.contractValueUsd != null)
-    bits.push("A dollar cap cannot be calculated because the fee period is not stated in the contract or project facts.");
-  if (!bits.length) bits.push("No dollar amount is stated in the contract or project facts, so dollar exposure is not calculated.");
   return bits.join(" ");
+}
+
+function issueEvidence(ruleId, metrics, exposure, clause, citation, change, detail = {}) {
+  const quote = issueQuote(clause, citation, change);
+  return {
+    quote,
+    exposureUsd: exposure.amountUsd,
+    exposureBasis: exposure.basis || "Exposure is not stated.",
+    whyItMatters: whyItMatters(ruleId, metrics, exposure, { ...detail, quote }),
+  };
 }
 
 export function dealFactText(doc, attachments = [], dealContext = "") {
@@ -462,7 +495,10 @@ export function scoreDocumentRisk(doc, { playbook = null, dealVariables = {}, at
     const acceptReduction = isFallbackAcceptable ? -28 : 0;
     const score = clamp(base + priorityBump + valueBump + escalationBump + acceptReduction, 0, 100);
     const exposure = exposureFor(ruleId, metrics);
-    const exposureUsd = exposure.amountUsd;
+    const evidence = issueEvidence(ruleId, metrics, exposure, clause, matchingFinding?.citation, chg, {
+      title: chg.title || rule?.name,
+      reason: chg.reason || matchingFinding?.reason,
+    });
     const walkAwayHit =
       chg.escalated ||
       Boolean(rule?.unacceptable?.some((u) => (clause?.text || "").toLowerCase().includes(u.toLowerCase())));
@@ -489,9 +525,7 @@ export function scoreDocumentRisk(doc, { playbook = null, dealVariables = {}, at
       priority: chg.priority || "Medium",
       score,
       rung,
-      exposureUsd,
-      exposureBasis: exposure.basis,
-      whyItMatters: whyItMatters(ruleId, metrics, exposure),
+      ...evidence,
       triage,
       acceptCandidate: triage === "accept_candidate",
       acceptReason:
@@ -510,7 +544,11 @@ export function scoreDocumentRisk(doc, { playbook = null, dealVariables = {}, at
     if (clauseScores.some((s) => s.clauseId === f.clauseId && s.ruleId === ruleId)) continue;
     const isAccept = f.outcome === "Fallback acceptable";
     const score = clamp((DOMAIN_WEIGHTS[ruleId] ?? 50) + (isAccept ? -25 : 6), 0, 100);
-    const exposure = isAccept ? { amountUsd: 0, kind: "accept", basis: null } : exposureFor(ruleId, metrics);
+    const exposure = isAccept ? { amountUsd: 0, kind: "accept", basis: "Exposure is not stated." } : exposureFor(ruleId, metrics);
+    const evidence = issueEvidence(ruleId, metrics, exposure, clause, f.citation, null, {
+      title: f.title || f.ruleName,
+      reason: f.reason,
+    });
     clauseScores.push({
       changeId: null,
       findingId: f.id,
@@ -521,9 +559,7 @@ export function scoreDocumentRisk(doc, { playbook = null, dealVariables = {}, at
       priority: f.priority || "Medium",
       score,
       rung: isAccept ? "fallback_1" : "standard",
-      exposureUsd: exposure.amountUsd,
-      exposureBasis: exposure.basis,
-      whyItMatters: whyItMatters(ruleId, metrics, exposure),
+      ...evidence,
       triage: isAccept ? "accept_candidate" : "revise",
       acceptCandidate: isAccept,
       acceptReason: isAccept
@@ -544,12 +580,13 @@ export function scoreDocumentRisk(doc, { playbook = null, dealVariables = {}, at
       };
       clauseScores.push(issue);
     }
+    const exposure = exposureFor("liability", metrics);
     Object.assign(issue, {
       citation, priority: "High", score: Math.max(issue.score ?? 0, DOMAIN_WEIGHTS.liability),
       rung: issue.rung === "walk_away" ? "walk_away" : null,
-      exposureUsd: null,
-      exposureBasis: exposureFor("liability", metrics).basis,
-      whyItMatters: whyItMatters("liability", metrics, exposureFor("liability", metrics)),
+      ...issueEvidence("liability", metrics, exposure, clauseById.get(clauseId), citation, null, {
+        title: issue.title,
+      }),
       triage: "escalate", acceptCandidate: false, acceptReason: null,
     });
   }

@@ -216,7 +216,7 @@ export function workItems(docs, today = new Date().toISOString().slice(0, 10)) {
         : OBLIGATION_CATEGORY_LABELS[o.category] || label(o.category);
       add(d, "obligation", o.id, accountLabel(o.owner, o.ownerUsername), title, o.dueDate,
         { ownerUsername: o.ownerUsername, undatedLabel: o.needsReview ? "Needs review"
-          : o.paymentTrigger ? `Awaiting ${o.paymentTrigger}` : "No fixed date" });
+          : o.paymentTrigger ? `Awaiting ${o.paymentTrigger}` : "Confirm date" });
     }
   }
   return items.sort((a, b) =>
