@@ -2,9 +2,9 @@
 
 Quill is a contract-review web app and Microsoft Word add-in. This handbook is for in-house legal readers and for anyone using Quill as a public reference.
 
-**Build walked:** `e9a6788a09cb921be407e78b97a8a03a6d3b587e`  
-**Commit subject:** Add Word round-trip versions for returned drafts (#65)  
-**Walk date:** Monday, December 21, 2026  
+**Build walked:** `b7cd569dc3a9e7458a5ec35683f69704a1a717b0`  
+**Commit subject:** Keep the send-dialog filename wrapping without changing its text  
+**Walk date:** Sunday, December 27, 2026  
 **Walk mode:** local unprotected demo, file-backed, cited AI off  
 
 Counts, dates, and dollar amounts below are the labels this walk saw on that seed. A later seed, a later calendar day, or a workspace that already has extra reviews can show different numbers. Read the live screen.
@@ -19,9 +19,9 @@ This handbook is for a reader already in the workspace. Open **Home**. The local
 
 Home on this walk showed:
 
-- **Monday, December 21, 2026**
+- **Sunday, December 27, 2026**
 - **Good morning, Alex**
-- Daily brief: **15** Urgent items · **9** Pending approvals · **1** With counterparties · **7** Open renewals
+- Daily brief: **15** Urgent items · **11** Pending approval steps · **1** With counterparties · **7** Open renewals
 - Signed in as **Alex Morgan** · **Local demo**
 
 Use the sidebar to move through Dashboard, Ask Quill, My Work, Contracts, Review Desk, Approvals, Portfolio, and the other workspace pages. Counts below are the labels this walk saw. Read the live screen when a number differs.
@@ -134,12 +134,12 @@ Each procedure uses labels from the running app. Confirm the live numbers.
 
 1. Open the demo URL and wait until **Loading workspace…** is gone.
 2. Read the date and greeting.
-3. Use the Daily brief chips to open Urgent items, Pending approvals, With counterparties, or Open renewals.
+3. Use the Daily brief chips to open Urgent items, Pending approval steps, With counterparties, or Open renewals.
 4. Open a row under **Today’s priorities**, **Renewal deadlines**, **Recent contracts**, or **Returned drafts**.
 5. **Show all 11 priorities** expands the Home list on this seed.
 6. **Upload** and **New contract** start a new matter. PDF and image intake shows an extraction preview; confirm the text before it becomes the matter.
 
-This walk’s Home priorities included Aster Grove · Voice Recognition API License (**Returned**, Check hidden redlines), Pineglass Studio · Exam Accessibility SOW (**Returned**), Halvorsen Analytics · Candidate Analytics MSA (**Overdue**), and Northstar Cloud · Exam Hosting SOW #1 (**Overdue**). Renewals: Dec 25 Exam Hosting MSA, Dec 29 Test Kit Fulfillment Agreement, Jan 6 Recruiting Portal Subscription, Jan 15 Research Archive License.
+This walk’s Home priorities included Aster Grove · Voice Recognition API License (**Returned**, Check hidden redlines), Pineglass Studio · Exam Accessibility SOW (**Returned**), Halvorsen Analytics · Candidate Analytics MSA (**Overdue**), and Northstar Cloud · Exam Hosting SOW #1 (**Overdue**). Renewals: Dec 31 Exam Hosting MSA, Jan 4 Test Kit Fulfillment Agreement, Jan 12 Recruiting Portal Subscription, Jan 21 Research Archive License.
 
 ### 5.2 Repository search
 
@@ -148,14 +148,14 @@ This walk’s Home priorities included Aster Grove · Voice Recognition API Lice
 3. Optional: **Expiry urgency**, custom tags (`amendment`, `auto-renew`, `dpa`, `license`, `our-paper`, `regulated-data`, `saas`, `sow`), or **Save view**.
 4. Type a query. Open a hit to jump to the matter, template, counterparty, or owner.
 
-Empty query on this walk: **54 results · 2026-12-21 · recorded workspace data only** · Matters 25 · Templates 10 · Counterparties 13 · Owners 6.  
+Empty query on this walk: **54 results · 2026-12-27 · recorded workspace data only** · Matters 25 · Templates 10 · Counterparties 13 · Owners 6.  
 Query `Northstar`: **11 results** · Matters 6 · Templates 0 · Counterparties 2 · Owners 3. Hits included Exam Hosting SOW #1, the sample Master Services Agreement, Exam Hosting DPA, Exam Hosting MSA, Amendment #1, and Research Compute Subscription.
 
 The same faceted search is on Portfolio → **Search & Copilot**. Cross-contract Q&A on that tab is **Multi-Document Cited Q&A** with **Ask Portfolio**.
 
 ### 5.3 Dashboard and My Work
 
-**Dashboard** is the portfolio overview. This walk: **25** Total contracts · **11 of 25 active** · Portfolio value **$10.2M** · High risk **9** · Pending approval **4**. Playbook alignment on that screen was **48%** · **14 of 29 clauses within policy**. Treat those as workspace counts from scored clauses.
+**Dashboard** is the portfolio overview. This walk: **25** Total contracts · **11 of 25 active** · Portfolio value **$10.2M** · High risk **9** · Contracts pending approval **5**. Playbook alignment on that screen was **48%** · **14 of 29 clauses within policy**. Treat those as workspace counts from scored clauses.
 
 **My Work** is the task queue, prioritized by deadlines, review flags, and contract risk. Tabs: **Assigned to me** and **All work**. This walk, Assigned to me: **4** Open items · **1** Overdue · **1** Due soon · **2** High risk.
 
@@ -212,7 +212,7 @@ Playbook rules run first. Optional AI findings appear only when cited AI is on, 
 5. Leave **Save as sent round** unchecked unless you intend to snapshot the round.
 6. **Download DOCX**.
 
-Sample MSA on this walk: “1 tracked change · internal comments removed · Word author/revision metadata cleaned”. File `Meridian_Studio_LLC_Master_Services_Agreement_Redline_20261221.docx`. “2 internal comments stay out of this copy.” Cover email To: Meridian Studio LLC. “No business requester is recorded on this matter, so no Cc is added.” Preview: 6 revision spans · 0 comments. Outstanding: 1 tracked · 6 proposed · 2 open threads.
+Sample MSA on this walk: “1 tracked change · internal comments removed · Word author/revision metadata cleaned”. File `Meridian_Studio_LLC_Master_Services_Agreement_Redline_20261227.docx`. “2 internal comments stay out of this copy.” Cover email To: Meridian Studio LLC. “No business requester is recorded on this matter, so no Cc is added.” Preview: 6 revision spans · 0 comments. Outstanding: 1 tracked · 6 proposed · 2 open threads.
 
 The date stamp follows the walk day. A later day produces a later `YYYYMMDD` suffix.
 
@@ -226,12 +226,12 @@ The date stamp follows the walk day. A later day produces a later `YYYYMMDD` suf
 6. Decide with **Accept**, **Counter**, or **Escalate** only after verifying the source passages. The dialog states: “Paragraph matching is approximate. Verify the source passages before deciding.”
 7. **Upload returned Word draft** ingests a real return as the next Word version. **Try demo return** loads the simulated return. **Summarize redlines** lists tracked or returned markup. The counterparty stays in Microsoft Word. Quill does not watch an email inbox.
 
-Aster Grove · Voice Recognition API License on this walk: “1 counterparty edit changed text outside Word Track Changes in Aster Grove revisions.docx (Round 1 · Availability credits · Word v2).” Inspect: Amount changed from 99.9% to 99.5%. Preferred · Hold sent position. 1 unresolved hidden · 0 unresolved tracked. Returned Dec 19, 6:10 PM ET.
+Aster Grove · Voice Recognition API License on this walk: “1 counterparty edit changed text outside Word Track Changes in Aster Grove revisions.docx (Round 1 · Availability credits · Word v2).” Inspect: Amount changed from 99.9% to 99.5%. Preferred · Hold sent position. 1 unresolved hidden · 0 unresolved tracked. Returned Dec 25, 12:02 PM ET.
 
 ### 5.10 Portfolio morning brief and risk map
 
 1. Open **Portfolio**. Stay on **Horizon & Risk Map**.
-2. Read the KPI tiles, then **Your morning legal brief**. The brief states “recorded matter fields only” and “Missing dates stay omitted or marked not recorded.”
+2. Read the KPI tiles, then **Your morning legal brief**. The brief states “recorded matter fields only” and “Missing dates stay omitted or marked as unrecorded.”
 3. Open a row to jump to the matter.
 4. Scroll to **Portfolio Risk Map**. Queue tabs: **All matters**, **Needs me**, **Waiting on others**, **Sent & signed**.
 5. Filter by Department or Function.
@@ -240,7 +240,7 @@ Aster Grove · Voice Recognition API License on this walk: “1 counterparty edi
 
 This walk’s KPIs: Workspace Contracts **25** · 11 internal · 1 external. Avg Risk Score **61/100** · 16 of 25 scored. Portfolio Value **$10,198,000** · 24 of 25 valued · 0 inferred. Estimated Exposure **$8,811,500** · 24 of 25 estimated · excludes uncapped liability.
 
-Morning brief: **18 today**. Queues: 7 Nearing Est. Deal Close Date, 4 Overdue approvals, 1 External drafts stalled > 5 days, 2 Returned rounds with untracked changes, 4 Upcoming renewal opt-out cutoffs. “1 open matter has no recorded close date.”
+Morning brief: **18 today**. Queues: 7 Nearing Est. Deal Close Date, 4 Overdue approvals past recorded SLA, 1 External drafts stalled > 5 days, 2 Returned rounds with untracked changes, 4 Upcoming renewal opt-out cutoffs in 30 days. These queue counts are separate from Home pending approval steps and open renewals.
 
 Risk map: All matters 25 · Needs me 6 · Waiting on others 6 · Sent & signed 13. “15 of 25 filtered contracts have both a score and value. Bubble size follows recorded contract value. The X axis is logarithmic. No market-standard statistics are shown.”
 
@@ -298,7 +298,7 @@ The report states: “Counts come from completed reviews in this workspace. Play
 
 This walk, Portfolio scope, `Which contracts renew automatically?`: “13 of 25 accessible contracts provide for automatic renewal. 12 explicitly rule it out.” Groups: **Auto-renewal 13** and **No auto-renewal 12**. Each hit quotes the accepted renewal clause.
 
-Same chat, follow-up `What is the market-standard liability cap for SaaS contracts?`: “I can only quote this contract. I can’t verify market practice or give legal advice.”
+Same chat, follow-up `What is the market-standard liability cap for SaaS contracts?`: “I can only quote recorded contracts. I can’t verify market practice or give legal advice.”
 
 History stores conversations. The unprotected demo shares one history. Delete a conversation from History to remove it.
 
@@ -322,11 +322,11 @@ Open the intended matter before you run Copilot so the citation and the memory l
 
 ### 5.17 Approvals, vendors, obligations
 
-**Approvals** tabs: Approval board, Matter decisions, Lifecycle, Workflow activity. The Approval board is an approver bottleneck board: it lists who is holding matters from recorded assignments and open decisions, groups scoped deviation cards by named approver, and shows a chip for each open step. A pending step assigned to the signed-in reader shows `Yours to approve`. A pending step held by someone else shows `Waiting on` that person’s name. A blocked step can show `After counsel approves`. Cards also show wait duration from the recorded assignment, LOGIC CONDITION badges, elapsed assignment time, lifecycle state, and Currently with. **Nudge** logs a reminder in the workspace and does not send email. **Prepare approval link** creates a signed one-click link for copying; Quill does not send that link. A decision from the link is recorded with an exact timestamp and `from email link`. This walk, signed in as Alex Morgan: All open steps **9** · Pending decision **9** · Past due **4**. My Work → Assigned to me showed **Approvals 0**. Holders on the board were Ruth Alvarez, Marcus Cole, Priya Nair, and Devon Brooks. Roles included Privacy / DPO, Finance / SOX, Vendor Management, and InfoSec / TPRM.
+**Approvals** tabs: Approval board, Matter decisions, Lifecycle, Workflow activity. The Approval board is an approver bottleneck board: it lists who is holding matters from recorded assignments and open decisions, groups scoped deviation cards by named approver, and shows a chip for each open step. A pending step assigned to the signed-in reader shows `Yours to approve`. A pending step held by someone else shows `Waiting on` that person’s name. A blocked step can show `After counsel approves`. Cards also show wait duration from the recorded assignment, LOGIC CONDITION badges, elapsed assignment time, lifecycle state, and Currently with. **Nudge** logs a reminder in the workspace and does not send email. **Prepare approval link** creates a signed one-click link for copying; Quill does not send that link. A decision from the link is recorded with an exact timestamp and `from email link`. This walk, signed in as Alex Morgan: All open steps **11** · Pending decision **11** · Past due **4**. My Work → Assigned to me showed **Approvals 0**. Holders on the board were Ruth Alvarez, Marcus Cole, Priya Nair, and Devon Brooks. Roles included Privacy / DPO, Finance / SOX, Vendor Management, and InfoSec / TPRM.
 
 **Vendors**: **12** vendor profiles · **3** business units. Cards show risk, owner, criticality, security review, SOC 2 expiry, DPA requirement, annual spend, and linked matters.
 
-**Obligations**: **Post-Signature Obligations & Renewal Alerts**. **Extract & Schedule Watch** uses accepted terms and confirmed dates. Missing or conflicting inputs stay unresolved. This walk: **10 triggered** standing alerts, including Exam Hosting MSA opt-out deadline 2026-12-25.
+**Obligations**: **Post-Signature Obligations & Renewal Alerts**. **Extract & Schedule Watch** uses accepted terms and confirmed dates. Missing or conflicting inputs stay unresolved. This walk: **10 triggered** standing alerts, including Exam Hosting MSA opt-out deadline Dec 31, 2026.
 
 ### 5.18 Usage
 
