@@ -11,6 +11,7 @@ import {
   pushSessionToWorkflow,
   seedWorkflows,
   updateWorkflowSession,
+  validateWorkflowTemplate,
 } from "../src/domain/workflows.js";
 import { seedBusinessUnits } from "../src/domain/vendors.js";
 
@@ -127,4 +128,64 @@ test("incomplete, explicitly saved and copied high-value answers are not submiss
   assert.equal(copied.status, "in_progress");
   assert.equal(copied.variables.includesRegulatedData, false);
   assert.equal(copied.continuationUrl, `/?view=intake&workflow=${saas.id}&session=${copied.id}`);
+});
+
+test("workflow templates validate typed fields, variable names, Show-if, and repeating items", () => {
+  const starters = seedWorkflows();
+  assert.equal(starters.length, 3);
+  assert.ok(starters.every((wf) => wf.questions.every((q) => q.variable && q.type && q.label)));
+
+  const custom = validateWorkflowTemplate({
+    name: "Pilot intake",
+    questions: [
+      { variable: "counterpartyName", type: "text", label: "Counterparty legal name", required: true },
+      {
+        variable: "needsDpa",
+        type: "boolean",
+        label: "Needs a DPA?",
+        required: true,
+      },
+      {
+        variable: "dpaNotes",
+        type: "text",
+        label: "DPA notes",
+        showIf: { variable: "needsDpa", op: "eq", value: true },
+        required: true,
+      },
+      {
+        variable: "contacts",
+        type: "repeating_item",
+        label: "Contacts",
+        required: true,
+        attributes: [{ variable: "fullName", type: "text", label: "Full name", required: true }],
+      },
+    ],
+  });
+  assert.equal(custom.questions[2].showIf.variable, "needsDpa");
+  const hidden = createWorkflowSession(custom, {
+    counterpartyName: "Northstar Cloud Services, LLC",
+    needsDpa: false,
+    contacts: [{ fullName: "Alex Morgan" }],
+  });
+  assert.equal(hidden.status, "ready");
+  assert.ok(!hidden.missingVariables.includes("dpaNotes"));
+  const shown = createWorkflowSession(custom, {
+    counterpartyName: "Northstar Cloud Services, LLC",
+    needsDpa: true,
+    contacts: [{ fullName: "Alex Morgan" }],
+  });
+  assert.deepEqual(shown.missingVariables, ["dpaNotes"]);
+
+  assert.throws(() => validateWorkflowTemplate({ name: "Broken", questions: [{ label: "Name" }] }), /variable name/);
+  assert.throws(
+    () =>
+      validateWorkflowTemplate({
+        name: "Broken",
+        questions: [
+          { variable: "name", type: "text", label: "Name", required: true },
+          { variable: "name", type: "text", label: "Also name", required: true },
+        ],
+      }),
+    /more than once/,
+  );
 });

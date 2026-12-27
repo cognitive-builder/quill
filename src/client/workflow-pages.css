@@ -311,7 +311,52 @@
   gap: 7px;
   align-items: center;
 }
+.workflowPage .wpBuilder {
+  display: grid;
+  grid-template-columns: minmax(240px, 0.8fr) minmax(0, 1.6fr);
+  gap: 18px;
+  align-items: start;
+}
+.workflowPage .wpBuilderList,
+.workflowPage .wpBuilderEditor,
+.workflowPage .wpBuilderFields,
+.workflowPage .wpQuestionCard,
+.workflowPage .wpTemplateCard,
+.workflowPage .wpRepeatEditor {
+  display: grid;
+  gap: 12px;
+}
+.workflowPage .wpBuilderItems {
+  display: grid;
+  gap: 8px;
+}
+.workflowPage .wpBuilderItems button {
+  display: flex;
+  align-items: flex-start;
+  gap: 10px;
+  text-align: left;
+  padding: 10px 12px;
+}
+.workflowPage .wpBuilderItems small {
+  display: block;
+  color: var(--muted);
+  font-weight: 450;
+}
+.workflowPage .wpQuestionCard,
+.workflowPage .wpTemplateCard,
+.workflowPage .wpRepeatEditor {
+  padding: 12px;
+  border: 1px solid var(--line);
+  border-radius: 10px;
+  background: #fbfcfe;
+}
+.workflowPage .wpBuilderEditor > .primary {
+  justify-self: start;
+}
 @container (max-width: 810px) {
+  .workflowPage .wpBuilder {
+    grid-template-columns: minmax(0, 1fr);
+  }
   .workflowPage .wpIntake {
     grid-template-columns: minmax(0, 1fr);
   }

@@ -284,3 +284,62 @@ test("pushed answers survive paper deflection and simultaneous submissions creat
   assert.equal(runtime(sessionId).status, "completed");
   assert.equal(runtime(sessionId).signals.length, 3);
 });
+
+test("owners can save a custom workflow and intake evaluates it with AI unset", async (t) => {
+  const previous = process.env.QUILL_AI_KEY;
+  delete process.env.QUILL_AI_KEY;
+  t.after(() => {
+    if (previous === undefined) delete process.env.QUILL_AI_KEY;
+    else process.env.QUILL_AI_KEY = previous;
+  });
+  const { post, get } = await intakeApi(t);
+  const saved = await post("workflows", {
+    id: "wf-pilot-services",
+    name: "Pilot services intake",
+    description: "Custom intake for a scoped pilot.",
+    questions: [
+      { id: "q1", variable: "counterpartyName", type: "text", label: "Counterparty legal name", required: true },
+      { id: "q2", variable: "needsReview", type: "boolean", label: "Needs extra review?", required: false },
+      {
+        id: "q3",
+        variable: "reviewNote",
+        type: "text",
+        label: "Review note",
+        required: true,
+        showIf: { variable: "needsReview", op: "eq", value: true },
+      },
+    ],
+    templates: [
+      {
+        id: "tpl-pilot",
+        name: "Pilot summary",
+        outputTitleTemplate: "{{ counterpartyName }}_Pilot.docx",
+        outputMode: "docx",
+        body: "Pilot intake for {{ counterpartyName }}.",
+      },
+    ],
+  });
+  assert.equal(saved.status, 200);
+  assert.equal(saved.data.id, "wf-pilot-services");
+  const listed = await get("workflows");
+  assert.ok(listed.some((wf) => wf.id === "wf-pilot-services"));
+  const hidden = await post("workflows/sessions", {
+    workflowId: "wf-pilot-services",
+    variables: { counterpartyName: "Pilot Counterparty LLC", needsReview: false },
+  });
+  assert.equal(hidden.status, 200);
+  assert.equal(hidden.data.session.status, "ready");
+  assert.equal(hidden.data.artifacts.length, 1);
+  const shown = await post("workflows/sessions", {
+    workflowId: "wf-pilot-services",
+    draft: true,
+    variables: { counterpartyName: "Pilot Counterparty LLC", needsReview: true },
+  });
+  assert.equal(shown.data.session.status, "in_progress");
+  assert.deepEqual(shown.data.session.missingVariables, ["reviewNote"]);
+  const blocked = await post("workflows", {
+    name: "Broken workflow",
+    questions: [{ label: "Missing variable", type: "text" }],
+  });
+  assert.equal(blocked.status, 400);
+});

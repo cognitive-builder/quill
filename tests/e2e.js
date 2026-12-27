@@ -1529,6 +1529,49 @@ async function checkIntake(page) {
   console.log("Legacy and canonical links resume the same intake and lead to a single generated review ✓");
 }
 
+async function checkWorkflowBuilder(page) {
+  await page.goto(`${origin}/?view=intake&tab=builder`);
+  const builder = page.locator(".wpBuilder");
+  await heading(builder, "Workflows");
+  await click(builder, "New workflow");
+  await builder.getByLabel("Workflow name").fill("Pilot services intake");
+  await builder.getByLabel("Description").fill("Collect a counterparty and a Show-if note for a custom intake.");
+  await click(builder, "Add field");
+  const fields = builder.locator(".wpQuestionCard");
+  await fields.nth(1).getByLabel("Label").fill("Needs extra review?");
+  await fields.nth(1).getByLabel("Variable name").fill("needsReview");
+  await fields.nth(1).getByLabel("Field type").selectOption("boolean");
+  await click(builder, "Add field");
+  await fields.nth(2).getByLabel("Label").fill("Review note");
+  await fields.nth(2).getByLabel("Variable name").fill("reviewNote");
+  await fields.nth(2).getByLabel("Show if").check();
+  await fields.nth(2).getByLabel("When").selectOption("needsReview");
+  await fields.nth(2).getByLabel("Value").fill("true");
+  await click(builder, "Add template");
+  await builder.getByLabel("Template name").fill("Pilot summary");
+  await builder.getByLabel("Template text").fill("Pilot intake for {{ counterpartyName }}.");
+  await click(builder, "Save workflow");
+  await visible(builder.getByText(/Saved Pilot services intake/));
+  const saved = (await (await fetch(`${origin}/api/workflows`)).json()).find((wf) => wf.name === "Pilot services intake");
+  assert.ok(saved, "Custom workflow was saved");
+  assert.equal(saved.questions.find((q) => q.variable === "reviewNote")?.showIf?.variable, "needsReview");
+  await page.goto(`${origin}/?view=intake&workflow=${encodeURIComponent(saved.id)}`);
+  await visible(page.getByRole("button", { name: /Pilot services intake/ }));
+  const form = page.locator(".wpIntake");
+  await form.getByLabel("Counterparty legal name").fill("Pilot Counterparty LLC");
+  assert.equal(await form.getByLabel("Review note").count(), 0);
+  await form.getByLabel("Needs extra review?").selectOption("true");
+  await visible(form.getByLabel("Review note"));
+  await form.getByLabel("Review note").fill("Route this pilot to counsel.");
+  await click(form, "Save draft");
+  await heading(page, "Saved intake");
+  assert.equal(await form.getByLabel("Review note").inputValue(), "Route this pilot to counsel.");
+  await page.setViewportSize({ width: 390, height: 844 });
+  await noOverflow(page);
+  await page.setViewportSize({ width: 1440, height: 900 });
+  console.log("Owner builder saves a custom workflow and intake renders Show-if fields ✓");
+}
+
 // Playwright considers offscreen headings visible. Count the titles actually
 // readable inside the scrollable list before any keyboard or pointer action.
 async function checkIssues(page, minimum) {
@@ -2151,6 +2194,7 @@ try {
   await checkDefinedTermConsistency(a);
   await checkPresignatureHygiene(a);
   await checkIntake(a);
+  await checkWorkflowBuilder(a);
   await checkPlaybookLadders(a);
   await checkPlaybookImport(a);
   await checkInspector(a);

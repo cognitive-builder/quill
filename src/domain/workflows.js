@@ -2,8 +2,25 @@
 // + cross-references), CSV Lookups, Business-Day Calculations, Paper Deflection / Kickout,
 // Data Manager, and Cross-Workflow Push (Layer 3). Zero eval() / new Function().
 
-import { randomUUID } from "node:crypto";
 import { resolveEffectivePolicy } from "./vendors.js";
+
+export const QUESTION_TYPES = Object.freeze([
+  "text",
+  "email",
+  "number",
+  "date",
+  "boolean",
+  "single_select",
+  "repeating_item",
+  "entity_ref",
+]);
+
+const VARIABLE_NAME = /^[A-Za-z_][A-Za-z0-9_]*$/;
+const SHOW_IF_OPS = new Set(["eq", "neq", "gt", "gte", "lt", "lte", "in"]);
+
+function randomId() {
+  return globalThis.crypto.randomUUID();
+}
 
 function fail(message, status = 400) {
   throw Object.assign(new Error(message), { status });
@@ -250,21 +267,110 @@ export function evaluateCalculation(formula, vars, csvTables = {}) {
   return evalArithmetic(f, vars);
 }
 
+function normalizeShowIf(showIf, questionLabel) {
+  if (showIf == null || showIf === "" || showIf === true) return undefined;
+  if (showIf === false) return false;
+  if (typeof showIf === "string") {
+    const text = showIf.trim().slice(0, 240);
+    return text || undefined;
+  }
+  if (typeof showIf !== "object" || Array.isArray(showIf)) {
+    fail(`Show-if for ${questionLabel} must be a condition.`);
+  }
+  const variable = String(showIf.variable || "").trim();
+  if (!VARIABLE_NAME.test(variable)) fail(`Show-if for ${questionLabel} needs a variable name.`);
+  const op = String(showIf.op || "eq").trim();
+  if (!SHOW_IF_OPS.has(op)) fail(`Show-if for ${questionLabel} uses an unsupported comparison.`);
+  return { variable, op, value: showIf.value };
+}
+
+function normalizeAttribute(raw, index, parentLabel) {
+  if (!raw || typeof raw !== "object") fail(`Repeating field ${index + 1} on ${parentLabel} is incomplete.`);
+  const variable = String(raw.variable || "").trim();
+  if (!VARIABLE_NAME.test(variable)) fail(`Repeating field ${index + 1} on ${parentLabel} needs a variable name.`);
+  const type = String(raw.type || "text").trim();
+  if (!["text", "email", "number", "date", "boolean", "single_select"].includes(type)) {
+    fail(`Repeating field ${variable} on ${parentLabel} uses an unsupported type.`);
+  }
+  const attribute = {
+    variable,
+    type,
+    required: raw.required === true,
+    label: String(raw.label || "").trim().slice(0, 120) || undefined,
+  };
+  if (type === "single_select") {
+    const choices = Array.isArray(raw.choices) ? raw.choices.map((c) => String(c).trim()).filter(Boolean) : [];
+    if (!choices.length) fail(`Repeating field ${variable} on ${parentLabel} needs at least one choice.`);
+    attribute.choices = choices.slice(0, 40);
+  }
+  return attribute;
+}
+
+function normalizeQuestion(raw, index, seen) {
+  if (!raw || typeof raw !== "object") fail(`Question ${index + 1} is incomplete.`);
+  const label = String(raw.label || "").trim().slice(0, 160);
+  if (!label) fail(`Question ${index + 1} needs a label.`);
+  const variable = String(raw.variable || "").trim();
+  if (!VARIABLE_NAME.test(variable)) fail(`Question "${label}" needs a variable name such as counterpartyName.`);
+  if (seen.has(variable)) fail(`Variable ${variable} is used more than once.`);
+  seen.add(variable);
+  const type = String(raw.type || "text").trim();
+  if (!QUESTION_TYPES.includes(type)) fail(`Question "${label}" uses an unsupported field type.`);
+  const question = {
+    id: String(raw.id || `q-${randomId().slice(0, 8)}`).trim().slice(0, 80),
+    variable,
+    type,
+    label,
+    required: raw.required === true,
+  };
+  const showIf = normalizeShowIf(raw.showIf, label);
+  if (showIf !== undefined) question.showIf = showIf;
+  if (type === "single_select") {
+    const choices = Array.isArray(raw.choices) ? raw.choices.map((c) => String(c).trim()).filter(Boolean) : [];
+    if (!choices.length) fail(`Question "${label}" needs at least one choice.`);
+    question.choices = [...new Set(choices)].slice(0, 40);
+  }
+  if (type === "repeating_item") {
+    const attributes = Array.isArray(raw.attributes) ? raw.attributes : [];
+    if (!attributes.length) fail(`Question "${label}" needs at least one repeating field.`);
+    const attrSeen = new Set();
+    question.attributes = attributes.map((attr, i) => {
+      const next = normalizeAttribute(attr, i, label);
+      if (attrSeen.has(next.variable)) fail(`Repeating field ${next.variable} is used more than once on "${label}".`);
+      attrSeen.add(next.variable);
+      return next;
+    });
+  }
+  if (type === "entity_ref") {
+    const sourceVariable = String(raw.sourceVariable || "").trim();
+    if (!VARIABLE_NAME.test(sourceVariable)) fail(`Question "${label}" needs a source list variable.`);
+    question.sourceVariable = sourceVariable;
+  }
+  return question;
+}
+
 export function validateWorkflowTemplate(raw) {
   if (!raw || typeof raw !== "object") fail("Provide a workflow template object.");
   const name = String(raw.name || "").trim().slice(0, 120);
   if (!name) fail("Workflow name is required.");
   const questions = Array.isArray(raw.questions) ? raw.questions : [];
   if (!questions.length) fail("Workflow requires at least one question.");
+  const seen = new Set();
+  const normalized = questions.map((question, index) => normalizeQuestion(question, index, seen));
+  for (const question of normalized) {
+    if (question.type === "entity_ref" && !seen.has(question.sourceVariable)) {
+      fail(`Question "${question.label}" refers to a missing list variable.`);
+    }
+  }
   return {
-    id: String(raw.id || `wf-${randomUUID().slice(0, 8)}`).trim().slice(0, 80),
+    id: String(raw.id || `wf-${randomId().slice(0, 8)}`).trim().slice(0, 80),
     name,
     description: String(raw.description || "").trim().slice(0, 500),
     businessUnitId: raw.businessUnitId || null,
     version: Number.isInteger(raw.version) && raw.version > 0 ? raw.version : 1,
     csvTables: raw.csvTables && typeof raw.csvTables === "object" ? raw.csvTables : {},
     deflectionRules: Array.isArray(raw.deflectionRules) ? raw.deflectionRules : [],
-    questions,
+    questions: normalized,
     calculations: Array.isArray(raw.calculations) ? raw.calculations : [],
     templates: Array.isArray(raw.templates) ? raw.templates : [],
   };
@@ -380,7 +486,7 @@ function sessionAnswers(workflow, id, answers, { businessUnit, draft, globalPoli
 }
 
 export function createWorkflowSession(workflow, partialVars = {}, { id, createdBy = "Alex Morgan", businessUnit, draft, globalPolicy } = {}) {
-  const sessionId = id || `wfs-${randomUUID()}`;
+  const sessionId = id || `wfs-${randomId()}`;
   const now = new Date().toISOString();
   return {
     id: sessionId,
@@ -472,9 +578,9 @@ export function seedWorkflows() {
           label: "Authorized Signatories",
           required: true,
           attributes: [
-            { variable: "fullName", type: "text", required: true },
-            { variable: "title", type: "text", required: true },
-            { variable: "email", type: "email", required: true },
+            { variable: "fullName", type: "text", label: "Full name", required: true },
+            { variable: "title", type: "text", label: "Title", required: true },
+            { variable: "email", type: "email", label: "Email", required: true },
           ],
         },
         {
@@ -554,8 +660,8 @@ export function seedWorkflows() {
           label: "Order Line Items",
           required: true,
           attributes: [
-            { variable: "description", type: "text", required: true },
-            { variable: "amount", type: "number", required: true },
+            { variable: "description", type: "text", label: "Description", required: true },
+            { variable: "amount", type: "number", label: "Amount (USD)", required: true },
           ],
         },
         {
@@ -566,8 +672,8 @@ export function seedWorkflows() {
           showIf: { variable: "paperOrigin", op: "eq", value: "our_paper" },
           required: false,
           attributes: [
-            { variable: "fullName", type: "text", required: true },
-            { variable: "title", type: "text", required: true },
+            { variable: "fullName", type: "text", label: "Full name", required: true },
+            { variable: "title", type: "text", label: "Title", required: true },
           ],
         },
       ],
