@@ -1591,20 +1591,63 @@ input[type="checkbox"] {
   }
 }
 @media (max-width: 520px) {
+  .desk {
+    grid-template-rows: auto 1fr;
+  }
   .tools button,
   .tools .icon {
     min-width: 44px;
     min-height: 44px;
   }
   .desk header {
-    gap: 4px;
-    padding-inline: 8px;
+    gap: 6px;
+    padding: 8px;
+    flex-wrap: wrap;
+    align-items: center;
+    min-height: 60px;
   }
   .desk header .menu:first-child {
-    flex: 1;
+    order: 1;
+    flex: 1 1 100%;
   }
-  .desk header > :is(.push, .share, .compare) {
+  .desk header .menu:first-child > button {
+    width: 100%;
+    min-height: 44px;
+    align-items: flex-start;
+  }
+  .desk header .menu > button strong {
+    white-space: normal;
+    overflow: visible;
+    text-overflow: unset;
+    line-height: 1.3;
+  }
+  .desk header > .share,
+  .desk header > .compare,
+  .desk header > .primary {
+    display: inline-flex;
+    order: 2;
+    flex: 1 1 calc(33.333% - 6px);
+    justify-content: center;
+    min-width: 7.5rem;
+    min-height: 44px;
+    padding: 7px 10px;
+    gap: 6px;
+    white-space: nowrap;
+  }
+  .desk header .matterLifecycle {
+    order: 3;
+  }
+  .desk header .wsMenuBtn,
+  .desk header .mobile {
+    order: 3;
+  }
+  .desk header > .push {
     display: none;
+  }
+  .desk header .share span,
+  .desk header .compare span,
+  .desk header .primary span {
+    display: inline;
   }
   .desk header .phoneAction {
     display: flex;

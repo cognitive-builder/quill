@@ -1817,6 +1817,15 @@ try {
       const box = btn.getBoundingClientRect();
       return box.width >= 44 && box.height >= 44;
     })), "Review Desk toolbar controls must be at least 44px on a phone");
+  assert.ok(await a.locator(".desk header .menu:first-child strong").evaluate((el) =>
+    el.scrollWidth <= el.clientWidth + 1 && el.scrollHeight <= el.clientHeight + 1),
+  "Phone Review Desk title must show in full");
+  for (const action of ["Share", "Compare", "Export"]) {
+    const control = a.locator(".desk header").getByRole("button", { name: action, exact: true });
+    await visible(control);
+    assert.match(await control.innerText(), new RegExp(action), `${action} must show its label on a phone`);
+    assert.ok(await control.evaluate((el) => el.scrollWidth <= el.clientWidth + 1), `${action} label must stay unclipped on a phone`);
+  }
   await a.getByTitle("Switch document").click();
   await visible(a.locator(".desk header .dropdown").getByRole("button", { name: "Share review" }));
   await visible(a.locator(".desk header .dropdown").getByRole("button", { name: "Compare versions" }));
