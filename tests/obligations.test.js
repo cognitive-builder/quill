@@ -385,3 +385,116 @@ test("HTTP: saved standing rules persist, drive alerts, and stay owner-authored"
   assert.equal(pausedHorizon.horizon.renewalRuleActive, false);
   assert.deepEqual(pausedHorizon.horizon.queues.renewalOptOuts, []);
 });
+
+const postSignature = {
+  id: "msa-post-signature",
+  title: "Northstar Hosting MSA",
+  owner: "Maya Lin",
+  dealVariables: { effectiveDate: "2026-01-15", termMonths: 12, contractValueUsd: 240_000 },
+  clauses: [
+    {
+      id: "term",
+      kind: "p",
+      text: "This Agreement is effective as of January 15, 2026 for an initial term of 12 months with annual fees of $240,000. It shall automatically renew for successive 12-month periods unless either party provides 60 days prior written notice of non-renewal.",
+    },
+    {
+      id: "sla",
+      kind: "p",
+      text: "Monthly uptime must reach 99.9%. Client earns a service credit of 10% of the monthly fee for any month below that threshold.",
+    },
+    {
+      id: "insurance",
+      kind: "p",
+      text: "Provider shall maintain a current certificate of insurance and deliver a renewed certificate annually.",
+    },
+    {
+      id: "qbr",
+      kind: "p",
+      text: "The parties shall hold a quarterly business review to confirm service performance and open commitments.",
+    },
+    {
+      id: "confidentiality",
+      kind: "p",
+      text: "Each party shall protect the confidential information of the other. These obligations shall survive termination for a period of three (3) years.",
+    },
+    {
+      id: "indemnity",
+      kind: "p",
+      text: "Each party shall defend and indemnify the other. Indemnity obligations survive termination for 3 years.",
+    },
+  ],
+};
+
+test("broader post-signature duties keep recorded cadence and leave missing dates unresolved", () => {
+  const items = extractObligations(postSignature, { now: new Date("2026-01-20T00:00:00Z") });
+  const sla = items.find((item) => item.category === "sla_credit");
+  const insurance = items.find((item) => item.category === "insurance");
+  const review = items.find((item) => item.category === "business_review");
+  const confidentiality = items.find((item) => item.survivalKind === "confidentiality");
+  const indemnity = items.find((item) => item.survivalKind === "indemnity");
+
+  assert.equal(sla.creditPercent, 10);
+  assert.equal(sla.cadence, "monthly");
+  assert.equal(sla.dueDate, null);
+  assert.equal(sla.alertAt, null);
+  assert.match(sla.citation.quote, /service credit of 10%/);
+  assert.equal(sla.contractValueUsd, 240_000);
+
+  assert.equal(insurance.cadence, "annual");
+  assert.equal(insurance.dueDate, null);
+  assert.equal(insurance.needsReview, true);
+  assert.equal(insurance.alertAt, null);
+
+  assert.equal(review.cadence, "quarterly");
+  assert.equal(review.dueDate, null);
+  assert.equal(review.needsReview, true);
+
+  assert.equal(confidentiality.survivalMonths, 36);
+  assert.equal(confidentiality.dueDate, null);
+  assert.equal(indemnity.survivalMonths, 36);
+  assert.equal(indemnity.dueDate, null);
+
+  const missingAmount = extractObligations({
+    ...postSignature,
+    clauses: postSignature.clauses.map((clause) =>
+      clause.id === "sla"
+        ? { ...clause, text: "Client earns a service credit for any month below the uptime threshold." }
+        : clause,
+    ),
+  });
+  const unresolvedCredit = missingAmount.find((item) => item.category === "sla_credit");
+  assert.equal(unresolvedCredit.creditPercent, null);
+  assert.equal(unresolvedCredit.needsReview, true);
+  assert.doesNotMatch(unresolvedCredit.summary, /\$/);
+
+  const datedInsurance = extractObligations({
+    ...postSignature,
+    clauses: postSignature.clauses.map((clause) =>
+      clause.id === "insurance"
+        ? {
+            ...clause,
+            text: "Provider shall deliver a renewed certificate of insurance eleven months after the Effective Date and annually thereafter.",
+          }
+        : clause,
+    ),
+  }).find((item) => item.category === "insurance");
+  assert.equal(datedInsurance.dueDate, "2026-12-15");
+  assert.equal(datedInsurance.cadence, "annual");
+  assert.equal(datedInsurance.needsReview, false);
+
+  const alerts = evaluateStandingAlerts(items, DEFAULT_STANDING_RULES, {
+    now: new Date("2026-10-27T00:00:00Z"),
+  });
+  assert.ok(alerts.some((alert) => alert.category === "renewal" && alert.message.includes("In time to say no")));
+
+  const insuranceRule = parseStandingRuleEnglish(
+    "Alert vendor management 30 days before insurance certificate renewal",
+  );
+  assert.equal(insuranceRule.category, "insurance");
+  const insuranceAlerts = evaluateStandingAlerts(
+    [{ ...datedInsurance, status: "open" }],
+    [{ ...insuranceRule, enabled: true, minValueUsd: 0 }],
+    { now: new Date("2026-11-20T00:00:00Z") },
+  );
+  assert.equal(insuranceAlerts.length, 1);
+});

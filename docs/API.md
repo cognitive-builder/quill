@@ -97,7 +97,7 @@ curl -s -X POST http://127.0.0.1:4180/api/v1/obligations \
   -d '{"type":"save_rule","rule":{"name":"Sixty-day opt-out watch","description":"Alert legal owner and vendor owner 60 days before auto-renewal opt-out deadline","category":"renewal","leadDays":60,"minValueUsd":50000,"notifyRoles":["legal_owner","vendor_owner"],"assignedOwner":"Legal Operations","enabled":true}}'
 ```
 
-`GET /api/v1/obligations` returns tracked duties, triggered alerts, and the workspace standing rules. Owners can save or remove a rule with `type` `save_rule` or `delete_rule`. Evaluation uses recorded obligation dates and stays deterministic with `QUILL_AI_KEY` unset. Horizon’s renewal opt-out queue reads the enabled renewal rule’s lead days.
+`GET /api/v1/obligations` returns tracked duties, triggered alerts, and the workspace standing rules. Extraction records renewal, payment, security notice, compliance, termination exit, SLA credits, insurance-certificate renewals, quarterly business reviews, and surviving confidentiality or indemnity, each with a citation from accepted clause text. Recurring cadence is stored when the clause states one. Missing dates and amounts stay unresolved. Owners can save or remove a rule with `type` `save_rule` or `delete_rule`. Evaluation uses recorded obligation dates and stays deterministic with `QUILL_AI_KEY` unset. Horizon’s renewal opt-out queue reads the enabled renewal rule’s lead days.
 
 ## MCP server
 

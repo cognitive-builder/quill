@@ -177,12 +177,19 @@ test("standing alerts and monthly commitments come from dated, verifiable clause
       const doc = active.find((d) => d.id === item.docId);
       const { clauseId, start, end, quote } = item.citation;
       assert.ok(quote && doc.clauses.find((c) => c.id === clauseId).text.slice(start, end) === quote);
-      if (["security_notice", "termination_exit"].includes(item.category)) {
-        assert.equal(item.dueDate, null, "No incident or termination has occurred");
-        assert.equal(item.alertAt, null);
+      if (["security_notice", "termination_exit", "survival"].includes(item.category) || !item.dueDate) {
+        if (["security_notice", "termination_exit", "survival"].includes(item.category)) {
+          assert.equal(item.dueDate, null, "No incident, termination, or survival clock has been recorded");
+        }
+        if (!item.dueDate) assert.equal(item.alertAt, null);
       } else if (item.status === "open") assert.ok(Date.parse(item.dueDate) > date.getTime());
       if (item.category === "renewal") assert.equal(source.owner, doc.owner);
     }
+    assert.ok(items.some((o) => o.category === "sla_credit" && o.creditPercent === 10 && o.cadence === "monthly"));
+    assert.ok(items.some((o) => o.category === "insurance" && o.cadence === "annual" && o.dueDate == null && o.needsReview));
+    assert.ok(items.some((o) => o.category === "business_review" && o.cadence === "quarterly" && o.dueDate == null));
+    assert.ok(items.some((o) => o.category === "survival" && o.survivalKind === "confidentiality" && o.survivalMonths));
+    assert.ok(items.some((o) => o.category === "survival" && o.survivalKind === "indemnity" && o.dueDate == null));
     const alerts = evaluateStandingAlerts(items, undefined, { now: date });
     assert.ok(alerts.filter((a) => a.category === "renewal" && a.daysUntilDue > 0).length >= 3);
     assert.ok(alerts.some((a) => a.category === "renewal" && a.urgency === "critical"));
