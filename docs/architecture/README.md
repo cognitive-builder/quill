@@ -185,3 +185,5 @@ Designed specifically for multi-BU enterprises with shared Legal and Vendor Mana
 - **[ADR-002: Dual Representation, Consistency QA & Word Round-Trip](./adr/ADR-002-dual-representation-and-doc-hygiene.md)**
 - **[ADR-003: Multi-BU Isolation, Vendor/TPRM & Clause-Scoped Approvals](./adr/ADR-003-multi-bu-vendor-fsm-and-approvals.md)**
 - **[ADR-004: Deterministic Guided Drafting & Paper Deflection](./adr/ADR-004-deterministic-guided-drafting.md)**
+- **[ADR-005: Durable Workflow Runtime & Governed Agent Architecture](./adr/ADR-005-durable-workflow-runtime-and-agent-architecture.md)**
+- **[Workflow runtime runbook (`../WORKFLOW_RUNTIME.md`)](../WORKFLOW_RUNTIME.md)** — local default plus live DBOS and Temporal setup

@@ -145,11 +145,19 @@ test("DbosWorkflowRuntime satisfies WorkflowRuntime contract against DBOS SDK an
   assert.ok(calls.some((c) => c[0] === "shutdown"));
 
   // Missing SDK produces helpful actionable error
-  const uninstalled = createWorkflowRuntime({ kind: "dbos" });
-  await assert.rejects(
-    () => uninstalled.startWorkflow("contract_approval_cycle", {}),
-    (err) => err.code === "DBOS_SDK_MISSING",
-  );
+  let dbosInstalled = true;
+  try {
+    await import("@dbos-inc/dbos-sdk");
+  } catch {
+    dbosInstalled = false;
+  }
+  if (!dbosInstalled) {
+    const uninstalled = createWorkflowRuntime({ kind: "dbos" });
+    await assert.rejects(
+      () => uninstalled.startWorkflow("contract_approval_cycle", {}),
+      (err) => err.code === "DBOS_SDK_MISSING",
+    );
+  }
 });
 
 test("TemporalWorkflowRuntime satisfies WorkflowRuntime contract against Temporal Client and surfaces clear error when SDK missing", async () => {
@@ -198,9 +206,17 @@ test("TemporalWorkflowRuntime satisfies WorkflowRuntime contract against Tempora
   assert.ok(calls.some((c) => c[0] === "signal" && c[2] === "approvalDecision"));
   assert.ok(calls.some((c) => c[0] === "cancel" && c[1] === "tmp-apr-1"));
 
-  const uninstalled = createWorkflowRuntime({ kind: "temporal" });
-  await assert.rejects(
-    () => uninstalled.startWorkflow("contract_approval_cycle", {}),
-    (err) => err.code === "TEMPORAL_SDK_MISSING",
-  );
+  let temporalInstalled = true;
+  try {
+    await import("@temporalio/client");
+  } catch {
+    temporalInstalled = false;
+  }
+  if (!temporalInstalled) {
+    const uninstalled = createWorkflowRuntime({ kind: "temporal" });
+    await assert.rejects(
+      () => uninstalled.startWorkflow("contract_approval_cycle", {}),
+      (err) => err.code === "TEMPORAL_SDK_MISSING",
+    );
+  }
 });

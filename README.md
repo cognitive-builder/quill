@@ -143,7 +143,7 @@ npm run word
 | Eval harness | `quill-eval/` — offline checks of citations, occupancy, abstention, meaning and portfolio coverage; not a quality score |
 | Build output | `dist/` — compiled assets, local fonts, [third-party notices](dist/THIRD_PARTY_NOTICES.txt) |
 
-PostgreSQL workspaces use the database workflow journal. For file-mode runtime options (`QUILL_WORKFLOW_RUNTIME`), see [ADR-005](docs/architecture/adr/ADR-005-durable-workflow-runtime-and-agent-architecture.md), `deploy/docker-compose.dbos.yml`, and `deploy/docker-compose.temporal.yml`.
+PostgreSQL workspaces use the database workflow journal. File-mode workspaces default to the local durable runtime. To run the same approval, intake, renewal, and batch workflows on DBOS or Temporal, follow [docs/WORKFLOW_RUNTIME.md](docs/WORKFLOW_RUNTIME.md), [ADR-005](docs/architecture/adr/ADR-005-durable-workflow-runtime-and-agent-architecture.md), `deploy/docker-compose.dbos.yml`, and `deploy/docker-compose.temporal.yml`.
 
 `npm start` rebuilds the client and starts HTTP; `npm run build` rebuilds only. Sync notifies clients to refetch; conflicting writes are refused. This is revision-based collaboration, not real-time character coauthoring. Snapshots keep the first version plus up to 49 recent ones (fewer for large files).
 
@@ -191,6 +191,7 @@ Verified on Linux for two-browser collaboration, scoped rules, conflict and role
 - [docs/API.md](docs/API.md) — versioned REST API and MCP tools for review, playbook evaluation, cited Q&A, and matter lifecycle
 - [docs/quill-platform-handbook.md](docs/quill-platform-handbook.md) — glossary, step-by-step capabilities, and demo-portfolio walkthroughs. The same handbook is in the web app under **Handbook**.
 - [docs/architecture/README.md](docs/architecture/README.md) — 6-layer AI-native CLM reference architecture, unified domain model, implementation plan, and ADRs
+- [docs/WORKFLOW_RUNTIME.md](docs/WORKFLOW_RUNTIME.md) — Local, DBOS, and Temporal workflow runtimes, including clean-clone setup for the live adapters
 - [docs/WORD.md](docs/WORD.md) — Word add-in runbook
 - [docs/ACCESS.md](docs/ACCESS.md) — Local workspace access, roles, encryption, retention
 - [docs/POSTGRES.md](docs/POSTGRES.md) and [docs/RECOVERY.md](docs/RECOVERY.md) — Database setup, migration, storage boundaries and isolated recovery

@@ -156,9 +156,22 @@ export function createWorkflowRuntime({
   const normalized = String(kind || "local").toLowerCase().trim();
   let runtime;
   if (normalized === "dbos") {
-    runtime = new DbosWorkflowRuntime(dbos);
+    runtime = new DbosWorkflowRuntime({
+      databaseUrl:
+        dbos.databaseUrl ||
+        process.env.DBOS_DATABASE_URL ||
+        process.env.DBOS_SYSTEM_DATABASE_URL ||
+        process.env.DATABASE_URL ||
+        "",
+      ...dbos,
+    });
   } else if (normalized === "temporal") {
-    runtime = new TemporalWorkflowRuntime(temporal);
+    runtime = new TemporalWorkflowRuntime({
+      address: temporal.address || process.env.TEMPORAL_ADDRESS || "localhost:7233",
+      namespace: temporal.namespace || process.env.TEMPORAL_NAMESPACE || "default",
+      taskQueue: temporal.taskQueue || process.env.TEMPORAL_TASK_QUEUE || "quill-clm",
+      ...temporal,
+    });
   } else {
     const defaultName = cipherKey ? "workflows-journal.enc.jsonl" : "workflows-journal.jsonl";
     const file = journalFile ?? (folder ? path.join(folder, defaultName) : null);
