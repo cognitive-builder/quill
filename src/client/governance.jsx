@@ -960,7 +960,7 @@ function Lifecycle({ id, data, approvalsOpen, canEdit, busy, run }) {
               </select>
               {inferred && !vendor && (
                 <span className="clmSub">
-                  {inferred.legalName} was matched from the contract for approval routing. Select the vendor to confirm it for activation.
+                  Select the matched directory vendor to confirm it for activation.
                 </span>
               )}
             </label>
