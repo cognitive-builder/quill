@@ -33,7 +33,7 @@ export function accountLabel(name, username) {
 }
 
 export function matterReference({ title, matter, docId }) {
-  return matter && matter !== title ? matter : `Matter ${docId.slice(0, 8)}`;
+  return matter && matter !== title ? matter : `Matter ${docId}`;
 }
 
 export function riskBand(score) {

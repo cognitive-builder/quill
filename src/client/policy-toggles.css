@@ -17,7 +17,8 @@
   gap: 6px;
   font-weight: 550;
 }
-.ptForm input[type="number"] {
+.ptForm input[type="number"],
+.ptForm input[type="text"] {
   min-height: 40px;
   border: 1px solid var(--line);
   border-radius: 8px;

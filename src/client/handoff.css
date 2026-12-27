@@ -5,7 +5,7 @@
   display: grid;
   grid-template-columns: 295px minmax(0, 1fr);
   gap: 22px;
-  overflow-wrap: anywhere;
+  overflow-wrap: break-word;
 }
 .ho-controls,
 .ho-preview,
@@ -96,6 +96,12 @@
 }
 .preflightProof p {
   margin: 0;
+}
+.preflightProof code {
+  display: inline;
+  overflow-wrap: normal;
+  word-break: normal;
+  white-space: normal;
 }
 .coverEmailBox {
   margin-top: 8px;

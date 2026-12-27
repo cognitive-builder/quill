@@ -1416,7 +1416,7 @@ async function checkProvenance(page) {
 
 async function checkReviewExceptions(page, mixedId) {
   await page.goto(origin);
-  const ref = `Matter ${mixedId.slice(0, 8)}`;
+  const ref = `Matter ${mixedId}`;
   for (const title of ["Recent contracts", "Returned drafts"]) {
     const section = page.locator("section.wsCard").filter({ has: page.getByRole("heading", { name: title }) });
     await visible(section.getByText(ref, { exact: false }));

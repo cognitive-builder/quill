@@ -320,6 +320,11 @@
     padding: 18px 16px 108px;
   }
 }
+@media (max-width: 940px), (pointer: coarse) {
+  .dcDiffBar .dcShortcut {
+    display: none;
+  }
+}
 @media (max-width: 720px) {
   .dcTop,
   .dcDocBar,

@@ -31,9 +31,36 @@
   overflow-wrap: anywhere;
 }
 .access-list {
-  max-height: 42dvh;
+  max-height: 14dvh;
   overflow: auto;
   overflow-wrap: anywhere;
+}
+.access-dialog {
+  width: min(540px, calc(100vw - 24px));
+  max-height: min(94dvh, 900px);
+}
+.access-dialog .dialogBody {
+  padding: 16px 20px 18px;
+}
+.access-dialog .form {
+  gap: 8px;
+}
+.access-dialog .form label {
+  gap: 3px;
+}
+.access-dialog .form p {
+  margin: 0;
+}
+.access-dialog form.form:has([name="role"]) {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 8px 12px;
+}
+.access-dialog form.form:has([name="role"]) h3,
+.access-dialog form.form:has([name="role"]) button,
+.access-dialog form.form:has([name="role"]) label:has([name="password"]),
+.access-dialog form.form:has([name="role"]) label:has([name="role"]) {
+  grid-column: 1 / -1;
 }
 .access-list > div {
   padding: 10px 2px;
@@ -48,6 +75,25 @@
 }
 .access-dialog [role="status"] {
   color: #117759;
+}
+@media (max-width: 720px) {
+  .access-dialog .dialogBody {
+    padding: 12px 14px 14px;
+  }
+  .access-dialog .form {
+    gap: 6px;
+  }
+  .access-dialog p,
+  .access-dialog small {
+    font-size: 12px;
+    line-height: 1.35;
+  }
+  .access-list {
+    max-height: 16dvh;
+  }
+  .access-account {
+    padding: 8px 10px;
+  }
 }
 @media (max-width: 420px) {
   .access-dialog .choice button {

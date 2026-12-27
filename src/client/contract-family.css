@@ -110,4 +110,14 @@
     grid-column: 2;
     justify-self: start;
   }
+  .famLinkRow {
+    display: grid;
+    grid-template-columns: 1fr;
+  }
+  .famLinkRow select,
+  .famLinkRow input,
+  .famLinkRow button {
+    width: 100%;
+    flex: none;
+  }
 }

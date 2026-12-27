@@ -12,7 +12,7 @@ const day = new Intl.DateTimeFormat("en-US", {
 });
 
 export default function NotificationBell() {
-  const { navigate } = useDesk();
+  const { navigate, name, protectedMode } = useDesk();
   const id = useId();
   const panel = useRef(null);
   const request = useRef(null);
@@ -29,7 +29,8 @@ export default function NotificationBell() {
     setSaving(Boolean(item));
     setError("");
     try {
-      const next = await response("/api/notifications", {
+      const viewer = !protectedMode && name ? `?viewer=${encodeURIComponent(name)}` : "";
+      const next = await response(`/api/notifications${viewer}`, {
         signal: controller.signal,
         ...(item && {
           method: "POST",

@@ -110,10 +110,10 @@ function MorningBrief({ urgent }) {
 
 const HORIZON_QUEUES = [
   ["closeDates", "Nearing Est. Deal Close Date", "No recorded close dates in the next 14 days."],
-  ["overdueApprovals", "Overdue approvals", "No approvals are past a recorded SLA."],
+  ["overdueApprovals", "Overdue approvals past recorded SLA", "No approvals are past a recorded SLA."],
   ["stalledExternal", "External drafts stalled > 5 days", "No external drafts have a recorded stall longer than 5 days."],
   ["returnedRounds", "Returned rounds with untracked changes", "No newly returned rounds have unresolved untracked changes."],
-  ["renewalOptOuts", "Upcoming renewal opt-out cutoffs", "No recorded opt-out cutoffs in the next 30 days."],
+  ["renewalOptOuts", "Upcoming renewal opt-out cutoffs in 30 days", "No recorded opt-out cutoffs in the next 30 days."],
 ];
 
 function MorningQueues({ horizon }) {
@@ -132,7 +132,7 @@ function MorningQueues({ horizon }) {
         </span>
       </div>
       <p className="clmSub" style={{ margin: 0 }}>
-        Today’s top priorities. Missing dates stay omitted or marked not recorded.
+        Today’s top priorities from recorded SLA dates and renewal opt-out windows. These queue counts are separate from Home pending approval steps and open renewals. Missing dates stay omitted or marked as unrecorded.
       </p>
       <div className="pfQueueGrid">
         {HORIZON_QUEUES.map(([key, label]) => (
@@ -520,6 +520,41 @@ export default function PortfolioPage() {
 
         {tab === "copilot" && (
           <div style={{ display: "grid", gap: 12 }}>
+            <div className="govGrid">
+              <div className="clmCard">
+                <div className="clmCardHead">
+                  <strong>
+                    <Search size={14} /> Faceted repository search
+                  </strong>
+                  <span className="clmPill info">Cmd+K · recorded data</span>
+                </div>
+                <RepositorySearchPanel compact />
+              </div>
+
+              <form onSubmit={runPortfolioQa} className="clmCard">
+                <div className="clmCardHead">
+                  <strong>Multi-Document Cited Q&amp;A</strong>
+                </div>
+                <div className="clmInlineRow">
+                  <input
+                    aria-label="Ask a portfolio question"
+                    value={qaQ}
+                    onChange={(e) => setQaQ(e.target.value)}
+                    placeholder="Which contracts renew automatically?"
+                  />
+                  <button className="outline" disabled={busy || !qaQ.trim()}>Ask Portfolio</button>
+                </div>
+                {qaRes && (
+                  <div className="clmScrollFeed" style={{ whiteSpace: "pre-wrap", fontSize: 12.5 }}>
+                    {qaRes.answer}
+                    <EvidenceGroups coverage={qaRes} matches={qaRes.citations}>
+                      {(rows) => <CitationLinks citations={rows} />}
+                    </EvidenceGroups>
+                  </div>
+                )}
+              </form>
+            </div>
+
             <form onSubmit={runCopilot} className="clmCard tinted">
               <div className="clmCardHead">
                 <strong>
@@ -574,41 +609,6 @@ export default function PortfolioPage() {
                 </div>
               )}
             </form>
-
-            <div className="govGrid">
-              <div className="clmCard">
-                <div className="clmCardHead">
-                  <strong>
-                    <Search size={14} /> Faceted repository search
-                  </strong>
-                  <span className="clmPill info">Cmd+K · recorded data</span>
-                </div>
-                <RepositorySearchPanel compact />
-              </div>
-
-              <form onSubmit={runPortfolioQa} className="clmCard">
-                <div className="clmCardHead">
-                  <strong>Multi-Document Cited Q&amp;A</strong>
-                </div>
-                <div className="clmInlineRow">
-                  <input
-                    aria-label="Ask a portfolio question"
-                    value={qaQ}
-                    onChange={(e) => setQaQ(e.target.value)}
-                    placeholder="Which contracts renew automatically?"
-                  />
-                  <button className="outline" disabled={busy || !qaQ.trim()}>Ask Portfolio</button>
-                </div>
-                {qaRes && (
-                  <div className="clmScrollFeed" style={{ whiteSpace: "pre-wrap", fontSize: 12.5 }}>
-                    {qaRes.answer}
-                    <EvidenceGroups coverage={qaRes} matches={qaRes.citations}>
-                      {(rows) => <CitationLinks citations={rows} />}
-                    </EvidenceGroups>
-                  </div>
-                )}
-              </form>
-            </div>
           </div>
         )}
       </div>

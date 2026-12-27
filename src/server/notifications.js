@@ -4,6 +4,7 @@ import { check } from "./access.js";
 const key = (...parts) => createHash("sha256").update(JSON.stringify(parts)).digest("hex");
 const instant = (s) =>
   typeof s === "string" && Number.isFinite(Date.parse(s)) ? new Date(s).toISOString() : null;
+const foldName = (value) => String(value || "").trim().toLowerCase();
 
 // The trigger time and source, not a mutable title, assignee or review
 // revision, identify an occurrence. Never persist the display fields.
@@ -12,6 +13,11 @@ function reminders(tenantId, store, documents = visibleDocuments(store), recipie
   const jobs = new Map();
   const addressed = (username) => !store.protectedMode ||
     (Boolean(username) && (!recipient || recipient.username === username));
+  const addressedApproval = (step) => {
+    if (store.protectedMode) return addressed(step.assigneeUsername);
+    const viewer = foldName(recipient?.name) || "alex morgan";
+    return !step.assignee || foldName(step.assignee) === viewer;
+  };
   function add(kind, docId, sourceId, label, dueAt, fireAt) {
     if (!sourceId || !fireAt) return;
     const id = key(tenantId, kind, docId, sourceId, fireAt);
@@ -20,7 +26,7 @@ function reminders(tenantId, store, documents = visibleDocuments(store), recipie
   for (const doc of documents) {
     titles.set(doc.id, doc.title);
     for (const step of doc.approvals || []) {
-      if (step.status !== "pending" || !addressed(step.assigneeUsername)) continue;
+      if (step.status !== "pending" || !addressedApproval(step)) continue;
       const label = step.approverLabel || "Approval";
       const due = instant(step.slaDueAt);
       add("approval", doc.id, step.id, label, due, due);

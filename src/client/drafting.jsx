@@ -507,10 +507,10 @@ export default function DraftingCanvas() {
             Reject
           </button>
           <button type="button" className="primary dcAcceptAll" disabled={!canEdit || busy} onClick={() => decideAll("accept")}>
-            Accept all <kbd>Ctrl+Enter</kbd>
+            Accept all <kbd className="dcShortcut">Ctrl+Enter</kbd>
           </button>
           <button type="button" className="outline dcRejectAll" disabled={!canEdit || busy} onClick={() => decideAll("reject")}>
-            Reject all <kbd>Ctrl+Backspace</kbd>
+            Reject all <kbd className="dcShortcut">Ctrl+Backspace</kbd>
           </button>
         </div>
       )}

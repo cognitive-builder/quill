@@ -78,6 +78,18 @@ test("disk inbox derives only live reminders, merges nudges and isolates read re
   await assert.rejects(list(bob, body), { status: 404 });
 });
 
+test("unprotected demo inbox keeps approval reminders on the assigned display name", async () => {
+  const { doc, step, store } = fixture();
+  step.assignee = "Marcus Cole";
+  const alex = { name: "Alex Morgan" };
+  const marcus = { name: "Marcus Cole" };
+  const alexInbox = await inbox(null, "tenant", store, alex);
+  assert.equal(alexInbox.notifications.some((item) => item.kind === "approval"), false);
+  assert.equal(alexInbox.notifications.some((item) => item.kind === "obligation"), true);
+  const marcusInbox = await inbox(null, "tenant", store, marcus);
+  assert.equal(marcusInbox.notifications.some((item) => item.sourceId === step.id), true);
+});
+
 const connectionString = process.env.QUILL_TEST_DATABASE_URL;
 
 // Restrict every query to this test's unique schema. A fresh connection per
