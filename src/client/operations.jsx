@@ -6,6 +6,7 @@ import Assignment from "./assignment.jsx";
 import { accountLabel } from "./insights-data.js";
 import { mayDecide } from "../domain/assignments.js";
 import StandingRulesPanel from "./standing-rules.jsx";
+import CashFlowPanel from "./cash-flow.jsx";
 import { OBLIGATION_CATEGORY_LABELS } from "../domain/obligations.js";
 
 const CLAUSE_LABELS = {
@@ -433,6 +434,10 @@ function OperationsPanel({ tab }) {
                   ))}
                 </div>
               </div>
+            )}
+
+            {!matter && !renewals && (
+              <CashFlowPanel cashFlow={data.cashFlow} onOpen={(id, citation) => openDoc(id, citation)} />
             )}
 
             {!matter && !renewals && data.monthlyCommitments?.length > 0 && (

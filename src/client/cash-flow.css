@@ -1,0 +1,96 @@
+.cashFlowCard {
+  display: grid;
+  gap: 12px;
+}
+.cashFlowLead {
+  margin: 0;
+}
+.cashFlowChart {
+  display: grid;
+  grid-template-columns: repeat(12, minmax(0, 1fr));
+  gap: 6px;
+  align-items: end;
+  min-height: 132px;
+  padding: 8px 2px 0;
+}
+.cashFlowBar {
+  display: grid;
+  justify-items: center;
+  gap: 4px;
+  min-width: 0;
+}
+.cashFlowBarValue {
+  font-size: 11px;
+  color: var(--muted);
+  font-variant-numeric: tabular-nums;
+  text-align: center;
+  overflow-wrap: anywhere;
+}
+.cashFlowBarFill {
+  display: block;
+  width: 100%;
+  max-width: 28px;
+  border-radius: 6px 6px 2px 2px;
+  background: #3159d7;
+}
+.cashFlowBarFill.unresolved {
+  background: repeating-linear-gradient(
+    -45deg,
+    #3159d7,
+    #3159d7 4px,
+    #9bb0ea 4px,
+    #9bb0ea 8px
+  );
+}
+.cashFlowBar small {
+  font-size: 11px;
+  color: var(--muted);
+  text-align: center;
+}
+.cashFlowTableWrap {
+  overflow-x: auto;
+}
+.cashFlowTable {
+  width: 100%;
+  border-collapse: collapse;
+  font-size: 13px;
+}
+.cashFlowTable caption {
+  text-align: left;
+  font-weight: 650;
+  margin-bottom: 8px;
+  white-space: normal;
+}
+.cashFlowTable th,
+.cashFlowTable td {
+  text-align: left;
+  padding: 8px 6px;
+  border-bottom: 1px solid var(--line);
+  vertical-align: top;
+  white-space: nowrap;
+}
+.cashFlowTable td:nth-child(2),
+.cashFlowTable th:nth-child(2) {
+  font-variant-numeric: tabular-nums;
+}
+.cashFlowBlock {
+  display: grid;
+  gap: 8px;
+}
+.cashFlowList {
+  display: grid;
+  gap: 8px;
+}
+.cashFlowList .outline {
+  min-height: 44px;
+  min-width: 44px;
+}
+@media (max-width: 720px) {
+  .cashFlowChart {
+    grid-template-columns: repeat(6, minmax(0, 1fr));
+    row-gap: 12px;
+  }
+  .cashFlowBarValue {
+    display: none;
+  }
+}
