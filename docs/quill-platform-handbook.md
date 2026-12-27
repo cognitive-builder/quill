@@ -83,6 +83,7 @@ Terms below are labels or concepts the product uses on this commit.
 | **Scope disclosure** | Deterministic list of clauses and exhibits read, missing referenced schedules, and evidence spans. Sample MSA: “Inspected 24 of 24 paragraphs · Mode: entire · Deterministic review”. |
 | **First-pass trace** | Timed stages: Paper intake, Clause matcher, Deviation scorer, Redline drafter, Consistency checker, Approval router. |
 | **Track edit** | Turns a proposal into a tracked change. One active revision per paragraph. |
+| **Track Changes** | Review Desk toggle. On: in-document edits apply as tracked redlines. Off: edits stay proposals until Track edit. |
 | **Review scope** | **Review Entire Document**, **Review Tracked Changes**, or **Review Changes Since Version**. |
 | **Send the redline** | Counterparty export with pre-flight proof, dated DOCX name, and a cover-email draft. Quill does not send the email. |
 | **Sent round** | Snapshot of a draft marked as sent. **Save as sent round** is optional on export. |
@@ -170,8 +171,8 @@ The same faceted search is on Portfolio → **Search & Copilot**. Cross-contract
 
 1. Open a matter from Home, Contracts, search, or `/?id=sample`.
 2. Use **Outline** and **RANKED ISSUES** to move through the draft.
-3. Switch views with **All markup**. **Suggest edit**, **Rewrite**, and comments stay on the current paragraph.
-4. The right inspector has **TASKS**, **PLAYBOOK**, and **PRECEDENT**. TASKS lists Suggestions, Changes, Comments, and Checks.
+3. Switch views with **All markup**. **Track Changes**, **Suggest edit**, **Rewrite**, and comments stay on the current paragraph. Double-click a paragraph, or select wording and choose **Replace** or **Delete**, to edit in the document. The live preview shows insertions and deletions.
+4. The right inspector has **TASKS**, **PLAYBOOK**, and **PRECEDENT**. TASKS lists Suggestions, Changes, Comments, and Checks. The document balloon can **Track edit**, **Accept**, **Reject**, or **Dismiss** without opening the inspector.
 5. Open an issue. Read **WHY IT MATTERS**, **Rule & evidence**, then **Track edit** or **Dismiss**. **Show** jumps to the clause.
 6. Read **Scope disclosure** before relying on the pass.
 7. **Provenance · N governed actions** opens the matter log.
