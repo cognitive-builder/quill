@@ -131,7 +131,7 @@ import {
 } from "../domain/memory.js";
 import { runDealDeskCopilot } from "../domain/agent.js";
 import { managesMatter, mayDecide } from "../domain/assignments.js";
-import { reconcileObligations, scheduleRenewalWatch } from "../domain/obligations.js";
+import { applyStandingLeadDays, readStandingRules, reconcileObligations, scheduleRenewalWatch } from "../domain/obligations.js";
 import {
   appendProvenanceEntry,
   createProvenanceLedger,
@@ -370,6 +370,7 @@ export function createHandler(options) {
     }
   };
   const getObligations = () => store.readCollection("obligations", []);
+  const getStandingRules = () => readStandingRules(store.readCollection("standing-rules", null));
   const getSearchViews = () => store.readCollection("search-views", []);
   // Reading provenance must not initialize the ledger. Document-scoped
   // PostgreSQL catalogs can load the collection, but they cannot write it.
@@ -593,8 +594,11 @@ export function createHandler(options) {
         ballInCourt: lifecycle.ballInCourt,
       });
       if (lifecycle.state === "active") {
-        const { extracted, obligations } = reconcileObligations(doc, getObligations());
-        store.writeCollection("obligations", obligations);
+        const standingRules = getStandingRules();
+        const { obligations } = reconcileObligations(doc, getObligations(), { standingRules });
+        const scheduled = applyStandingLeadDays(obligations, standingRules);
+        store.writeCollection("obligations", scheduled);
+        const extracted = scheduled.filter((item) => item.docId === doc.id);
         const watch = await scheduleRenewalWatch(await resolveRuntime(), doc, extracted);
         await emitWebhook("contract.activated", {
           docId: doc.id,
@@ -1165,6 +1169,7 @@ export function createHandler(options) {
           getWorkflowSessions,
           getMemory,
           getObligations,
+          getStandingRules,
           getProvenance,
           getWebhooks,
           getWebhookDeliveries,
@@ -2096,7 +2101,11 @@ export function createHandler(options) {
           now: new Date(),
           policy: getWorkspacePolicy(),
         });
-        const horizon = buildHorizonBrief(docs, { now: new Date(), obligations: getObligations() });
+        const horizon = buildHorizonBrief(docs, {
+          now: new Date(),
+          obligations: getObligations(),
+          standingRules: getStandingRules(),
+        });
         return json({ riskMap, horizon });
       }
       if (req.method === "GET" && route === "/api/search") {
@@ -2474,8 +2483,11 @@ export function createHandler(options) {
             ballInCourt: lifecycle.ballInCourt,
           });
           if (lifecycle.state === "active") {
-            const { extracted, obligations } = reconcileObligations(doc, getObligations());
-            store.writeCollection("obligations", obligations);
+            const standingRules = getStandingRules();
+            const { obligations } = reconcileObligations(doc, getObligations(), { standingRules });
+            const scheduled = applyStandingLeadDays(obligations, standingRules);
+            store.writeCollection("obligations", scheduled);
+            const extracted = scheduled.filter((item) => item.docId === doc.id);
             const watch = await scheduleRenewalWatch(await runtime(), doc, extracted);
             await emitWebhook("contract.activated", {
               docId: doc.id,

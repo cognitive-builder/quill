@@ -6,6 +6,33 @@ import { calendarDate, contractDates, invoiceTerms, renewalTerms, termStatements
 
 export const OBLIGATION_STATUSES = ["open", "in_progress", "completed", "waived"];
 
+export const STANDING_RULE_CATEGORIES = [
+  "renewal",
+  "payment",
+  "security_notice",
+  "compliance",
+  "termination_exit",
+];
+
+export const STANDING_NOTIFY_ROLES = [
+  { id: "legal_owner", label: "Legal owner" },
+  { id: "bu_owner", label: "BU owner" },
+  { id: "vendor_owner", label: "Vendor owner" },
+  { id: "vendor_mgmt", label: "Vendor Management" },
+  { id: "infosec_lead", label: "InfoSec lead" },
+  { id: "privacy_lead", label: "Privacy lead" },
+  { id: "obligation_owner", label: "Obligation owner" },
+];
+
+const NOTIFY_ROLE_IDS = new Set(STANDING_NOTIFY_ROLES.map((role) => role.id));
+const CATEGORY_LABELS = {
+  renewal: "auto-renewal opt-out deadline",
+  payment: "payment deadline",
+  security_notice: "security incident notice obligation",
+  compliance: "compliance or audit deliverable",
+  termination_exit: "termination exit obligation",
+};
+
 export const DEFAULT_STANDING_RULES = [
   {
     id: "rule-auto-renew-optout",
@@ -16,6 +43,7 @@ export const DEFAULT_STANDING_RULES = [
     minValueUsd: 50_000,
     leadDays: 30,
     notifyRoles: ["legal_owner", "bu_owner"],
+    assignedOwner: "Legal Operations",
     enabled: true,
   },
   {
@@ -27,6 +55,7 @@ export const DEFAULT_STANDING_RULES = [
     minValueUsd: 0,
     leadDays: 0,
     notifyRoles: ["infosec_lead", "privacy_lead"],
+    assignedOwner: "InfoSec & Privacy",
     enabled: true,
   },
   {
@@ -37,6 +66,7 @@ export const DEFAULT_STANDING_RULES = [
     minValueUsd: 0,
     leadDays: 30,
     notifyRoles: ["vendor_mgmt"],
+    assignedOwner: "Vendor Management",
     enabled: true,
   },
 ];
@@ -55,6 +85,165 @@ function addDaysUtc(date, days) {
 
 function isoDate(date) {
   return date?.toISOString().slice(0, 10) ?? null;
+}
+
+function fail(message, status = 400) {
+  throw Object.assign(new Error(message), { status });
+}
+
+function cleanStr(value, max = 160) {
+  return typeof value === "string" ? value.trim().slice(0, max) : "";
+}
+
+function slugId(value, prefix = "rule") {
+  const slug = cleanStr(value, 80)
+    .toLowerCase()
+    .replace(/[^a-z0-9-]+/g, "-")
+    .replace(/^-+|-+$/g, "");
+  return slug || `${prefix}-${Date.now().toString(36)}`;
+}
+
+function cloneRules(rules) {
+  return structuredClone(rules);
+}
+
+function roleLabel(id) {
+  return STANDING_NOTIFY_ROLES.find((role) => role.id === id)?.label || id;
+}
+
+function joinLabels(labels) {
+  if (labels.length <= 1) return labels[0] || "the assigned owners";
+  if (labels.length === 2) return `${labels[0]} and ${labels[1]}`;
+  return `${labels.slice(0, -1).join(", ")}, and ${labels.at(-1)}`;
+}
+
+export function describeStandingRule(rule) {
+  const roles = joinLabels((rule.notifyRoles || []).map(roleLabel));
+  const lead = Number(rule.leadDays) || 0;
+  const value =
+    Number(rule.minValueUsd) > 0
+      ? ` on contracts at or above $${Number(rule.minValueUsd).toLocaleString("en-US")}`
+      : "";
+  const target = CATEGORY_LABELS[rule.category] || "obligation";
+  if (rule.category === "security_notice" && lead === 0) {
+    return `Flag any active contract with a mandatory ${target} for ${roles}.`;
+  }
+  if (lead === 0) return `Alert ${roles} on the recorded ${target}${value}.`;
+  return `Alert ${roles} ${lead} days before any ${target}${value}.`;
+}
+
+export function leadDaysForCategory(rules, category, fallback = 30) {
+  const rule = (rules || DEFAULT_STANDING_RULES).find((item) => item.enabled && item.category === category);
+  return rule ? rule.leadDays : fallback;
+}
+
+export function renewalOptOutWindow(rules) {
+  if (!Array.isArray(rules)) return { enabled: true, leadDays: 30, rule: null };
+  const rule = rules.find((item) => item.enabled && item.category === "renewal") || null;
+  if (!rule) return { enabled: false, leadDays: 0, rule: null };
+  return { enabled: true, leadDays: rule.leadDays, rule };
+}
+
+export function validateStandingRule(raw) {
+  if (!raw || typeof raw !== "object") fail("Provide a standing alert rule.");
+  const name = cleanStr(raw.name, 120);
+  if (!name) fail("Standing rule name is required.");
+  const category = cleanStr(raw.category, 40);
+  if (!STANDING_RULE_CATEGORIES.includes(category)) fail("Choose a standing rule category.");
+  const leadDays = Number(raw.leadDays);
+  if (!Number.isInteger(leadDays) || leadDays < 0 || leadDays > 365) {
+    fail("Lead days must be a whole number from 0 to 365.");
+  }
+  const minValueUsd = raw.minValueUsd == null || raw.minValueUsd === "" ? 0 : Number(raw.minValueUsd);
+  if (!Number.isFinite(minValueUsd) || minValueUsd < 0) fail("Minimum contract value must be zero or more.");
+  const notifyRoles = [...new Set((Array.isArray(raw.notifyRoles) ? raw.notifyRoles : []).map((role) => cleanStr(role, 40)))];
+  if (!notifyRoles.length) fail("Choose at least one notify role.");
+  if (notifyRoles.some((role) => !NOTIFY_ROLE_IDS.has(role))) fail("Choose notify roles from the workspace list.");
+  const assignedOwner = cleanStr(raw.assignedOwner, 80) || roleLabel(notifyRoles[0]);
+  const enabled = raw.enabled !== false;
+  const draft = {
+    id: slugId(raw.id || name),
+    name,
+    category,
+    minValueUsd: Math.round(minValueUsd * 100) / 100,
+    leadDays,
+    notifyRoles,
+    assignedOwner,
+    enabled,
+  };
+  const description = cleanStr(raw.description, 400) || describeStandingRule(draft);
+  return { ...draft, description };
+}
+
+export function readStandingRules(saved) {
+  if (saved == null) return cloneRules(DEFAULT_STANDING_RULES);
+  if (!Array.isArray(saved)) fail("Standing rules must be a list.");
+  return saved.map((rule) => validateStandingRule(rule));
+}
+
+export function parseStandingRuleEnglish(text, existing = {}) {
+  const raw = cleanStr(text, 400);
+  if (!raw) fail("Write the standing rule in plain English.");
+  const lower = raw.toLowerCase();
+  let category = existing.category || null;
+  if (/\b(auto-?renew|opt-?out|non-renewal|renewal)\b/.test(lower)) category = "renewal";
+  else if (/\b(security incident|data breach|breach notification|incident notice)\b/.test(lower)) {
+    category = "security_notice";
+  } else if (/\b(soc\s*2|iso\s*27001|compliance|audit|certificate of insurance)\b/.test(lower)) {
+    category = "compliance";
+  } else if (/\b(payment|invoice)\b/.test(lower)) category = "payment";
+  else if (/\b(terminat|data return|destroy|exit obligation)\b/.test(lower)) category = "termination_exit";
+  if (!STANDING_RULE_CATEGORIES.includes(category)) {
+    fail("Name the obligation this rule watches, such as auto-renewal opt-out, security notice, or compliance.");
+  }
+  const daysMatch = lower.match(/\b(\d{1,3})\s*days?\b/);
+  const leadDays = daysMatch ? Number(daysMatch[1]) : category === "security_notice" ? 0 : Number(existing.leadDays) || 30;
+  const money =
+    raw.match(/\$\s*([\d,]+(?:\.\d{1,2})?)/) ||
+    lower.match(/(?:>=|at or above|at least|minimum(?: value)?(?: of)?)\s*\$?\s*([\d,]+(?:\.\d{1,2})?)/);
+  const minValueUsd = money ? Number(money[1].replace(/,/g, "")) : Number(existing.minValueUsd) || 0;
+  const notifyRoles = [];
+  if (/\blegal\b/.test(lower)) notifyRoles.push("legal_owner");
+  if (/\b(bu owner|business[- ]unit owner|business unit)\b/.test(lower)) notifyRoles.push("bu_owner");
+  if (/\bvendor owner\b/.test(lower)) notifyRoles.push("vendor_owner");
+  if (/\bvendor management\b/.test(lower)) notifyRoles.push("vendor_mgmt");
+  if (/\binfosec\b/.test(lower)) notifyRoles.push("infosec_lead");
+  if (/\bprivacy\b/.test(lower)) notifyRoles.push("privacy_lead");
+  if (/\bobligation owner\b/.test(lower)) notifyRoles.push("obligation_owner");
+  if (!notifyRoles.length) {
+    if (existing.notifyRoles?.length) notifyRoles.push(...existing.notifyRoles);
+    else if (category === "renewal") notifyRoles.push("legal_owner", "vendor_owner");
+    else if (category === "security_notice") notifyRoles.push("infosec_lead", "privacy_lead");
+    else if (category === "compliance") notifyRoles.push("vendor_mgmt");
+    else notifyRoles.push("legal_owner");
+  }
+  const name = cleanStr(existing.name, 120) || raw.replace(/\.$/, "").slice(0, 80);
+  return validateStandingRule({
+    ...existing,
+    name,
+    description: raw,
+    category,
+    leadDays,
+    minValueUsd,
+    notifyRoles,
+    enabled: existing.enabled !== false,
+  });
+}
+
+export function applyStandingLeadDays(obligations = [], rules = DEFAULT_STANDING_RULES) {
+  return obligations.map((item) => {
+    if (!item?.dueDate || ["security_notice", "termination_exit"].includes(item.category)) return item;
+    const fallback = item.category === "payment" ? 7 : 30;
+    const lead = leadDaysForCategory(rules, item.category, fallback);
+    const due = calendarDate(item.dueDate);
+    return { ...item, alertAt: addDaysUtc(due, -lead)?.toISOString() ?? item.alertAt ?? null };
+  });
+}
+
+function reminderLeadDays(options, category, fallback) {
+  if (Number.isInteger(options.leadDays) && options.leadDays >= 0) return options.leadDays;
+  if (options.standingRules) return leadDaysForCategory(options.standingRules, category, fallback);
+  return fallback;
 }
 
 function findCitation(doc, re) {
@@ -81,13 +270,16 @@ function datePayment(item, date) {
   };
 }
 
-export function extractObligations(doc, { now = new Date() } = {}) {
+export function extractObligations(doc, { now = new Date(), standingRules, leadDays } = {}) {
   const nowDate = now instanceof Date ? now : new Date(now);
   const metrics = extractDealMetrics(doc);
   const rows = termStatements(doc);
   const { effectiveDate, termMonths } = contractDates(rows, doc.dealVariables);
   const renewalDate = addMonthsUtc(effectiveDate, termMonths);
   const items = [];
+  const options = { standingRules, leadDays };
+  const renewalLead = reminderLeadDays(options, "renewal", 30);
+  const complianceLead = reminderLeadDays(options, "compliance", 30);
 
   // The reminder lead is a workspace policy. The notice period, agreement
   // start and term must be evidenced, never supplied by that policy or "now".
@@ -113,7 +305,7 @@ export function extractObligations(doc, { now = new Date() } = {}) {
       effectiveDate: isoDate(effectiveDate),
       renewalDate: autoRenew ? isoDate(renewalDate) : null,
       dueDate: isoDate(deadline),
-      alertAt: addDaysUtc(deadline, -30)?.toISOString() ?? null,
+      alertAt: addDaysUtc(deadline, -renewalLead)?.toISOString() ?? null,
       noticeDays,
       contractValueUsd: metrics.contractValueUsd,
       owner: doc.owner || doc.lifecycle?.owner || "Legal Operations",
@@ -202,7 +394,7 @@ export function extractObligations(doc, { now = new Date() } = {}) {
       autoRenew: false,
       summary: `Ongoing compliance/audit obligation: "${auditCit.quote.trim()}"`,
       dueDate: isoDate(annualCheck),
-      alertAt: addDaysUtc(annualCheck, -30)?.toISOString() ?? null,
+      alertAt: addDaysUtc(annualCheck, -complianceLead)?.toISOString() ?? null,
       contractValueUsd: metrics.contractValueUsd,
       owner: "Vendor Management",
       status: "open",
@@ -312,6 +504,7 @@ export function evaluateStandingAlerts(
           daysUntilDue,
           contractValueUsd: amount,
           notifyRoles: rule.notifyRoles || [],
+          assignedOwner: rule.assignedOwner || null,
           urgency: daysUntilDue !== null && daysUntilDue <= 7 ? "critical" : "warning",
           message:
             obl.category === "renewal"

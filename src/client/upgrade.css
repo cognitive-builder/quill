@@ -1466,6 +1466,48 @@ dialog.wide .modalTitle h2 {
   margin: 0;
 }
 
+.standingRuleEditor {
+  display: grid;
+  gap: 10px;
+  padding-top: 4px;
+  border-top: 1px solid var(--line);
+}
+.standingRuleEditor label {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  font-size: 12px;
+  color: var(--muted);
+}
+.standingRuleEditor textarea,
+.standingRuleEditor input,
+.standingRuleEditor select {
+  width: 100%;
+}
+.standingRuleRoles {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin: 0;
+  padding: 0;
+  border: 0;
+}
+.standingRuleRoles legend {
+  width: 100%;
+  margin-bottom: 4px;
+  font-size: 12px;
+  color: var(--muted);
+}
+.standingRuleActions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  align-items: center;
+}
+.clmFeedRow[data-standing-rule] {
+  align-items: flex-start;
+}
+
 /* Segmented Pill Tab Rail matching Quill's native .choice aesthetic */
 .clmTabs {
   display: flex;
@@ -1828,6 +1870,17 @@ dialog.wide .modalTitle h2 {
   }
   .clmFeedRow[data-obligation-id] > button {
     flex: 1;
+  }
+  .clmFeedRow[data-standing-rule] {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr);
+  }
+  .clmFeedRow[data-standing-rule] > button,
+  .standingRuleActions button,
+  .standingRuleEditor textarea,
+  .standingRuleEditor input,
+  .standingRuleEditor select {
+    min-height: 44px;
   }
 }
 

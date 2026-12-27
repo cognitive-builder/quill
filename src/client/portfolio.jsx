@@ -108,18 +108,33 @@ function MorningBrief({ urgent }) {
   );
 }
 
-const HORIZON_QUEUES = [
-  ["closeDates", "Nearing Est. Deal Close Date", "No recorded close dates in the next 14 days."],
-  ["overdueApprovals", "Overdue approvals past recorded SLA", "No approvals are past a recorded SLA."],
-  ["stalledExternal", "External drafts stalled > 5 days", "No external drafts have a recorded stall longer than 5 days."],
-  ["returnedRounds", "Returned rounds with untracked changes", "No newly returned rounds have unresolved untracked changes."],
-  ["renewalOptOuts", "Upcoming renewal opt-out cutoffs in 30 days", "No recorded opt-out cutoffs in the next 30 days."],
-];
+function horizonQueues(horizon) {
+  const days = Number.isInteger(horizon?.renewalOptOutDays) ? horizon.renewalOptOutDays : 30;
+  const active = horizon?.renewalRuleActive !== false;
+  const renewalLabel = !active
+    ? "Upcoming renewal opt-out cutoffs"
+    : days === 0
+      ? "Upcoming renewal opt-out cutoffs due today"
+      : `Upcoming renewal opt-out cutoffs in ${days} days`;
+  const renewalEmpty = !active
+    ? "No active renewal standing rule is watching opt-out cutoffs."
+    : days === 0
+      ? "No recorded opt-out cutoffs are due today."
+      : `No recorded opt-out cutoffs in the next ${days} days.`;
+  return [
+    ["closeDates", "Nearing Est. Deal Close Date", "No recorded close dates in the next 14 days."],
+    ["overdueApprovals", "Overdue approvals past recorded SLA", "No approvals are past a recorded SLA."],
+    ["stalledExternal", "External drafts stalled > 5 days", "No external drafts have a recorded stall longer than 5 days."],
+    ["returnedRounds", "Returned rounds with untracked changes", "No newly returned rounds have unresolved untracked changes."],
+    ["renewalOptOuts", renewalLabel, renewalEmpty],
+  ];
+}
 
 function MorningQueues({ horizon }) {
   const queues = horizon.queues || {};
   const coverage = horizon.coverage || {};
   const today = horizon.briefDateLabel || "Brief date not recorded";
+  const HORIZON_QUEUES = horizonQueues(horizon);
   return (
     <div className="pfHorizon">
       <div className="clmCardHead">

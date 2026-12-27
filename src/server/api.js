@@ -9,12 +9,15 @@ import { scoreDocumentRisk } from "../domain/risk.js";
 import { managesMatter, mayDecide } from "../domain/assignments.js";
 import { starterMsa } from "../domain/playbook.js";
 import {
+  applyStandingLeadDays,
   buildMonthlyCommitments,
-  DEFAULT_STANDING_RULES,
   evaluateStandingAlerts,
+  readStandingRules,
   reconcileObligations,
   scheduleRenewalWatch,
+  STANDING_NOTIFY_ROLES,
   updateObligationStatus,
+  validateStandingRule,
 } from "../domain/obligations.js";
 import { computeLegalOpsRoi } from "../domain/analytics.js";
 import { computeUsageDashboard } from "../domain/usage.js";
@@ -287,6 +290,7 @@ export async function handleV1Api({
   getWorkflowSessions,
   getMemory,
   getObligations,
+  getStandingRules = () => readStandingRules(null),
   getProvenance,
   getWebhooks,
   getWebhookDeliveries,
@@ -418,7 +422,8 @@ export async function handleV1Api({
     if (docId && store.protectedMode) check(store.has(docId), "Document not found", 404);
     const all = getObligations();
     const filtered = docId ? all.filter((o) => o.docId === docId) : all;
-    const alerts = evaluateStandingAlerts(filtered, DEFAULT_STANDING_RULES);
+    const standingRules = getStandingRules();
+    const alerts = evaluateStandingAlerts(filtered, standingRules);
     const commitments = buildMonthlyCommitments(filtered);
     return json({
       apiVersion: "v1",
@@ -426,24 +431,76 @@ export async function handleV1Api({
       ...(contextId && { canExtract: store.has(contextId) && managesMatter(actor, store.load(contextId).ownerUsername) }),
       ...(docId && store.protectedMode && actor.role === "owner" && { accounts: assignableAccounts(store, docId) }),
       alerts,
-      standingRules: DEFAULT_STANDING_RULES,
+      standingRules,
+      notifyRoles: STANDING_NOTIFY_ROLES,
+      canEditStandingRules: !store.protectedMode || actor?.role === "owner",
       monthlyCommitments: commitments,
     });
   }
 
   // POST /api/v1/obligations (extract, update status, fire due timers)
   if (post && route === "/api/v1/obligations") {
+    if (body.type === "save_rule" || body.type === "delete_rule") {
+      store.require(req, true);
+      const current = getStandingRules();
+      let standingRules;
+      if (body.type === "delete_rule") {
+        check(typeof body.ruleId === "string" && body.ruleId, "Choose a standing rule to remove.");
+        check(current.some((rule) => rule.id === body.ruleId), "Standing rule not found.", 404);
+        standingRules = current.filter((rule) => rule.id !== body.ruleId);
+      } else {
+        const rule = validateStandingRule(body.rule || body);
+        const idx = current.findIndex((item) => item.id === rule.id);
+        standingRules = idx >= 0 ? current.map((item, i) => (i === idx ? rule : item)) : [...current, rule];
+      }
+      store.writeCollection("standing-rules", standingRules);
+      const obligations = applyStandingLeadDays(getObligations(), standingRules);
+      store.writeCollection("obligations", obligations);
+      const watches = [];
+      const byDoc = new Map();
+      for (const item of obligations) {
+        if (!byDoc.has(item.docId)) byDoc.set(item.docId, []);
+        byDoc.get(item.docId).push(item);
+      }
+      for (const [docId, items] of byDoc) {
+        if (!store.has(docId)) continue;
+        watches.push(await scheduleRenewalWatch(workflowRuntime, store.load(docId), items));
+      }
+      recordProvenance({
+        docId: null,
+        eventType: body.type === "delete_rule" ? "standing_rules.deleted" : "standing_rules.saved",
+        actor: actor.username || actor.name || "Owner",
+        outputSummary:
+          body.type === "delete_rule"
+            ? `Removed standing alert rule ${body.ruleId}.`
+            : `Saved standing alert rule ${(body.rule || body).name || (body.rule || body).id}.`,
+      });
+      return json({
+        apiVersion: "v1",
+        standingRules,
+        alerts: evaluateStandingAlerts(obligations, standingRules),
+        monthlyCommitments: buildMonthlyCommitments(obligations),
+        watches: watches.filter(Boolean),
+      });
+    }
+
     store.authorize(store.require(req), "round");
     let obligations = getObligations();
+    const standingRules = getStandingRules();
 
     if (body.type === "extract" || !body.type) {
       const targetDocId = body.docId || url.searchParams.get("id") || "sample";
       check(store.has(targetDocId), "Document not found", 404);
       const doc = store.load(targetDocId);
       check(managesMatter(actor, doc.ownerUsername), "Only the matter or workspace owner can extract obligations.", 403);
-      const { extracted, obligations: merged } = reconcileObligations(doc, obligations);
-      store.writeCollection("obligations", merged);
-      const watch = await scheduleRenewalWatch(workflowRuntime, doc, extracted);
+      const { extracted, obligations: merged } = reconcileObligations(doc, obligations, { standingRules });
+      const scheduled = applyStandingLeadDays(merged, standingRules);
+      store.writeCollection("obligations", scheduled);
+      const watch = await scheduleRenewalWatch(
+        workflowRuntime,
+        doc,
+        scheduled.filter((item) => item.docId === doc.id),
+      );
       recordProvenance({
         docId: doc.id,
         eventType: "obligations.extracted",
@@ -453,10 +510,11 @@ export async function handleV1Api({
       });
       return json({
         apiVersion: "v1",
-        extracted,
+        extracted: scheduled.filter((item) => item.docId === doc.id),
         watch,
-        alerts: evaluateStandingAlerts(merged, DEFAULT_STANDING_RULES),
-        monthlyCommitments: buildMonthlyCommitments(merged),
+        alerts: evaluateStandingAlerts(scheduled, standingRules),
+        standingRules,
+        monthlyCommitments: buildMonthlyCommitments(scheduled),
       });
     }
 
@@ -477,9 +535,10 @@ export async function handleV1Api({
       });
       const { docId } = obligations.find((o) => o.id === body.obligationId);
       const doc = store.load(docId);
-      store.writeCollection("obligations", obligations);
-      await scheduleRenewalWatch(workflowRuntime, doc, obligations.filter((o) => o.docId === docId));
-      return json({ apiVersion: "v1", obligations });
+      const scheduled = applyStandingLeadDays(obligations, standingRules);
+      store.writeCollection("obligations", scheduled);
+      await scheduleRenewalWatch(workflowRuntime, doc, scheduled.filter((o) => o.docId === docId));
+      return json({ apiVersion: "v1", obligations: scheduled });
     }
 
     if (body.type === "fire_timers") {
