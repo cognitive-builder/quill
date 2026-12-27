@@ -6,13 +6,18 @@ import path from "node:path";
 import { createServer } from "node:http";
 import { once } from "node:events";
 import {
+  applyStandingLeadDays,
   buildMonthlyCommitments,
   DEFAULT_STANDING_RULES,
+  describeStandingRule,
   evaluateStandingAlerts,
   extractObligations,
+  parseStandingRuleEnglish,
+  readStandingRules,
   reconcileObligations,
   scheduleRenewalWatch,
   updateObligationStatus,
+  validateStandingRule,
 } from "../src/domain/obligations.js";
 import { createHandler } from "../src/server/server.js";
 import { createWorkflowRuntime } from "../src/server/workflow-runtime.js";
@@ -270,4 +275,113 @@ test("HTTP: invoice receipt starts the 15-day clock and survives re-extraction, 
   const done = await post(extract);
   assert.equal(done.extracted.find((o) => o.id === payment.id).status, "completed");
   assert.ok(!done.watch.scheduledTimers.some((s) => s.obligationId === payment.id));
+});
+
+test("owners can author standing rules in plain English and evaluation stays deterministic", () => {
+  const parsed = parseStandingRuleEnglish(
+    "Alert legal owner and vendor owner 60 days before auto-renewal opt-out deadline on contracts at or above $50,000",
+  );
+  assert.equal(parsed.category, "renewal");
+  assert.equal(parsed.leadDays, 60);
+  assert.equal(parsed.minValueUsd, 50_000);
+  assert.deepEqual(parsed.notifyRoles, ["legal_owner", "vendor_owner"]);
+  assert.match(describeStandingRule(parsed), /60 days before any auto-renewal opt-out deadline/);
+
+  const saved = validateStandingRule({
+    ...parsed,
+    id: "rule-sixty-day-optout",
+    name: "Sixty-day opt-out watch",
+    assignedOwner: "Legal Operations",
+    enabled: true,
+  });
+  const rules = readStandingRules([saved]);
+  const obs = extractObligations(activeMsa, {
+    now: new Date("2026-01-20T00:00:00Z"),
+    standingRules: rules,
+  });
+  const renewal = obs.find((item) => item.category === "renewal");
+  assert.equal(renewal.dueDate, "2026-11-16");
+  assert.equal(renewal.alertAt, "2026-09-17T00:00:00.000Z");
+
+  const outsideDefault = evaluateStandingAlerts(obs, DEFAULT_STANDING_RULES, {
+    now: new Date("2026-09-20T00:00:00Z"),
+  });
+  assert.ok(!outsideDefault.some((alert) => alert.category === "renewal"));
+  const insideSaved = evaluateStandingAlerts(obs, rules, { now: new Date("2026-09-20T00:00:00Z") });
+  assert.ok(insideSaved.some((alert) => alert.ruleId === "rule-sixty-day-optout" && alert.assignedOwner === "Legal Operations"));
+
+  const paused = evaluateStandingAlerts(obs, [{ ...saved, enabled: false }], {
+    now: new Date("2026-09-20T00:00:00Z"),
+  });
+  assert.deepEqual(paused, []);
+  assert.equal(applyStandingLeadDays(obs, rules).find((item) => item.category === "renewal").alertAt, renewal.alertAt);
+});
+
+test("HTTP: saved standing rules persist, drive alerts, and stay owner-authored", async (t) => {
+  const folder = fs.mkdtempSync(path.join(os.tmpdir(), "quill-standing-"));
+  const handler = createHandler({ folder });
+  const server = createServer(handler).listen(0, "127.0.0.1");
+  await once(server, "listening");
+  t.after(() => {
+    server.close();
+    handler.dispose();
+    fs.rmSync(folder, { recursive: true, force: true });
+  });
+  const origin = `http://127.0.0.1:${server.address().port}`;
+  const getJson = async (path) => {
+    const res = await fetch(`${origin}${path}`);
+    const result = await res.json();
+    assert.equal(res.status, 200, result.error);
+    return result;
+  };
+  const post = async (body, status = 200) => {
+    const res = await fetch(`${origin}/api/v1/obligations`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify(body),
+    });
+    const result = await res.json();
+    assert.equal(res.status, status, result.error);
+    return result;
+  };
+
+  const initial = await getJson("/api/v1/obligations");
+  assert.equal(initial.standingRules.length, 3);
+  assert.equal(initial.canEditStandingRules, true);
+  assert.equal(initial.standingRules[0].leadDays, 30);
+
+  const saved = await post({
+    type: "save_rule",
+    rule: {
+      id: "rule-auto-renew-optout",
+      name: "Sixty-day opt-out watch",
+      description: "Alert legal owner and vendor owner 60 days before auto-renewal opt-out deadline on contracts at or above $50,000",
+      category: "renewal",
+      leadDays: 60,
+      minValueUsd: 50_000,
+      notifyRoles: ["legal_owner", "vendor_owner"],
+      assignedOwner: "Legal Operations",
+      enabled: true,
+    },
+  });
+  assert.equal(saved.standingRules.find((rule) => rule.id === "rule-auto-renew-optout").leadDays, 60);
+
+  const listed = await getJson("/api/v1/obligations");
+  assert.equal(listed.standingRules.find((rule) => rule.id === "rule-auto-renew-optout").assignedOwner, "Legal Operations");
+  const horizon = await getJson("/api/portfolio");
+  assert.equal(horizon.horizon.renewalOptOutDays, 60);
+  assert.equal(horizon.horizon.renewalRuleActive, true);
+
+  await post({ type: "save_rule", rule: { name: "" } }, 400);
+  const paused = await post({
+    type: "save_rule",
+    rule: {
+      ...listed.standingRules.find((rule) => rule.id === "rule-auto-renew-optout"),
+      enabled: false,
+    },
+  });
+  assert.equal(paused.standingRules.find((rule) => rule.id === "rule-auto-renew-optout").enabled, false);
+  const pausedHorizon = await getJson("/api/portfolio");
+  assert.equal(pausedHorizon.horizon.renewalRuleActive, false);
+  assert.deepEqual(pausedHorizon.horizon.queues.renewalOptOuts, []);
 });

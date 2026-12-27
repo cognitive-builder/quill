@@ -247,8 +247,34 @@ test("Horizon queues use only recorded close dates, overdue SLAs, stall clocks, 
   assert.match(brief.queues.returnedRounds[0].summary, /2026-05-03/);
   assert.deepEqual(brief.queues.renewalOptOuts.map((row) => row.docId), ["active-renewal"]);
   assert.equal(brief.queues.renewalOptOuts[0].dueDate, "2026-05-20");
+  assert.equal(brief.renewalOptOutDays, 30);
   assert.equal(brief.coverage.renewalDateMissing, 1);
   assert.doesNotMatch(JSON.stringify(brief.queues), /market standard|off standard in \d+%/i);
+});
+
+test("Horizon opt-out window reads the saved renewal standing rule and recorded dates only", () => {
+  const docs = [{ id: "active-renewal", title: "Active renewal", lifecycle: { state: "active" } }];
+  const obligations = [{
+    id: "obl-active-renewal-renewal", docId: "active-renewal", category: "renewal",
+    status: "open", autoRenew: true, dueDate: "2026-06-18", renewalDate: "2026-08-17",
+  }];
+  const defaultBrief = buildHorizonBrief(docs, { now, obligations });
+  assert.equal(defaultBrief.queues.renewalOptOuts.length, 0);
+  const widened = buildHorizonBrief(docs, {
+    now,
+    obligations,
+    standingRules: [{ id: "rule-auto-renew-optout", category: "renewal", enabled: true, leadDays: 60 }],
+  });
+  assert.equal(widened.renewalOptOutDays, 60);
+  assert.deepEqual(widened.queues.renewalOptOuts.map((row) => row.docId), ["active-renewal"]);
+  assert.equal(widened.queues.renewalOptOuts[0].dueDate, "2026-06-18");
+  const paused = buildHorizonBrief(docs, {
+    now,
+    obligations,
+    standingRules: [{ id: "rule-auto-renew-optout", category: "renewal", enabled: false, leadDays: 60 }],
+  });
+  assert.equal(paused.renewalRuleActive, false);
+  assert.deepEqual(paused.queues.renewalOptOuts, []);
 });
 
 test("Horizon brief date and day counts use one America/New_York calendar day", () => {

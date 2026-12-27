@@ -5,6 +5,7 @@ import { taskRoute } from "./navigation.js";
 import Assignment from "./assignment.jsx";
 import { accountLabel } from "./insights-data.js";
 import { mayDecide } from "../domain/assignments.js";
+import StandingRulesPanel from "./standing-rules.jsx";
 
 const CLAUSE_LABELS = {
   liability: "Liability",
@@ -296,6 +297,42 @@ function OperationsPanel({ tab }) {
     }
   }
 
+  async function saveStandingRule(rule) {
+    setBusy(true);
+    try {
+      await response("/api/v1/obligations", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ type: "save_rule", rule }),
+      });
+      refresh();
+      toast(`Saved standing rule "${rule.name}"`);
+    } catch (err) {
+      toast(err.message);
+      throw err;
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  async function deleteStandingRule(ruleId) {
+    setBusy(true);
+    try {
+      await response("/api/v1/obligations", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ type: "delete_rule", ruleId }),
+      });
+      refresh();
+      toast("Standing rule removed");
+    } catch (err) {
+      toast(err.message);
+      throw err;
+    } finally {
+      setBusy(false);
+    }
+  }
+
   async function registerWebhook(e) {
     e.preventDefault();
     if (role !== "owner" || !whUrl.trim()) return;
@@ -358,6 +395,17 @@ function OperationsPanel({ tab }) {
                   : <>Only the matter or workspace owner can extract obligations for <strong>{doc.title}</strong>.</>}
               </p>
             </div>}
+
+            {!matter && !renewals && (
+              <StandingRulesPanel
+                rules={data.standingRules || []}
+                notifyRoles={data.notifyRoles}
+                canEdit={Boolean(data.canEditStandingRules) || (!protectedMode && role === "owner")}
+                busy={busy}
+                onSave={saveStandingRule}
+                onDelete={deleteStandingRule}
+              />
+            )}
 
             {!matter && !renewals && data.alerts?.length > 0 && (
               <div className="clmCard">

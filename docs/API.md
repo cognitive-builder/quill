@@ -41,7 +41,8 @@ Protected workspaces require a session cookie. See [ACCESS.md](ACCESS.md).
 | POST | `/api/v1/qa` | Ask a cited question |
 | GET | `/api/v1/contracts/:id/lifecycle` | Read lifecycle state, Currently with, and the activation gate |
 | POST | `/api/v1/contracts/:id/lifecycle` | Move a matter through the recorded lifecycle guards |
-| GET | `/api/v1/obligations` | Read post-signature obligations |
+| GET | `/api/v1/obligations` | Read post-signature obligations and saved standing alert rules |
+| POST | `/api/v1/obligations` | Extract obligations, update a tracked duty, or save owner-authored standing alert rules |
 | GET | `/api/v1/provenance` | Read the hash-chained provenance ledger |
 | GET/POST | `/api/v1/webhooks` | List or register signed lifecycle webhooks |
 
@@ -86,6 +87,17 @@ curl -s -X POST http://127.0.0.1:4180/api/v1/contracts/sample/lifecycle \
 ```
 
 Transitions use the same guards as the desk, including approval completion and the Activate Contract confirmation. Only the matter owner or a workspace owner can write lifecycle changes.
+
+### Obligations and standing alerts
+
+```sh
+curl -s http://127.0.0.1:4180/api/v1/obligations
+curl -s -X POST http://127.0.0.1:4180/api/v1/obligations \
+  -H 'Content-Type: application/json' \
+  -d '{"type":"save_rule","rule":{"name":"Sixty-day opt-out watch","description":"Alert legal owner and vendor owner 60 days before auto-renewal opt-out deadline","category":"renewal","leadDays":60,"minValueUsd":50000,"notifyRoles":["legal_owner","vendor_owner"],"assignedOwner":"Legal Operations","enabled":true}}'
+```
+
+`GET /api/v1/obligations` returns tracked duties, triggered alerts, and the workspace standing rules. Owners can save or remove a rule with `type` `save_rule` or `delete_rule`. Evaluation uses recorded obligation dates and stays deterministic with `QUILL_AI_KEY` unset. Horizon’s renewal opt-out queue reads the enabled renewal rule’s lead days.
 
 ## MCP server
 

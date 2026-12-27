@@ -6,7 +6,7 @@ import { starterMsa } from "./playbook.js";
 import { buildApproverBoard } from "./approvals.js";
 import { matchVendorForDoc } from "./vendors.js";
 import { automaticRenewalQuery, calendarDate, renewalTerms, termStatements } from "./terms.js";
-import { extractObligations } from "./obligations.js";
+import { extractObligations, renewalOptOutWindow } from "./obligations.js";
 import { compareHiddenChanges, rankBrief } from "./priorities.js";
 import { escalateEarlyLabel, isEscalateEarly as policyEscalateEarly, readWorkspacePolicy } from "./workspace-policy.js";
 import { resolveEffectivePolicy } from "./vendors.js";
@@ -301,10 +301,11 @@ function renewalRows(docs, obligations, now) {
   return docs.flatMap((doc) => extractObligations(doc, { now }));
 }
 
-export function buildHorizonBrief(docs = [], { now = new Date(), obligations } = {}) {
+export function buildHorizonBrief(docs = [], { now = new Date(), obligations, standingRules } = {}) {
   const nowDate = now instanceof Date ? now : new Date(now);
   const nowMs = nowDate.getTime();
   const briefDate = briefCalendarDay(nowDate);
+  const renewalWindow = renewalOptOutWindow(standingRules);
   const groups = new Map();
   const urgentIds = new Set();
   const reviewDocs = [];
@@ -495,7 +496,7 @@ export function buildHorizonBrief(docs = [], { now = new Date(), obligations } =
       continue;
     }
     const daysUntilDue = calendarDaysUntil(dueDate, nowDate);
-    if (daysUntilDue == null || daysUntilDue > RENEWAL_OPT_OUT_DAYS) continue;
+    if (!renewalWindow.enabled || daysUntilDue == null || daysUntilDue > renewalWindow.leadDays) continue;
     renewalOptOuts.push(queueItem(doc, {
       obligationId: item.id,
       dueDate,
@@ -528,6 +529,8 @@ export function buildHorizonBrief(docs = [], { now = new Date(), obligations } =
     briefTimeZone: BRIEF_TIME_ZONE,
     queues,
     queueCount,
+    renewalOptOutDays: renewalWindow.leadDays,
+    renewalRuleActive: renewalWindow.enabled,
     coverage: { closeDateMissing, stallDurationMissing, renewalDateMissing },
     headline: urgent.length
       ? `${urgent.length} urgent ${urgent.length === 1 ? "issue" : "issues"} across ${urgentIds.size} ${
