@@ -99,6 +99,7 @@ export function validateVendorProfile(raw) {
     infoSec: {
       status: infoSecStatus,
       soc2Expiry: cleanStr(rawInfo.soc2Expiry, 32) || null,
+      isoExpiry: cleanStr(rawInfo.isoExpiry, 32) || null,
       dataCategories: Array.isArray(rawInfo.dataCategories)
         ? rawInfo.dataCategories.map((d) => cleanStr(d, 60)).filter(Boolean).slice(0, 16)
         : [],
@@ -190,6 +191,7 @@ export function seedVendors() {
       infoSec: {
         status: "approved_with_conditions",
         soc2Expiry: "2027-03-31",
+        isoExpiry: "2027-01-31",
         dataCategories: ["pii", "assessment_records"],
         subProcessors: ["Northstar Cloud Services"],
         dpaRequired: true,
@@ -210,6 +212,7 @@ export function seedVendors() {
       infoSec: {
         status: "approved",
         soc2Expiry: "2027-09-30",
+        isoExpiry: "2027-06-30",
         dataCategories: ["pii", "telemetry", "assessment_records"],
         subProcessors: ["Kestrel Security Labs"],
         dpaRequired: true,
@@ -230,6 +233,7 @@ export function seedVendors() {
       infoSec: {
         status: "approved",
         soc2Expiry: "2027-01-15",
+        isoExpiry: "2026-12-15",
         dataCategories: ["employee_pii"],
         subProcessors: [],
         dpaRequired: true,
@@ -250,6 +254,7 @@ export function seedVendors() {
       infoSec: {
         status: "approved",
         soc2Expiry: "2027-06-30",
+        isoExpiry: null,
         dataCategories: ["public_content"],
         subProcessors: [],
         dpaRequired: false,
@@ -270,6 +275,7 @@ export function seedVendors() {
       infoSec: {
         status: "in_review",
         soc2Expiry: "2026-11-30",
+        isoExpiry: "2026-10-31",
         dataCategories: ["security_logs", "infrastructure_metadata"],
         subProcessors: [],
         dpaRequired: false,

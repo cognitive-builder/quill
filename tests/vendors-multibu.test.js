@@ -15,6 +15,8 @@ import {
   validateVendorProfile,
 } from "../src/domain/vendors.js";
 import { createHandler } from "../src/server/server.js";
+import { buildVendorMatterRecord } from "../src/domain/vendor-record.js";
+import { sample } from "../src/domain/review.js";
 
 test("synthetic Meridian Global seed dataset and Global -> BU policy inheritance work deterministically", () => {
   const bus = seedBusinessUnits();
@@ -38,6 +40,32 @@ test("synthetic Meridian Global seed dataset and Global -> BU policy inheritance
 
   assert.throws(() => validateBusinessUnit({ code: "AP" }), /name is required/);
   assert.throws(() => validateVendorProfile({}), /legal name is required/);
+  assert.equal(vendors.find((v) => v.id === "vnd-northstar-cloud").infoSec.isoExpiry, "2027-06-30");
+});
+
+test("vendor matter record cites contract terms and keeps inferred vendors unconfirmed", () => {
+  const doc = sample();
+  const vendors = seedVendors();
+  const inferred = matchVendorForDoc(doc, vendors);
+  const record = buildVendorMatterRecord(doc, { vendor: inferred, vendorSource: "inferred" });
+  assert.equal(record.vendorSource, "inferred");
+  assert.equal(record.vendorConfirmed, false);
+  assert.equal(record.contract.term.status, "cited");
+  assert.match(record.contract.term.citation.quote, /one \(1\) year/);
+  assert.equal(record.contract.autoRenewal.value, "Auto-renewal");
+  assert.equal(record.contract.autoRenewal.status, "cited");
+  assert.equal(record.contract.governingLaw.value, "New York");
+  assert.equal(record.contract.governingLaw.status, "cited");
+  assert.equal(record.contract.liabilityCap.status, "cited");
+  assert.equal(record.contract.value.status, "unconfirmed");
+
+  const recorded = buildVendorMatterRecord(
+    { ...doc, vendorId: inferred.id },
+    { vendor: inferred, vendorSource: "recorded" },
+  );
+  assert.equal(recorded.vendorConfirmed, true);
+  assert.equal(recorded.vendor.isoExpiry, inferred.infoSec.isoExpiry);
+  assert.deepEqual(recorded.vendor.dataCategories, inferred.infoSec.dataCategories);
 });
 
 test("HTTP /api/business-units and /api/vendors serve seeded records and persist updates without colliding with documents", async (t) => {
@@ -70,13 +98,28 @@ test("HTTP /api/business-units and /api/vendors serve seeded records and persist
       category: "Cloud Testing",
       criticality: "high",
       riskScore: 76,
-      infoSec: { status: "in_review", dpaRequired: true, dataCategories: ["assessment_records"] },
+      infoSec: {
+        status: "in_review",
+        dpaRequired: true,
+        dataCategories: ["assessment_records"],
+        subProcessors: ["Northstar Cloud Services"],
+        soc2Expiry: "2027-04-30",
+        isoExpiry: "2027-02-28",
+      },
       annualizedSpendUsd: 900_000,
     }),
   });
   assert.equal(createdRes.status, 200);
   const created = await createdRes.json();
   assert.equal(created.legalName, "Beacon Assessment Cloud, Inc.");
+  assert.equal(created.infoSec.isoExpiry, "2027-02-28");
+  assert.deepEqual(created.infoSec.subProcessors, ["Northstar Cloud Services"]);
+
+  const lifecycle = await (await fetch(base + "lifecycle?id=sample")).json();
+  assert.equal(lifecycle.vendorSource, "inferred");
+  assert.equal(lifecycle.vendorRecord.vendorConfirmed, false);
+  assert.equal(lifecycle.vendorRecord.contract.governingLaw.status, "cited");
+  assert.equal(lifecycle.gate.verifiedMetadata, false);
 
   // Ensure /api/list does NOT mistake col-vendors.json or col-business-units.json for contracts!
   const list = await (await fetch(base + "list")).json();
