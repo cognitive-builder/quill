@@ -35,16 +35,23 @@ function inferDocType(title = "") {
   return "sow";
 }
 
-function familyTokens(family) {
-  return `${family?.name || ""} ${family?.counterparty || ""}`
+function distinctiveFamilyTokens(family) {
+  const partyTokens = new Set(
+    String(family?.counterparty || "")
+      .toLowerCase()
+      .split(/[^a-z0-9]+/)
+      .filter(Boolean),
+  );
+  return String(family?.name || "")
     .toLowerCase()
     .split(/[^a-z0-9]+/)
-    .filter((token) => token.length > 3 && !GENERIC_FAMILY_TOKENS.has(token));
+    .filter((token) => token.length > 3 && !GENERIC_FAMILY_TOKENS.has(token) && !partyTokens.has(token));
 }
 
-function familyMatchScore(doc, tokens) {
+function familyMatches(doc, tokens) {
+  if (!tokens.length) return false;
   const hay = `${doc.title || ""} ${doc.matter || ""}`.toLowerCase();
-  return tokens.reduce((score, token) => score + (hay.includes(token) ? 1 : 0), 0);
+  return tokens.every((token) => hay.includes(token));
 }
 
 function parentForType(members, docType) {
@@ -231,13 +238,12 @@ export default function ContractFamilies({
   useEffect(() => {
     if (!active || !docs.length) return;
     const memberIds = new Set(members.map((member) => member.docId));
-    const tokens = familyTokens(active);
+    const tokens = distinctiveFamilyTokens(active);
     const unlinked = docs.filter((item) => !memberIds.has(item.id));
     const ranked = unlinked
-      .map((item) => ({ item, score: familyMatchScore(item, tokens) }))
-      .filter((row) => row.score >= 2)
-      .sort((a, b) => b.score - a.score || a.item.title.localeCompare(b.item.title));
-    const candidate = ranked[0]?.item;
+      .filter((item) => familyMatches(item, tokens))
+      .sort((a, b) => a.title.localeCompare(b.title));
+    const candidate = ranked[0];
     const inferred = candidate ? inferDocType(candidate.title) : "sow";
     const linkType = TYPE_OPTIONS.some(([id]) => id === inferred) ? inferred : "sow";
     setLinkDocId(candidate?.id || "");
