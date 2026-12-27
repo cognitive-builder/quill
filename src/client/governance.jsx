@@ -21,6 +21,7 @@ import { HAPPY_PATH_STATES, STATE_LABELS, currentlyWithLabel } from "../domain/l
 import { LogicConditionBadge, ElapsedBadge, decisionRecordLabel } from "./approval-chain.jsx";
 import { NegotiationTimeline } from "./timeline.jsx";
 import { resolveEffectivePolicy } from "../domain/vendors.js";
+import { VendorMatterRecord } from "./vendor-record.jsx";
 import "./workflow-pages.css";
 
 const tabs = [
@@ -721,7 +722,7 @@ function ActivateContractDialog({ gate, approvalsOpen, busy, blocked, onClose, o
 }
 
 function Lifecycle({ id, data, approvalsOpen, canEdit, busy, run }) {
-  const { navigate, doc } = useDesk();
+  const { navigate, doc, openDoc } = useDesk();
   const units = useResource("/api/business-units");
   const vendors = useResource("/api/vendors");
   const [unit, setUnit] = useState(data.businessUnit?.id || "");
@@ -900,6 +901,14 @@ function Lifecycle({ id, data, approvalsOpen, canEdit, busy, run }) {
           </button>
         </div>
       </div>
+      {data.vendorRecord && (
+        <div className="clmCard">
+          <VendorMatterRecord
+            record={data.vendorRecord}
+            onCite={(citation) => citation?.clauseId && openDoc(id, citation)}
+          />
+        </div>
+      )}
       {doc?.id === id && (
         <div className="clmCard">
           <NegotiationTimeline doc={doc} />
@@ -1073,14 +1082,204 @@ function Runtime() {
   );
 }
 
+const emptyVendorDraft = () => ({
+  id: "",
+  legalName: "",
+  aliases: "",
+  jurisdiction: "Delaware",
+  category: "Software / Services",
+  criticality: "medium",
+  riskScore: 50,
+  vendorOwner: "",
+  annualizedSpendUsd: 0,
+  primaryBusinessUnitIds: [],
+  infoSec: {
+    status: "not_started",
+    soc2Expiry: "",
+    isoExpiry: "",
+    dataCategories: "",
+    subProcessors: "",
+    dpaRequired: false,
+  },
+});
+
+function draftFromVendor(vendor) {
+  return {
+    id: vendor.id || "",
+    legalName: vendor.legalName || "",
+    aliases: (vendor.aliases || []).join(", "),
+    jurisdiction: vendor.jurisdiction || "Delaware",
+    category: vendor.category || "",
+    criticality: vendor.criticality || "medium",
+    riskScore: vendor.riskScore ?? 50,
+    vendorOwner: vendor.vendorOwner || "",
+    annualizedSpendUsd: vendor.annualizedSpendUsd ?? 0,
+    primaryBusinessUnitIds: vendor.primaryBusinessUnitIds || [],
+    infoSec: {
+      status: vendor.infoSec?.status || "not_started",
+      soc2Expiry: vendor.infoSec?.soc2Expiry || "",
+      isoExpiry: vendor.infoSec?.isoExpiry || "",
+      dataCategories: (vendor.infoSec?.dataCategories || []).join(", "),
+      subProcessors: (vendor.infoSec?.subProcessors || []).join(", "),
+      dpaRequired: Boolean(vendor.infoSec?.dpaRequired),
+    },
+  };
+}
+
+function splitList(value) {
+  return String(value || "")
+    .split(",")
+    .map((item) => item.trim())
+    .filter(Boolean);
+}
+
+function VendorEditor({ draft, units, busy, onChange, onCancel, onSave }) {
+  const set = (patch) => onChange({ ...draft, ...patch });
+  const setInfo = (patch) => onChange({ ...draft, infoSec: { ...draft.infoSec, ...patch } });
+  return (
+    <form
+      className="clmCard vendorEditor"
+      onSubmit={(event) => {
+        event.preventDefault();
+        onSave();
+      }}
+    >
+      <div className="clmCardHead">
+        <h2>{draft.id ? "Edit vendor" : "Add vendor"}</h2>
+        <button type="button" className="outline" onClick={onCancel} disabled={busy}>
+          Cancel
+        </button>
+      </div>
+      <div className="govGrid">
+        <label>
+          Legal name
+          <input required value={draft.legalName} onChange={(e) => set({ legalName: e.target.value })} />
+        </label>
+        <label>
+          Aliases
+          <input value={draft.aliases} onChange={(e) => set({ aliases: e.target.value })} placeholder="Comma-separated" />
+        </label>
+        <label>
+          Category
+          <input value={draft.category} onChange={(e) => set({ category: e.target.value })} />
+        </label>
+        <label>
+          Jurisdiction
+          <input value={draft.jurisdiction} onChange={(e) => set({ jurisdiction: e.target.value })} />
+        </label>
+        <label>
+          Criticality
+          <select value={draft.criticality} onChange={(e) => set({ criticality: e.target.value })}>
+            {["low", "medium", "high", "critical"].map((level) => (
+              <option key={level} value={level}>
+                {words(level)}
+              </option>
+            ))}
+          </select>
+        </label>
+        <label>
+          Risk score
+          <input
+            type="number"
+            min="0"
+            max="100"
+            value={draft.riskScore}
+            onChange={(e) => set({ riskScore: Number(e.target.value) })}
+          />
+        </label>
+        <label>
+          Vendor owner
+          <input value={draft.vendorOwner} onChange={(e) => set({ vendorOwner: e.target.value })} />
+        </label>
+        <label>
+          Annual spend (USD)
+          <input
+            type="number"
+            min="0"
+            value={draft.annualizedSpendUsd}
+            onChange={(e) => set({ annualizedSpendUsd: Number(e.target.value) })}
+          />
+        </label>
+        <label>
+          Security review
+          <select value={draft.infoSec.status} onChange={(e) => setInfo({ status: e.target.value })}>
+            {["not_started", "in_review", "approved", "approved_with_conditions", "rejected"].map((status) => (
+              <option key={status} value={status}>
+                {words(status)}
+              </option>
+            ))}
+          </select>
+        </label>
+        <label>
+          SOC 2 expiry
+          <input type="date" value={draft.infoSec.soc2Expiry} onChange={(e) => setInfo({ soc2Expiry: e.target.value })} />
+        </label>
+        <label>
+          ISO expiry
+          <input type="date" value={draft.infoSec.isoExpiry} onChange={(e) => setInfo({ isoExpiry: e.target.value })} />
+        </label>
+        <label>
+          Data categories
+          <input
+            value={draft.infoSec.dataCategories}
+            onChange={(e) => setInfo({ dataCategories: e.target.value })}
+            placeholder="pii, assessment_records"
+          />
+        </label>
+        <label>
+          Sub-processors
+          <input
+            value={draft.infoSec.subProcessors}
+            onChange={(e) => setInfo({ subProcessors: e.target.value })}
+            placeholder="Comma-separated"
+          />
+        </label>
+        <label className="clmCheck">
+          <input
+            type="checkbox"
+            checked={draft.infoSec.dpaRequired}
+            onChange={(e) => setInfo({ dpaRequired: e.target.checked })}
+          />
+          Data processing agreement required
+        </label>
+        <fieldset className="vendorUnits">
+          <legend>Business units</legend>
+          {(units || []).map((unit) => (
+            <label key={unit.id} className="clmCheck">
+              <input
+                type="checkbox"
+                checked={draft.primaryBusinessUnitIds.includes(unit.id)}
+                onChange={(e) =>
+                  set({
+                    primaryBusinessUnitIds: e.target.checked
+                      ? [...draft.primaryBusinessUnitIds, unit.id]
+                      : draft.primaryBusinessUnitIds.filter((id) => id !== unit.id),
+                  })
+                }
+              />
+              {unit.name}
+            </label>
+          ))}
+        </fieldset>
+      </div>
+      <button type="submit" className="primary" disabled={busy}>
+        Save vendor
+      </button>
+    </form>
+  );
+}
+
 function VendorDirectory() {
-  const { route, navigate } = useDesk();
+  const { route, navigate, role, toast } = useDesk();
   const vendors = useResource("/api/vendors");
   const units = useResource("/api/business-units");
   const workspacePolicy = useResource("/api/workspace-policy");
   const [search, setSearch] = useState("");
   const [unitId, setUnitId] = useState("");
   const [criticality, setCriticality] = useState("");
+  const [draft, setDraft] = useState(null);
+  const [busy, setBusy] = useState(false);
+  const canEdit = role === "owner" || role === "reviewer";
   const showUnits = route.tab === "units";
   const filtered = vendors.data?.filter(
     (v) =>
@@ -1199,7 +1398,57 @@ function VendorDirectory() {
             <span className="clmSub">
               Annual spend: {money(filtered.reduce((sum, v) => sum + (v.annualizedSpendUsd ?? 0), 0))}
             </span>
+            {canEdit && !draft && (
+              <button type="button" className="primary" onClick={() => setDraft(emptyVendorDraft())}>
+                Add vendor
+              </button>
+            )}
           </div>
+          {draft && (
+            <VendorEditor
+              draft={draft}
+              units={units.data}
+              busy={busy}
+              onChange={setDraft}
+              onCancel={() => setDraft(null)}
+              onSave={async () => {
+                setBusy(true);
+                try {
+                  await response("/api/vendors", {
+                    method: "POST",
+                    headers: { "Content-Type": "application/json" },
+                    body: JSON.stringify({
+                      ...(draft.id ? { id: draft.id } : {}),
+                      legalName: draft.legalName,
+                      aliases: splitList(draft.aliases),
+                      jurisdiction: draft.jurisdiction,
+                      category: draft.category,
+                      criticality: draft.criticality,
+                      riskScore: Number(draft.riskScore),
+                      vendorOwner: draft.vendorOwner,
+                      annualizedSpendUsd: Number(draft.annualizedSpendUsd) || 0,
+                      primaryBusinessUnitIds: draft.primaryBusinessUnitIds,
+                      infoSec: {
+                        status: draft.infoSec.status,
+                        soc2Expiry: draft.infoSec.soc2Expiry || null,
+                        isoExpiry: draft.infoSec.isoExpiry || null,
+                        dataCategories: splitList(draft.infoSec.dataCategories),
+                        subProcessors: splitList(draft.infoSec.subProcessors),
+                        dpaRequired: draft.infoSec.dpaRequired,
+                      },
+                    }),
+                  });
+                  toast("Vendor saved");
+                  setDraft(null);
+                  vendors.reload();
+                } catch (error) {
+                  toast(error.message);
+                } finally {
+                  setBusy(false);
+                }
+              }}
+            />
+          )}
           <div className="wpProfiles">
             {!filtered.length && <p className="clmCard wpEmpty">No vendors match these filters.</p>}
             {filtered.map((v) => (
@@ -1224,6 +1473,12 @@ function VendorDirectory() {
                   <dd>{words(v.infoSec?.status)}</dd>
                   <dt>SOC 2 expiry</dt>
                   <dd>{v.infoSec?.soc2Expiry || "Not recorded"}</dd>
+                  <dt>ISO expiry</dt>
+                  <dd>{v.infoSec?.isoExpiry || "Not recorded"}</dd>
+                  <dt>Data categories</dt>
+                  <dd>{v.infoSec?.dataCategories?.length ? v.infoSec.dataCategories.map(words).join(", ") : "Not recorded"}</dd>
+                  <dt>Sub-processors</dt>
+                  <dd>{v.infoSec?.subProcessors?.length ? v.infoSec.subProcessors.join(", ") : "Not recorded"}</dd>
                   <dt>Data processing agreement</dt>
                   <dd>{v.infoSec?.dpaRequired ? "Required" : "Not required"}</dd>
                   <dt>Annual spend</dt>
@@ -1236,6 +1491,11 @@ function VendorDirectory() {
                       .join(", ") || "—"}
                   </dd>
                 </dl>
+                {canEdit && (
+                  <button type="button" className="outline" onClick={() => setDraft(draftFromVendor(v))}>
+                    Edit vendor
+                  </button>
+                )}
                 <LinkedMatters query={`vendorId=${encodeURIComponent(v.id)}`} />
               </article>
             ))}

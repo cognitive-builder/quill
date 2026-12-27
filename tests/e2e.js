@@ -1178,6 +1178,17 @@ async function checkContractLifecycle(page) {
   await page.goto(`${origin}/?id=sample`);
   await visible(page.locator(".desk .stage"));
   await visible(page.getByRole("button", { name: "Draft", exact: true }));
+  await visible(page.getByLabel("Vendor and contract record"));
+  await visible(page.getByText("Matched from contract"));
+  await page.goto(`${origin}/?view=approvals&id=sample&tab=lifecycle`);
+  await visible(page.getByLabel("Vendor and contract record"));
+  await visible(page.getByText("Confirm the directory vendor before activation"));
+  await page.goto(`${origin}/?view=vendors`);
+  await visible(page.getByRole("heading", { name: /Vendor profiles/ }));
+  await visible(page.getByText("ISO expiry").first());
+  await visible(page.getByText("Data categories").first());
+  await visible(page.getByText("Sub-processors").first());
+  await visible(page.getByRole("button", { name: "Add vendor" }));
   console.log("Contract lifecycle, Currently with badge, and Activate Contract confirmation ✓");
 }
 

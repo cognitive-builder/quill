@@ -25,6 +25,7 @@ import { assistBrief } from "../domain/brief.js";
 import { checkConsistency } from "../domain/consistency.js";
 import { buildScopeDisclosure, checkHygiene } from "../domain/hygiene.js";
 import { confirmedIntakeDoc, extractIntake } from "../domain/intake.js";
+import { buildVendorMatterRecord } from "../domain/vendor-record.js";
 import { defaultPdfOcr } from "../domain/ocr.js";
 import { readPdf } from "../domain/pdf.js";
 import { hiddenRedlines } from "../domain/rounds.js";
@@ -1694,6 +1695,11 @@ export function createHandler(options) {
             policy,
             dealVariables: doc.dealVariables || {},
             dealMetrics: extractDealMetrics(doc),
+            vendorRecord: buildVendorMatterRecord(doc, {
+              vendor,
+              vendorSource: inputs.vendorSource,
+              businessUnit: bu,
+            }),
             tags: normalizeMatterTags(doc.tags),
           });
         }

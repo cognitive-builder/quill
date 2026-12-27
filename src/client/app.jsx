@@ -47,6 +47,7 @@ import { riskTone, scoreDocumentRisk, scoresByClause } from "../domain/risk.js";
 import Access from "./access.jsx";
 import { DEFAULT_WORKSPACE_POLICY } from "../domain/workspace-policy.js";
 import WordHeader from "../word/word-pane.jsx";
+import { ReviewVendorRecord } from "./vendor-record.jsx";
 import "@fontsource/source-serif-4/latin-400.css";
 import "@fontsource/source-serif-4/latin-600.css";
 import "@fontsource/source-serif-4/latin-700.css";
@@ -617,6 +618,7 @@ function App({ role = "owner", protectedMode = false, name: login, username, man
         <div className="desk">
           <Sidebar compact />
           <Header />
+          <ReviewVendorRecord />
           <main>
             {visible && (
               <>

@@ -251,6 +251,19 @@
   text-align: left;
   padding: 3px;
 }
+.workflowPage .vendorRecord {
+  grid-area: auto;
+  border: 0;
+  background: transparent;
+  padding: 0;
+  max-height: none;
+}
+.workflowPage .vendorEditor {
+  margin-bottom: 14px;
+}
+.workflowPage .vendorEditor .primary {
+  justify-self: start;
+}
 .workflowPage .wpStarters {
   grid-template-columns: repeat(auto-fit, minmax(min(225px, 100%), 1fr));
   align-items: stretch;
