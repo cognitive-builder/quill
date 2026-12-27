@@ -70,7 +70,9 @@ export async function protectedWorkflow(browser) {
     assert.equal(await button(owner, "Approve").count(), 0);
     await touchTargets(owner);
     await button(owner, "Lifecycle").click();
-    await visible(owner.getByText(/Northstar .*matched from the contract/));
+    await visible(
+      owner.getByRole("region", { name: "Vendor and contract record" }).getByText(/Northstar .*matched from the contract/),
+    );
     await owner.goto(base + "/?view=obligations&id=sample");
     await button(owner, "Extract & Schedule Watch").click();
     await visible(owner.getByText(/1 without a confirmed amount/));

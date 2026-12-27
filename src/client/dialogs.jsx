@@ -12,7 +12,7 @@ import {
   ChevronRight,
   Users,
 } from "lucide-react";
-import { Modal, useDesk, Icon, Diff, Avatar, shortTime, response, headingFor, link, word } from "./ui.jsx";
+import { Modal, useDesk, Icon, Diff, Avatar, shortTime, response, headingFor, reference, link, word } from "./ui.jsx";
 import { COMMENT_STYLES } from "../domain/redlines.js";
 import { wordRoundTripVersions } from "../domain/rounds.js";
 import { readDocx } from "../domain/docx.js";
@@ -435,7 +435,13 @@ function projection(doc, proposals) {
       .filter((c) => c.status === "tracked" || (proposals && c.status === "proposed"))
       .map((c) => [c.clauseId, c.after]),
   );
-  return doc.clauses.map((c) => edits.get(c.id) ?? c.text);
+  return doc.clauses.map((c) => ({ ...c, text: edits.get(c.id) ?? c.text }));
+}
+function clauseLabel(clauses, clause, fallback) {
+  if (!clause) return fallback;
+  const heading = headingFor({ clauses }, clause.id);
+  const name = heading?.text?.replace(/^\d+\.\s*/, "") || "";
+  return `${reference({ clauses }, clause.id)}${name ? " · " + name : ""}`;
 }
 function Compare() {
   const { doc, modal, toast } = useDesk();
@@ -452,12 +458,12 @@ function Compare() {
       if (v === "preview" || v === "draft") return projection(doc, v === "preview");
       const data = await response(`/api/version?id=${doc.id}&revision=${v}`);
       if (!data) throw Error("Snapshot no longer available.");
-      return data.map((c) => c.text);
+      return data;
     };
     Promise.all([read(left), read(right)])
       .then(([a, b]) => {
         if (!active) return;
-        const parts = diffArrays(a, b, { timeout: 500 }) || [
+        const parts = diffArrays(a, b, { timeout: 500, comparator: (x, y) => x.text === y.text }) || [
           { removed: true, value: a },
           { added: true, value: b },
         ];
@@ -465,13 +471,18 @@ function Compare() {
         for (let i = 0; i < parts.length; i++) {
           const p = parts[i];
           if (!p.added && !p.removed) {
-            for (const value of p.value) rows.push({ before: value, after: value });
+            for (const value of p.value) rows.push({ before: value.text, after: value.text, clause: value, clauses: b });
             continue;
           }
           const removed = p.removed ? p.value : [];
           const added = p.added ? p.value : parts[i + 1]?.added ? parts[++i].value : [];
           for (let j = 0; j < Math.max(removed.length, added.length); j++)
-            rows.push({ before: removed[j] || "", after: added[j] || "" });
+            rows.push({
+              before: removed[j]?.text || "",
+              after: added[j]?.text || "",
+              clause: added[j] || removed[j],
+              clauses: added[j] ? b : a,
+            });
         }
         set(rows);
       })
@@ -537,7 +548,8 @@ function Compare() {
         <div className="comparison">
           {(all ? result : changed)?.map((r, i) => (
             <p key={i}>
-              <Diff {...r} />
+              <small className="compareLabel">{clauseLabel(r.clauses || [], r.clause, `Paragraph ${i + 1}`)}</small>
+              <Diff before={r.before} after={r.after} />
             </p>
           ))}
           {!result && "Comparing…"}

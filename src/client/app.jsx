@@ -1216,7 +1216,7 @@ function Manuscript() {
           compact
         />
       )}
-      {!visible && ranked.length > 0 && (
+      {!visible && !editing && ranked.length > 0 && (
         <div className="phoneRanked" aria-label="Ranked review issues">
           <div className="phoneRankedHead">
             <strong>Ranked issues</strong>
@@ -1228,7 +1228,7 @@ function Manuscript() {
             </button>
           </div>
           <div className="phoneRankedList">
-            {ranked.slice(0, 4).map((item) => (
+            {ranked.slice(0, 7).map((item) => (
               <button
                 key={`${item.clauseId}-${item.ruleId}-${item.changeId || item.findingId || item.rank}`}
                 type="button"
@@ -1292,6 +1292,7 @@ function Manuscript() {
                 onKeyDown={(e) => {
                   if (e.key === "Enter") jump(c.id, false);
                 }}
+                title={role !== "viewer" && c.kind === "p" ? "Double-click to edit this paragraph" : undefined}
                 onDoubleClick={() => role !== "viewer" && propose(c.id)}
               >
                 {cited ? (

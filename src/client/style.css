@@ -273,7 +273,7 @@ a {
 }
 .vendorRecord.compact .vendorRecordPanel {
   position: fixed;
-  top: calc(var(--head) + 8px);
+  top: var(--vendor-panel-top, calc(var(--head) + 62px));
   left: calc(var(--rail) + 16px);
   right: 16px;
   z-index: 30;
@@ -285,6 +285,16 @@ a {
   border-radius: 10px;
   background: #f8fafc;
   box-shadow: 0 10px 28px #10244a1f;
+}
+.vendorRecordPanelHead {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  margin-bottom: 6px;
+}
+.vendorRecordPanelHead strong {
+  font-size: 13px;
 }
 .vendorFactGrid {
   display: grid;
@@ -362,6 +372,7 @@ header {
 }
 header .menu:first-child {
   min-width: 0;
+  flex-shrink: 0;
 }
 header .menu:first-child > button {
   max-width: 100%;
@@ -436,7 +447,7 @@ header .phoneAction {
   flex-shrink: 0;
 }
 header .menu:first-child {
-  flex-shrink: 1;
+  flex-shrink: 0;
 }
 .dropdown {
   position: absolute;
@@ -631,6 +642,7 @@ kbd {
   padding: 12px 10px;
 }
 .workspace {
+  position: relative;
   flex: 1;
   display: flex;
   flex-direction: column;
@@ -733,8 +745,8 @@ kbd {
 @media (max-width: 1130px) {
   .phoneRanked {
     display: grid;
-    gap: 8px;
-    padding: 10px 12px 8px;
+    gap: 6px;
+    padding: 8px 12px 8px;
     border-bottom: 1px solid var(--line);
     background: #fff;
   }
@@ -752,14 +764,17 @@ kbd {
     padding: 6px 10px;
   }
   .phoneRankedList {
-    display: grid;
-    gap: 4px;
+    display: flex;
+    gap: 6px;
+    overflow-x: auto;
+    padding-bottom: 2px;
   }
   .phoneRankedList button {
     display: flex;
     align-items: center;
     gap: 8px;
-    width: 100%;
+    flex: 0 0 auto;
+    max-width: 220px;
     text-align: left;
     padding: 6px 4px;
     min-height: 44px;
@@ -1373,6 +1388,13 @@ input[type="checkbox"] {
   padding: 14px 0;
   border-bottom: 1px solid var(--line);
 }
+.compareLabel {
+  display: block;
+  margin-bottom: 4px;
+  color: var(--muted);
+  font: 12px/1.3 Inter, system-ui, sans-serif;
+  letter-spacing: 0.01em;
+}
 .toast {
   position: fixed;
   bottom: 24px;
@@ -1695,15 +1717,18 @@ input[type="checkbox"] {
   .desk {
     grid-template-rows: auto 1fr;
   }
+  .vendorRecord.compact {
+    order: 3;
+  }
   .vendorRecord.compact summary {
-    white-space: normal;
-    max-width: 46vw;
+    max-width: none;
+    white-space: nowrap;
   }
   .vendorRecord.compact .vendorRecordPanel {
     position: fixed;
     left: 12px;
     right: 12px;
-    top: 72px;
+    top: var(--vendor-panel-top, 208px);
     width: auto;
   }
   .vendorFactGrid {
@@ -1717,10 +1742,15 @@ input[type="checkbox"] {
     justify-content: flex-start;
     text-align: left;
   }
+  .tools {
+    overflow-x: auto;
+    flex-wrap: nowrap;
+  }
   .tools button,
   .tools .icon {
     min-width: 44px;
     min-height: 44px;
+    flex-shrink: 0;
   }
   .desk header {
     gap: 6px;
@@ -1731,7 +1761,8 @@ input[type="checkbox"] {
   }
   .desk header .menu:first-child {
     order: 1;
-    flex: 1 1 100%;
+    flex: 1 1 auto;
+    min-width: 0;
   }
   .desk header .menu:first-child > button {
     width: 100%;
@@ -1757,12 +1788,19 @@ input[type="checkbox"] {
     gap: 6px;
     white-space: nowrap;
   }
-  .desk header .matterLifecycle {
+  .desk header .matterLifecycle,
+  .desk header .vendorRecord.compact {
     order: 3;
   }
   .desk header .wsMenuBtn,
   .desk header .mobile {
-    order: 3;
+    order: 1;
+  }
+  .desk header .matterLifecycle {
+    display: flex;
+    align-items: center;
+    gap: 6px;
+    flex: 1 1 auto;
   }
   .desk header > .push {
     display: none;
@@ -1851,15 +1889,31 @@ input[type="checkbox"] {
 .trackChanges.on {
   background: #e8efff;
   color: #2447b8;
+  box-shadow: inset 0 0 0 1px #9db4f5;
+}
+.trackChanges.off {
+  background: #f4f6fa;
+  color: #5b6880;
+  box-shadow: inset 0 0 0 1px #d5dbe6;
 }
 .selectionBar {
   display: flex;
   flex-wrap: wrap;
   align-items: center;
   gap: 8px;
-  padding: 8px 16px;
+  padding: 6px 16px;
   border-bottom: 1px solid var(--line);
   background: #f8faff;
+}
+@media (min-width: 1131px) {
+  .selectionBar {
+    position: absolute;
+    top: 54px;
+    left: 0;
+    right: 0;
+    z-index: 8;
+    box-shadow: 0 8px 18px #10244a14;
+  }
 }
 .selectionBar small {
   color: #48556d;
@@ -1871,14 +1925,15 @@ input[type="checkbox"] {
   min-height: 36px;
 }
 .inlineEditor {
-  margin: 0.4em 0 0.8em;
-  padding: 12px 14px 14px;
+  margin: 0.35em 0 0.9em;
+  padding: 10px 12px 12px;
   border: 1px solid #c9d6f5;
-  border-radius: 8px;
-  background: #f7faff;
-  box-shadow: 0 0 0 4px #eef3ff;
+  border-left: 3px solid #315bdb;
+  border-radius: 4px;
+  background: #fbfcff;
+  box-shadow: none;
   font-family: Inter, system-ui, sans-serif;
-  font-size: 14px;
+  font-size: 13px;
   line-height: 1.45;
 }
 .inlineEditorHead,
@@ -1900,10 +1955,10 @@ input[type="checkbox"] {
 .inlinePreview small {
   color: #5b6880;
 }
-.inlineEditor label {
+.inlineEditor .inlineField {
   display: grid;
   gap: 4px;
-  margin: 8px 0;
+  margin: 6px 0;
   font-size: 12px;
   color: #48556d;
 }
@@ -1913,23 +1968,39 @@ input[type="checkbox"] {
   font: inherit;
   color: #232b3c;
   border: 1px solid #cfd6e4;
-  border-radius: 6px;
+  border-radius: 4px;
   padding: 8px 10px;
   background: white;
 }
 .inlineEditor textarea {
-  font: 1.02em/1.6 var(--serif);
+  font: 1em/1.68 var(--serif);
   resize: vertical;
+  min-height: 5.4em;
 }
 .inlineContext {
-  font: 1em/1.6 var(--serif);
+  font: 1em/1.68 var(--serif);
   margin: 0 0 8px;
+  color: #232b3c;
 }
 .inlinePreview {
-  margin: 8px 0;
+  margin: 6px 0;
 }
 .inlinePreview .quote {
-  font: 1em/1.6 var(--serif);
+  font: 1em/1.68 var(--serif);
+  color: #232b3c;
+}
+.inlineReason {
+  margin: 4px 0 8px;
+}
+.inlineReason summary {
+  cursor: pointer;
+  color: #48556d;
+  font-size: 12px;
+}
+.inlineActions .textButton {
+  background: transparent;
+  color: #315bdb;
+  padding: 6px 4px;
 }
 .reviewBalloon {
   justify-content: space-between;
@@ -1952,6 +2023,14 @@ input[type="checkbox"] {
 .reviewBalloonCopy {
   display: grid;
   gap: 2px;
+  min-width: 0;
+  flex: 1 1 220px;
+}
+.reviewBalloonDiff {
+  margin-top: 2px;
+  font-size: 12.5px;
+  font-weight: 600;
+  color: #232b3c;
 }
 @media (max-width: 640px) {
   .selectionBar,
@@ -1961,6 +2040,15 @@ input[type="checkbox"] {
   }
   .inlineEditor textarea {
     min-height: 7.5rem;
+  }
+  .inlineActions {
+    position: sticky;
+    bottom: 0;
+    padding: 8px 0 2px;
+    background: #fbfcff;
+  }
+  .inlineHint {
+    display: none;
   }
   .reviewBalloonActions {
     width: 100%;

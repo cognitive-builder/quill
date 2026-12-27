@@ -65,7 +65,7 @@ function Preview({ result, title }) {
           return (
             <div key={id} className="ho-paragraph">
               <small>
-                ¶ {i + 1}
+                Paragraph {i + 1}
                 {author && (
                   <>
                     {" "}
