@@ -12,6 +12,11 @@ const formats = {
   original: ["Accepted text only", "Omits pending changes, markup and comments."],
 };
 
+function wrapFileName(name) {
+  const parts = String(name || "").split("_");
+  return parts.flatMap((part, index) => (index === 0 ? [part] : ["_", <wbr key={index} />, part]));
+}
+
 function Thread({ thread }) {
   return (
     <span className="ho-thread">
@@ -255,7 +260,7 @@ function ReviewCopy() {
               <b>{!internal && redline ? "Send the redline" : "Pre-flight safety proof"}</b>
               <p>{result.preflight.proofLine}</p>
               <p>
-                File: <code>{String(result.preflight.suggestedFileName || "").replaceAll("_", "_\u200b")}</code>
+                File: <code>{wrapFileName(result.preflight.suggestedFileName)}</code>
               </p>
               {!internal && result.preflight.internalCommentsStrippedCount > 0 && (
                 <small>
