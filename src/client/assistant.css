@@ -573,6 +573,12 @@ button.aqSource {
     border-radius: 0;
     padding-bottom: env(safe-area-inset-bottom);
   }
+  .aqPanel .aqStart {
+    margin: 8px auto 0;
+  }
+  .aqPanel .aqStream {
+    padding-top: 12px;
+  }
   .wsBody > .aqPanel,
   .reviewWrap > .aqPanel {
     position: relative;

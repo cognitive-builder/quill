@@ -302,7 +302,7 @@ export function RepositorySearchPanel({ compact = false, autoFocus = false, onOp
                     {row.kind === "counterparty" && `${row.matterCount} matter${row.matterCount === 1 ? "" : "s"}`}
                     {row.kind === "owner" && `${row.matterCount} matter${row.matterCount === 1 ? "" : "s"}`}
                   </span>
-                  {row.citation?.quote && <em>{row.citation.quote}</em>}
+                  {row.kind !== "matter" && row.citation?.quote && <em>{row.citation.quote}</em>}
                 </button>
               ))}
             </section>

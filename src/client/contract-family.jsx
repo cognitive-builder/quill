@@ -21,6 +21,45 @@ function flatten(nodes, acc = []) {
   return acc;
 }
 
+const GENERIC_FAMILY_TOKENS = new Set(["services", "family", "master", "group", "company"]);
+
+function inferDocType(title = "") {
+  const text = String(title || "").toLowerCase();
+  if (/\bamendment\b/.test(text)) return "amendment";
+  if (/\b(dpa|data processing(?:\s+addendum|\s+agreement)?)\b/.test(text)) return "dpa";
+  if (/\b(baa|business associate)\b/.test(text)) return "baa";
+  if (/\bside letter\b/.test(text)) return "side_letter";
+  if (/\b(sow|statement of work)\b/.test(text)) return "sow";
+  if (/\border form\b/.test(text)) return "order_form";
+  if (/\b(msa|master services)\b/.test(text)) return "msa";
+  return "sow";
+}
+
+function familyTokens(family) {
+  return `${family?.name || ""} ${family?.counterparty || ""}`
+    .toLowerCase()
+    .split(/[^a-z0-9]+/)
+    .filter((token) => token.length > 3 && !GENERIC_FAMILY_TOKENS.has(token));
+}
+
+function familyMatchScore(doc, tokens) {
+  const hay = `${doc.title || ""} ${doc.matter || ""}`.toLowerCase();
+  return tokens.reduce((score, token) => score + (hay.includes(token) ? 1 : 0), 0);
+}
+
+function parentForType(members, docType) {
+  if (!members.length) return "";
+  const byType = (type) => [...members].reverse().find((member) => member.docType === type);
+  if (docType === "dpa" || docType === "baa") return byType("msa")?.docId || members[0].docId;
+  if (docType === "sow" || docType === "order_form") {
+    return byType("dpa")?.docId || byType("baa")?.docId || byType("msa")?.docId || members[0].docId;
+  }
+  if (docType === "amendment" || docType === "side_letter") {
+    return byType("sow")?.docId || byType("order_form")?.docId || members.at(-1).docId;
+  }
+  return members.at(-1).docId;
+}
+
 function FamilyTree({ nodes, currentId, onOpen }) {
   if (!nodes?.length) return null;
   return (
@@ -172,8 +211,8 @@ export default function ContractFamilies({
   const { doc, openDoc } = useDesk();
   const [docs, setDocs] = useState([]);
   const [familyId, setFamilyId] = useState(families[0]?.id || "");
-  const [linkDocId, setLinkDocId] = useState(doc?.id || "");
-  const [linkType, setLinkType] = useState("sow");
+  const [linkDocId, setLinkDocId] = useState("");
+  const [linkType, setLinkType] = useState("amendment");
   const [parentDocId, setParentDocId] = useState("");
   const active = families.find((family) => family.id === familyId) || families[0];
   const members = useMemo(() => flatten(active?.roots), [active]);
@@ -188,6 +227,23 @@ export default function ContractFamilies({
   useEffect(() => {
     if (!familyId && families[0]?.id) setFamilyId(families[0].id);
   }, [families, familyId]);
+
+  useEffect(() => {
+    if (!active || !docs.length) return;
+    const memberIds = new Set(members.map((member) => member.docId));
+    const tokens = familyTokens(active);
+    const unlinked = docs.filter((item) => !memberIds.has(item.id));
+    const ranked = unlinked
+      .map((item) => ({ item, score: familyMatchScore(item, tokens) }))
+      .filter((row) => row.score >= 2)
+      .sort((a, b) => b.score - a.score || a.item.title.localeCompare(b.item.title));
+    const candidate = ranked[0]?.item;
+    const inferred = candidate ? inferDocType(candidate.title) : "sow";
+    const linkType = TYPE_OPTIONS.some(([id]) => id === inferred) ? inferred : "sow";
+    setLinkDocId(candidate?.id || "");
+    setLinkType(linkType);
+    setParentDocId(parentForType(members, linkType));
+  }, [active?.id, docs, members]);
 
   async function linkMember(event) {
     event.preventDefault();
@@ -252,13 +308,29 @@ export default function ContractFamilies({
                 </option>
               ))}
             </select>
-            <select aria-label="Document to link" value={linkDocId} onChange={(e) => setLinkDocId(e.target.value)}>
+            <select
+              aria-label="Document to link"
+              title={docs.find((item) => item.id === linkDocId)?.title || "Select a contract"}
+              value={linkDocId}
+              onChange={(e) => {
+                const nextId = e.target.value;
+                setLinkDocId(nextId);
+                const next = docs.find((item) => item.id === nextId);
+                if (!next) return;
+                const inferred = inferDocType(next.title);
+                const nextType = TYPE_OPTIONS.some(([id]) => id === inferred) ? inferred : "sow";
+                setLinkType(nextType);
+                setParentDocId(parentForType(members, nextType));
+              }}
+            >
               <option value="">Select a contract</option>
-              {docs.map((item) => (
-                <option key={item.id} value={item.id}>
-                  {item.title}
-                </option>
-              ))}
+              {docs
+                .filter((item) => !members.some((member) => member.docId === item.id))
+                .map((item) => (
+                  <option key={item.id} value={item.id}>
+                    {item.title}
+                  </option>
+                ))}
             </select>
             <select aria-label="Document type" value={linkType} onChange={(e) => setLinkType(e.target.value)}>
               {TYPE_OPTIONS.map(([id, label]) => (

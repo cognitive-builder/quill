@@ -174,6 +174,9 @@ export function Sidebar({ compact = false }) {
             </section>
           ))
         )}
+        {navOpen && (
+          <p className="wsNavMore">Usage, Reports, and Administration stay in this menu.</p>
+        )}
         <button className="wsProfile" title="Workspace access" onClick={manageAccess}>
           <Avatar name={name} />
           {(!compact || navOpen) && (

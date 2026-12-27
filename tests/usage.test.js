@@ -128,6 +128,22 @@ test("month bars count only the same dated activity items as the tiles", () => {
   assert.equal(usage.months.reduce((sum, row) => sum + row.count, 0), usage.activity.dated);
 });
 
+test("month bars keep empty months between the first and last recorded activity", () => {
+  const usage = computeUsageDashboard([
+    {
+      id: "msa",
+      versions: [{ createdAt: "2026-01-02T00:00:00Z" }, { createdAt: "2026-04-04T00:00:00Z" }],
+    },
+  ]);
+  assert.deepEqual(usage.months, [
+    { month: "2026-01", count: 1 },
+    { month: "2026-02", count: 0 },
+    { month: "2026-03", count: 0 },
+    { month: "2026-04", count: 1 },
+  ]);
+  assert.equal(usage.months.reduce((sum, row) => sum + row.count, 0), usage.activity.dated);
+});
+
 test("stored playbook rules count as a recorded review without a first-pass timestamp", () => {
   const usage = computeUsageDashboard([{ id: "msa", title: "MSA", rules: [{ ruleId: "payment", outcome: "Passed" }] }]);
   assert.equal(usage.totals.recordedReviews, 1);

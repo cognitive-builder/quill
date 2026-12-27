@@ -34,7 +34,8 @@ test("Aster Grove revisions.docx matches the seeded hidden 99.9% to 99.5% return
 
   const folder = fs.mkdtempSync(path.join(os.tmpdir(), "quill-aster-upload-"));
   t.after(() => fs.rmSync(folder, { recursive: true, force: true }));
-  seedDemoWorkspace(new Workspace({ folder }));
+  // The example DOCX uses the 21 Dec 2026 demo effective date for this matter.
+  seedDemoWorkspace(new Workspace({ folder }), new Date("2026-12-21T17:00:00Z"));
   const store = new Workspace({ folder });
   const doc = store.load("demo-voice");
   const next = update(

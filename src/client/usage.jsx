@@ -190,7 +190,7 @@ export default function UsagePage() {
               <>
                 <p className="useMeta">
                   Each bar counts one saved version, comment, sent round, returned draft, intake session, or AI usage event
-                  with a stored timestamp in that month. The chart shows months with recorded activity.
+                  with a stored timestamp in that month. The chart includes every month from the first to the last recorded activity, with zero for months that have no stored timestamps.
                   {data.activity?.dated != null && (
                     <> {count(data.activity.dated)} of {count(data.activity.counted)} recorded activity items have a stored month.</>
                   )}

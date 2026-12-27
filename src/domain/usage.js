@@ -24,6 +24,26 @@ function monthKey(iso) {
   return new Date(ms).toISOString().slice(0, 7);
 }
 
+function filledMonths(months) {
+  const keys = [...months.keys()].sort();
+  if (!keys.length) return [];
+  const [startYear, startMonth] = keys[0].split("-").map(Number);
+  const [endYear, endMonth] = keys.at(-1).split("-").map(Number);
+  const rows = [];
+  let year = startYear;
+  let month = startMonth;
+  while (year < endYear || (year === endYear && month <= endMonth)) {
+    const key = `${year}-${String(month).padStart(2, "0")}`;
+    rows.push({ month: key, count: months.get(key) || 0 });
+    month += 1;
+    if (month > 12) {
+      month = 1;
+      year += 1;
+    }
+  }
+  return rows;
+}
+
 function recordedValue(doc) {
   const value = doc?.dealVariables?.contractValueUsd;
   return Number.isFinite(value) && value > 0 ? value : null;
@@ -282,9 +302,7 @@ export function computeUsageDashboard(
       undated: undatedActivity,
       kinds: ["saved versions", "comments", "sent rounds", "returned drafts", "intake sessions", "AI usage events"],
     },
-    months: [...months.entries()]
-      .sort((a, b) => a[0].localeCompare(b[0]))
-      .map(([month, count]) => ({ month, count })),
+    months: filledMonths(months),
     units: [...units.values()].sort((a, b) => b.contracts - a.contracts || a.buName.localeCompare(b.buName)),
     recent: events.slice(0, 20),
     usageLog: usageRows.slice(0, 20).map((row) => ({

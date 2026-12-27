@@ -255,7 +255,7 @@ function ReviewCopy() {
               <b>{!internal && redline ? "Send the redline" : "Pre-flight safety proof"}</b>
               <p>{result.preflight.proofLine}</p>
               <p>
-                File: <code>{result.preflight.suggestedFileName}</code>
+                File: <code>{String(result.preflight.suggestedFileName || "").replaceAll("_", "_\u200b")}</code>
               </p>
               {!internal && result.preflight.internalCommentsStrippedCount > 0 && (
                 <small>

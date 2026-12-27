@@ -1118,7 +1118,11 @@ export function createHandler(options) {
         return json(result);
       }
       if (route === "/api/notifications" && (post || req.method === "GET")) {
-        return json(await inbox(tx?.client, storage?.tenantId || store.id || "local", store, store.require(req), body));
+        const actor = store.require(req);
+        const viewer = store.protectedMode
+          ? actor
+          : { ...actor, name: url.searchParams.get("viewer") || actor.name || "Alex Morgan" };
+        return json(await inbox(tx?.client, storage?.tenantId || store.id || "local", store, viewer, body));
       }
       if (route === "/api/assistant" && (post || req.method === "GET")) {
         return json(await assistant({

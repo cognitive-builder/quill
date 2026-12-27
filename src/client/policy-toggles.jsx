@@ -4,6 +4,26 @@ import { DEFAULT_WORKSPACE_POLICY, policyStatements } from "../domain/workspace-
 import "./policy-toggles.css";
 
 const money = (value) => `$${Number(value || 0).toLocaleString("en-US")}`;
+const parseMoney = (value) => {
+  const digits = String(value || "").replace(/[^\d]/g, "");
+  return digits ? Number(digits) : 0;
+};
+
+function MoneyField({ label, value, disabled, onChange }) {
+  return (
+    <label>
+      {label}
+      <input
+        type="text"
+        inputMode="numeric"
+        autoComplete="off"
+        value={money(value)}
+        disabled={disabled}
+        onChange={(event) => onChange(parseMoney(event.target.value))}
+      />
+    </label>
+  );
+}
 
 function Toggle({ id, label, hint, checked, disabled, onChange }) {
   return (
@@ -121,30 +141,20 @@ export default function PolicyToggles() {
                 onChange={(event) => patch({ earlyEscalationRiskScore: Number(event.target.value) })}
               />
             </label>
-            <label>
-              Early-escalation contract value
-              <input
-                type="number"
-                min="0"
-                step="1000"
-                value={policy.earlyEscalationValueUsd}
-                disabled={!canEdit || busy}
-                onChange={(event) => patch({ earlyEscalationValueUsd: Number(event.target.value) })}
-              />
-            </label>
-          </div>
-          <label>
-            Third-party-paper deflection
-            <input
-              type="number"
-              min="0"
-              step="1000"
-              value={policy.paperDeflectionThresholdUsd}
+            <MoneyField
+              label="Early-escalation contract value"
+              value={policy.earlyEscalationValueUsd}
               disabled={!canEdit || busy}
-              onChange={(event) => patch({ paperDeflectionThresholdUsd: Number(event.target.value) })}
+              onChange={(value) => patch({ earlyEscalationValueUsd: value })}
             />
-            <small>Offer our paper instead under {money(policy.paperDeflectionThresholdUsd)}.</small>
-          </label>
+          </div>
+          <MoneyField
+            label="Third-party-paper deflection"
+            value={policy.paperDeflectionThresholdUsd}
+            disabled={!canEdit || busy}
+            onChange={(value) => patch({ paperDeflectionThresholdUsd: value })}
+          />
+          <small>Offer our paper instead under {money(policy.paperDeflectionThresholdUsd)}.</small>
           <Toggle
             id="auto-accept-law"
             label="Auto-accept vetted Fallback 1 governing-law jurisdictions"

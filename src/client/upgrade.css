@@ -2261,6 +2261,15 @@ dialog.activateDialog .wpActions {
 .inspectorRung p {
   margin: 2px 0 0;
   font-size: 12px;
+  white-space: normal;
+  overflow: visible;
+  overflow-wrap: anywhere;
+  line-height: 1.4;
+}
+.inspectorRung .line {
+  flex-wrap: wrap;
+  align-items: flex-start;
+  gap: 4px 8px;
 }
 .inspectorRung .inspectorApprover {
   margin-left: auto;
@@ -2392,6 +2401,11 @@ button.inspectorRung {
   width: 100%;
   text-align: left;
   cursor: pointer;
+  white-space: normal;
+  overflow: visible;
+  align-items: stretch;
+  justify-content: flex-start;
+  flex-direction: column;
 }
 button.inspectorRung:disabled {
   cursor: default;
