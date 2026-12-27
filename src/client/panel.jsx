@@ -26,6 +26,7 @@ import {
   Ellipsis,
 } from "lucide-react";
 import { Icon, Menu, Diff, Avatar, useDesk, reference, headingFor, shortTime, word, response } from "./ui.jsx";
+import { changeSummary } from "./document-edit.jsx";
 import { checkConsistency } from "../domain/consistency.js";
 import { buildScopeDisclosure, checkHygiene } from "../domain/hygiene.js";
 import { computePlaybookScorecard, starterMsa } from "../domain/playbook.js";
@@ -132,7 +133,12 @@ function Suggestion({ item: c, decide, active, riskItem }) {
       data-issue={c.id}
     >
       {!active ? (
-        <button className="issueSummary" onClick={activate} aria-expanded="false">
+        <button
+          className="issueSummary"
+          onClick={activate}
+          aria-expanded="false"
+          title={changeSummary(c) ? `${c.title} · ${changeSummary(c)}` : c.title}
+        >
           <span className="issueNumber">{ref}</span>
           <strong>{c.title}</strong>
           {riskItem?.acceptCandidate && <span className="acceptPill">Accept?</span>}
@@ -166,9 +172,7 @@ function Suggestion({ item: c, decide, active, riskItem }) {
             </span>
             <button className="issueSource" onClick={() => reveal(c)} title="Show exact evidence">
               {ref} ·{" "}
-              {headingFor(doc, c.clauseId)
-                .text.replace(/^\d+\.\s*/, "")
-                .slice(0, 25)}
+              {headingFor(doc, c.clauseId).text.replace(/^\d+\.\s*/, "")}
               <ArrowUpRight />
             </button>
             <button className="showClause" onClick={() => reveal(c)}>

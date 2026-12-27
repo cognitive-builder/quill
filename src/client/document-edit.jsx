@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState } from "react";
 import { Check, MessageSquarePlus, PenLine, Trash2, X } from "lucide-react";
 import { Diff, useDesk } from "./ui.jsx";
+import { focusedDiff } from "../domain/docx.js";
 import {
   canDecideChange,
   canEditParagraph,
@@ -8,12 +9,22 @@ import {
   workingText,
 } from "../domain/document-edit.js";
 
+export function changeSummary(change) {
+  const parts = focusedDiff(change.before || "", change.after || "");
+  const removed = parts.find((part) => part.removed)?.value?.trim();
+  const added = parts.find((part) => part.added)?.value?.trim();
+  if (removed && added) return `${removed} → ${added}`;
+  if (added) return `Insert ${added}`;
+  if (removed) return `Delete ${removed}`;
+  return "";
+}
+
 export function TrackChangesToggle() {
   const { trackChanges, setTrackChanges, role } = useDesk();
   return (
     <button
       type="button"
-      className={"trackChanges" + (trackChanges ? " on" : "")}
+      className={"trackChanges" + (trackChanges ? " on" : " off")}
       aria-pressed={trackChanges}
       disabled={role === "viewer"}
       aria-label="Track Changes"
@@ -21,7 +32,7 @@ export function TrackChangesToggle() {
       onClick={() => setTrackChanges(!trackChanges)}
     >
       <PenLine />
-      <span>Track Changes</span>
+      <span>{trackChanges ? "Track Changes on" : "Track Changes off"}</span>
     </button>
   );
 }
@@ -35,7 +46,7 @@ export function SelectionBar() {
   return (
     <div className="selectionBar" role="toolbar" aria-label="Selection edits">
       <small>
-        Selected · {selection.quote.length > 42 ? selection.quote.slice(0, 42) + "…" : selection.quote}
+        Selected · “{selection.quote.length > 48 ? selection.quote.slice(0, 48) + "…" : selection.quote}”
       </small>
       <button type="button" className="outline" onClick={() => startDocumentEdit(selection.clauseId, selection)}>
         Replace
@@ -108,11 +119,12 @@ export function InlineEditor({ clause, change }) {
       setBusy(false);
     }
   }
+  const applyLabel = trackChanges ? "Track change" : "Propose edit";
   return (
     <div className="inlineEditor" id={"clause-" + clause.id} data-editing="true">
       <div className="inlineEditorHead">
         <b>{selectionEdit ? "Replace selected wording" : "Edit paragraph"}</b>
-        <small>{trackChanges ? "Track Changes on" : "Propose a suggestion"}</small>
+        <small>{trackChanges ? "Track Changes on · applies a redline" : "Track Changes off · saves a suggestion"}</small>
       </div>
       {selectionEdit ? (
         <>
@@ -121,8 +133,8 @@ export function InlineEditor({ clause, change }) {
             <mark>{editing.quote}</mark>
             {source.slice(editing.end)}
           </p>
-          <label>
-            Replacement
+          <label className="inlineField">
+            <span>Replacement</span>
             <input
               ref={field}
               aria-label="Replacement wording"
@@ -143,8 +155,8 @@ export function InlineEditor({ clause, change }) {
           </label>
         </>
       ) : (
-        <label>
-          Document paragraph
+        <label className="inlineField">
+          <span className="srOnly">Document paragraph</span>
           <textarea
             ref={field}
             aria-label="Document paragraph"
@@ -166,30 +178,47 @@ export function InlineEditor({ clause, change }) {
         </label>
       )}
       <div className="inlinePreview" aria-live="polite">
-        <small>Redline preview</small>
-        <div className="quote">
-          <Diff before={clause.text} after={after || clause.text} />
-        </div>
+        <small>{unchanged ? "Change the wording to preview the redline" : "Redline preview"}</small>
+        {!unchanged && (
+          <div className="quote">
+            <Diff before={clause.text} after={after || clause.text} />
+          </div>
+        )}
       </div>
-      <label>
-        Reason (optional)
-        <input
-          aria-label="Edit reason"
-          value={reason}
-          maxLength={5000}
-          onChange={(e) => setReason(e.target.value)}
-        />
-      </label>
+      <details className="inlineReason">
+        <summary>Add a reason</summary>
+        <label className="inlineField">
+          <span className="srOnly">Edit reason</span>
+          <input
+            aria-label="Edit reason"
+            value={reason}
+            maxLength={5000}
+            placeholder="Optional note for the review history"
+            onChange={(e) => setReason(e.target.value)}
+          />
+        </label>
+      </details>
       <div className="inlineActions">
-        <button type="button" className="primary" disabled={busy || unchanged} onClick={() => save(true)}>
-          Track change
-        </button>
-        <button type="button" className="outline" disabled={busy || unchanged} onClick={() => save(false)}>
-          Propose edit
-        </button>
         <button
           type="button"
-          className="outline"
+          className="primary"
+          disabled={busy || unchanged}
+          onClick={() => save(trackChanges)}
+        >
+          {applyLabel}
+        </button>
+        {trackChanges ? (
+          <button type="button" className="outline" disabled={busy || unchanged} onClick={() => save(false)}>
+            Propose edit
+          </button>
+        ) : (
+          <button type="button" className="outline" disabled={busy || unchanged} onClick={() => save(true)}>
+            Track change
+          </button>
+        )}
+        <button
+          type="button"
+          className="textButton"
           onClick={() => {
             setEditing(null);
             show({ type: "edit", clauseId: clause.id, change });
@@ -202,7 +231,7 @@ export function InlineEditor({ clause, change }) {
           Cancel
         </button>
       </div>
-      <small className="inlineHint">Ctrl or ⌘ + Enter applies the current Track Changes setting. Esc cancels.</small>
+      <small className="inlineHint">Ctrl or ⌘ + Enter applies {applyLabel.toLowerCase()}. Esc cancels.</small>
     </div>
   );
 }
@@ -224,7 +253,11 @@ export function ReviewBalloon({ change }) {
     >
       <div className="reviewBalloonCopy">
         <b>{tracked ? "Tracked change" : "Proposed edit"}</b>
-        <small>{change.author || "Quill"} · Accept or reject in the document</small>
+        <small>
+          {change.author || "Quill"}
+          {tracked ? " · Accept to keep, or reject to restore" : " · Track to apply, or dismiss"}
+        </small>
+        {changeSummary(change) && <div className="reviewBalloonDiff">{changeSummary(change)}</div>}
       </div>
       <div className="reviewBalloonActions">
         {editable && pending && (

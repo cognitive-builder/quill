@@ -128,6 +128,8 @@
   font-size: 12px;
   line-height: 1.45;
   color: var(--ink);
+  max-height: 9.5em;
+  overflow: auto;
 }
 .ho-report strong {
   color: #965112;
@@ -194,6 +196,9 @@
   .handoff .ho-grid {
     grid-template-columns: minmax(0, 1fr);
   }
+  .handoff .ho-preview {
+    order: -1;
+  }
   .handoff .ho-controls {
     max-height: none;
     overflow: visible;
@@ -201,7 +206,7 @@
   }
   .handoff .ho-paper {
     padding: 12px;
-    height: 28dvh;
+    height: 36dvh;
   }
   .handoff .choice button,
   .handoff select,

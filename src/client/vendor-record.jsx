@@ -1,4 +1,4 @@
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { response, useDesk } from "./ui.jsx";
 
 const words = (value) =>
@@ -53,7 +53,7 @@ function CompactFact({ label, value, item, onCite }) {
   );
 }
 
-export function VendorMatterRecord({ record, compact = false, onCite }) {
+export function VendorMatterRecord({ record, compact = false, onCite, onClose, detailsRef }) {
   if (!record) return null;
   const vendor = record.vendor;
   const contract = record.contract || {};
@@ -66,12 +66,25 @@ export function VendorMatterRecord({ record, compact = false, onCite }) {
     ) : null;
   if (compact) {
     return (
-      <details className="vendorRecord compact" aria-label="Vendor and contract record">
+      <details
+        ref={detailsRef}
+        className="vendorRecord compact"
+        aria-label="Vendor and contract record"
+        onToggle={() => window.dispatchEvent(new Event("resize"))}
+      >
         <summary>
           Vendor record
           <span className={`clmPill ${record.vendorConfirmed ? "ok" : "warning"}`}>{sourceLabel(record.vendorSource)}</span>
         </summary>
         <div className="vendorRecordPanel">
+        <div className="vendorRecordPanelHead">
+          <strong>Vendor and contract record</strong>
+          {onClose && (
+            <button type="button" className="outline" onClick={onClose}>
+              Close
+            </button>
+          )}
+        </div>
         {inferredNote}
         {!vendor && <p className="clmSub">No directory vendor is linked to this matter.</p>}
         <div className="vendorFactGrid">
@@ -175,6 +188,7 @@ export function VendorMatterRecord({ record, compact = false, onCite }) {
 export function ReviewVendorRecord() {
   const { doc, jump } = useDesk();
   const [record, setRecord] = useState(null);
+  const details = useRef(null);
   useEffect(() => {
     if (!doc?.id) return;
     const controller = new AbortController();
@@ -188,12 +202,43 @@ export function ReviewVendorRecord() {
       });
     return () => controller.abort();
   }, [doc?.id, doc?.revision, doc?.vendorId]);
+  useEffect(() => {
+    const place = () => {
+      const header = document.querySelector(".desk header");
+      const tools = document.querySelector(".workspace .tools");
+      const bottom = Math.max(
+        header?.getBoundingClientRect().bottom || 0,
+        tools?.getBoundingClientRect().bottom || 0,
+      );
+      document.documentElement.style.setProperty("--vendor-panel-top", `${Math.round(bottom + 8)}px`);
+    };
+    place();
+    window.addEventListener("resize", place);
+    const onKey = (event) => {
+      if (event.key === "Escape" && details.current?.open) {
+        details.current.open = false;
+        details.current.querySelector("summary")?.focus();
+      }
+    };
+    document.addEventListener("keydown", onKey);
+    return () => {
+      window.removeEventListener("resize", place);
+      document.removeEventListener("keydown", onKey);
+    };
+  }, [record]);
   if (!record) return null;
   return (
     <VendorMatterRecord
       record={record}
       compact
-      onCite={(citation) => citation?.clauseId && jump?.(citation.clauseId)}
+      detailsRef={details}
+      onClose={() => {
+        if (details.current) details.current.open = false;
+      }}
+      onCite={(citation) => {
+        if (details.current) details.current.open = false;
+        citation?.clauseId && jump?.(citation.clauseId);
+      }}
     />
   );
 }
