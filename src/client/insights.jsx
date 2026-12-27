@@ -736,7 +736,7 @@ function WorkRow({ item }) {
       <span className={"insDeadline" + (overdue ? " ins-red" : soon ? " ins-amber" : "")}>
         {dueLabel}{due && <small>{dateLabel(due)}</small>}
       </span>
-      <button className="insLink" onClick={open} aria-label={`${link}: ${doc.title}`}>{link} <ArrowRight /></button>
+      <button className="insLink" onClick={open} aria-label={type === "obligation" ? `${link}: ${doc.title} · ${title}` : `${link}: ${doc.title}`}>{link} <ArrowRight /></button>
     </li>
   );
 }

@@ -13,6 +13,10 @@ const CATEGORY_LABELS = {
   security_notice: "Security notice",
   compliance: "Compliance",
   termination_exit: "Termination exit",
+  sla_credit: "SLA credit",
+  insurance: "Insurance certificate",
+  business_review: "Business review",
+  survival: "Surviving duty",
 };
 
 const emptyDraft = () => ({

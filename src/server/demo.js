@@ -277,6 +277,8 @@ function contract(deal, vendor, variables, session) {
   if (deal.saas) {
     section("availability", "Service levels", "Monthly uptime must reach 99.9%. Client earns a service credit of 10% of the monthly fee for any month below that threshold.");
     section("audit", "Assurance", "Provider shall deliver a current SOC 2 Type II report eleven months after the Effective Date and annually thereafter.");
+    section("insurance", "Insurance", "Provider shall maintain a current certificate of insurance and deliver a renewed certificate annually.");
+    section("qbr", "Business reviews", "The parties shall hold a quarterly business review to confirm service performance and open commitments.");
   }
   if (includesRegulatedData) {
     section("privacy", "Data processing",
@@ -288,8 +290,8 @@ function contract(deal, vendor, variables, session) {
     ? "Provider retains its technology and grants Client a nonexclusive license for the agreed use during the term. Client retains all rights in its data and reports."
     : `Ownership in the deliverables shall ${deal.retainRights ? "remain with Provider" : "transfer to Client upon full payment"}. Each party retains its pre-existing materials.`);
   section("indemnity", "Indemnification", deal.oneSided
-    ? "Client shall defend and indemnify Provider against third-party claims resulting from Client’s breach of this Agreement."
-    : "Each party shall defend and indemnify the other party against third-party claims resulting from its own breach of this Agreement.");
+    ? "Client shall defend and indemnify Provider against third-party claims resulting from Client’s breach of this Agreement. Indemnity obligations survive termination for 3 years."
+    : "Each party shall defend and indemnify the other party against third-party claims resulting from its own breach of this Agreement. Indemnity obligations survive termination for 3 years.");
   section("cure", "Remedies", `A party in material breach must cure the breach within ${deal.cure || 30} days after written notice. The other party may terminate this Agreement if the breach remains uncured.`);
   section("law", "Governing law", `This Agreement is governed by the laws of the State of ${governingLaw}. Any amendment must be in writing and signed by both parties.`);
   if (deal.familyRole === "amendment") {

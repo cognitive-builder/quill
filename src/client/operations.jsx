@@ -6,6 +6,7 @@ import Assignment from "./assignment.jsx";
 import { accountLabel } from "./insights-data.js";
 import { mayDecide } from "../domain/assignments.js";
 import StandingRulesPanel from "./standing-rules.jsx";
+import { OBLIGATION_CATEGORY_LABELS } from "../domain/obligations.js";
 
 const CLAUSE_LABELS = {
   liability: "Liability",
@@ -479,14 +480,20 @@ function OperationsPanel({ tab }) {
                         <div style={{ display: "flex", alignItems: "center", gap: 6, flexWrap: "wrap" }}>
                           <strong>{o.title}</strong>
                           <span className="clmSub">{o.docId}</span>
-                          <span className="clmPill info">{o.category}</span>
+                          <span className="clmPill info">{OBLIGATION_CATEGORY_LABELS[o.category] || o.category}</span>
+                          {o.cadence && <span className="clmPill neutral">{o.cadence} cadence</span>}
                           <span className={`clmPill ${o.status === "completed" ? "ok" : "warning"}`}>
                             {["completed", "waived"].includes(o.status) ? o.status : o.dueDate ? `Due ${displayDate(o.dueDate)}`
                               : o.needsReview ? "Needs review" : o.paymentTrigger ? `Awaiting ${o.paymentTrigger}` : "No fixed date"}
                           </span>
                         </div>
                         <div className="clmSub" style={{ marginTop: 3 }}>{displayTextDates(o.summary)}</div>
-                        <div className="clmSub">Owner: {accountLabel(o.owner, o.ownerUsername)}</div>
+                        <div className="clmSub">
+                          Owner: {accountLabel(o.owner, o.ownerUsername)}
+                          {o.creditPercent != null ? ` · Credit ${o.creditPercent}%` : ""}
+                          {o.survivalMonths != null ? ` · Survives ${o.survivalMonths} months` : ""}
+                          {o.survivalKind ? ` · ${o.survivalKind}` : ""}
+                        </div>
                         {!canUpdate(o) && (
                           <div className="clmSub">
                             {o.ownerUsername ? `Only @${o.ownerUsername} can update this obligation.`

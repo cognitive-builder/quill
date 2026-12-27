@@ -1,4 +1,5 @@
 import { compareHiddenChanges, priorityRank } from "../domain/priorities.js";
+import { OBLIGATION_CATEGORY_LABELS } from "../domain/obligations.js";
 import { taskRoute } from "./navigation.js";
 
 // Shared by the dashboard and repository: a drill-down always uses the same
@@ -209,7 +210,10 @@ export function workItems(docs, today = new Date().toISOString().slice(0, 10)) {
         { ownerUsername: s.assigneeUsername, pastSla: s.overdue, urgent: s.waitingDays >= 1 });
     }
     for (const o of d.obligations) {
-      const title = o.category === "renewal" ? (o.autoRenew ? "Auto-renewal notice" : "Renewal decision") : label(o.category);
+      const title = o.category === "renewal" ? (o.autoRenew ? "Auto-renewal notice" : "Renewal decision")
+        : o.survivalKind === "confidentiality" ? "Surviving confidentiality"
+        : o.survivalKind === "indemnity" ? "Surviving indemnity"
+        : OBLIGATION_CATEGORY_LABELS[o.category] || label(o.category);
       add(d, "obligation", o.id, accountLabel(o.owner, o.ownerUsername), title, o.dueDate,
         { ownerUsername: o.ownerUsername, undatedLabel: o.needsReview ? "Needs review"
           : o.paymentTrigger ? `Awaiting ${o.paymentTrigger}` : "No fixed date" });

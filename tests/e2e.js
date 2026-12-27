@@ -1681,7 +1681,7 @@ try {
   if (vanguard) {
     await nav("My Work");
     await click(a, /^All work/);
-    await click(a, `Obligation: ${vanguard.title}`);
+    await click(a, `Obligation: ${vanguard.title} · Auto-renewal notice`);
     const exact = a.locator('[data-obligation-id="obl-demo-item-bank-renewal"]');
     await visible(exact);
     await a.waitForFunction(() => document.querySelectorAll("[data-obligation-id]").length === 1);

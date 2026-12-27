@@ -12,7 +12,23 @@ export const STANDING_RULE_CATEGORIES = [
   "security_notice",
   "compliance",
   "termination_exit",
+  "sla_credit",
+  "insurance",
+  "business_review",
+  "survival",
 ];
+
+export const OBLIGATION_CATEGORY_LABELS = {
+  renewal: "Renewal opt-out",
+  payment: "Payment",
+  security_notice: "Security notice",
+  compliance: "Compliance",
+  termination_exit: "Termination exit",
+  sla_credit: "SLA credit",
+  insurance: "Insurance certificate",
+  business_review: "Business review",
+  survival: "Surviving duty",
+};
 
 export const STANDING_NOTIFY_ROLES = [
   { id: "legal_owner", label: "Legal owner" },
@@ -31,6 +47,10 @@ const CATEGORY_LABELS = {
   security_notice: "security incident notice obligation",
   compliance: "compliance or audit deliverable",
   termination_exit: "termination exit obligation",
+  sla_credit: "SLA credit",
+  insurance: "insurance certificate renewal",
+  business_review: "quarterly business review",
+  survival: "surviving confidentiality or indemnity duty",
 };
 
 export const DEFAULT_STANDING_RULES = [
@@ -186,15 +206,25 @@ export function parseStandingRuleEnglish(text, existing = {}) {
   if (!raw) fail("Write the standing rule in plain English.");
   const lower = raw.toLowerCase();
   let category = existing.category || null;
-  if (/\b(auto-?renew|opt-?out|non-renewal|renewal)\b/.test(lower)) category = "renewal";
-  else if (/\b(security incident|data breach|breach notification|incident notice)\b/.test(lower)) {
+  if (/\b(security incident|data breach|breach notification|incident notice)\b/.test(lower)) {
     category = "security_notice";
-  } else if (/\b(soc\s*2|iso\s*27001|compliance|audit|certificate of insurance)\b/.test(lower)) {
+  } else if (/\b(sla credits?|service[- ]level credits?|service credits?)\b/.test(lower)) {
+    category = "sla_credit";
+  } else if (/\b(insurance certificates?|certificates? of insurance|coi)\b/.test(lower)) {
+    category = "insurance";
+  } else if (/\b(quarterly business reviews?|qbrs?|business reviews?)\b/.test(lower)) {
+    category = "business_review";
+  } else if (/\b(surviv(?:e|ing|al)|surviving confidentiality|surviving indemnity)\b/.test(lower)) {
+    category = "survival";
+  } else if (/\b(soc\s*2|iso\s*27001|compliance|audit)\b/.test(lower)) {
     category = "compliance";
   } else if (/\b(payment|invoice)\b/.test(lower)) category = "payment";
   else if (/\b(terminat|data return|destroy|exit obligation)\b/.test(lower)) category = "termination_exit";
+  else if (/\b(auto-?renew|opt-?out|non-renewal|renewal)\b/.test(lower)) category = "renewal";
   if (!STANDING_RULE_CATEGORIES.includes(category)) {
-    fail("Name the obligation this rule watches, such as auto-renewal opt-out, security notice, or compliance.");
+    fail(
+      "Name the obligation this rule watches, such as auto-renewal opt-out, SLA credit, insurance certificate, business review, or surviving duty.",
+    );
   }
   const daysMatch = lower.match(/\b(\d{1,3})\s*days?\b/);
   const leadDays = daysMatch ? Number(daysMatch[1]) : category === "security_notice" ? 0 : Number(existing.leadDays) || 30;
@@ -214,7 +244,8 @@ export function parseStandingRuleEnglish(text, existing = {}) {
     if (existing.notifyRoles?.length) notifyRoles.push(...existing.notifyRoles);
     else if (category === "renewal") notifyRoles.push("legal_owner", "vendor_owner");
     else if (category === "security_notice") notifyRoles.push("infosec_lead", "privacy_lead");
-    else if (category === "compliance") notifyRoles.push("vendor_mgmt");
+    else if (category === "compliance" || category === "insurance") notifyRoles.push("vendor_mgmt");
+    else if (category === "sla_credit" || category === "business_review") notifyRoles.push("bu_owner", "legal_owner");
     else notifyRoles.push("legal_owner");
   }
   const name = cleanStr(existing.name, 120) || raw.replace(/\.$/, "").slice(0, 80);
@@ -257,6 +288,86 @@ function findCitation(doc, re) {
     }
   }
   return null;
+}
+
+function clauseText(doc, citation) {
+  return doc?.clauses?.find((clause) => clause.id === citation?.clauseId)?.text || citation?.quote || "";
+}
+
+function uniqueNumber(values) {
+  const known = [...new Set(values.filter((value) => Number.isFinite(value)))];
+  return known.length === 1 ? known[0] : null;
+}
+
+function statedCadence(text) {
+  const lower = String(text || "").toLowerCase();
+  const hits = [];
+  if (/\bquarterly\b|\beach quarter\b|\bevery quarter\b/.test(lower)) hits.push("quarterly");
+  if (/\bmonthly\b|\beach month\b|\bevery month\b|\bany month\b/.test(lower)) hits.push("monthly");
+  if (/\bannual(?:ly)?\b|\beach year\b|\bevery year\b|\bannually thereafter\b/.test(lower)) hits.push("annual");
+  return hits.length === 1 ? hits[0] : null;
+}
+
+function recordedCalendarDate(text) {
+  const months = "january february march april may june july august september october november december";
+  const match = String(text || "").match(
+    new RegExp(`\\b(?:20\\d\\d-\\d\\d-\\d\\d|(?:${months.split(" ").join("|")})\\s+\\d{1,2},?\\s+20\\d\\d)\\b`, "i"),
+  );
+  return match ? calendarDate(match[0]) : null;
+}
+
+function scheduledFromEvidence(doc, citation, rows, effectiveDate) {
+  const text = clauseText(doc, citation);
+  const stated = recordedCalendarDate(text);
+  if (stated) return stated;
+  const row = rows.find((item) => item.citation.clauseId === citation.clauseId && item.body.includes(citation.quote));
+  const lag = row?.amounts.find(
+    (q) => q.valid && q.unit === "month" && /^after (?:the )?effective date\b/i.test(q.right),
+  );
+  return addMonthsUtc(effectiveDate, lag?.value);
+}
+
+function creditPercents(text) {
+  return [...String(text || "").matchAll(/\b(\d+(?:\.\d+)?)\s*%/g)].map((match) => Number(match[1]));
+}
+
+function findSurvivalCitation(doc, topic) {
+  for (const clause of doc?.clauses || []) {
+    if (!clause?.text || clause.pendingInsert || (clause.kind && clause.kind !== "p")) continue;
+    if (!topic.test(clause.text) || !/\bsurviv/i.test(clause.text)) continue;
+    const sentences = [...clause.text.matchAll(/(?:[^.!?\n]|\.(?=\d))+[.!?]?/g)];
+    const survival = sentences.find((part) => /\bsurviv/i.test(part[0]) && (topic.test(part[0]) || /\b(?:these|those|such) obligations\b/i.test(part[0])));
+    const topicHit = sentences.find((part) => topic.test(part[0]));
+    const chosen = survival || topicHit;
+    if (!chosen) {
+      return { clauseId: clause.id, start: 0, end: clause.text.length, quote: clause.text };
+    }
+    const start = chosen.index;
+    const quote = chosen[0].trim();
+    const trim = chosen[0].indexOf(quote);
+    return { clauseId: clause.id, start: start + trim, end: start + trim + quote.length, quote };
+  }
+  return null;
+}
+
+function survivalMonthsFrom(text, rows, citation) {
+  const amounts = rows
+    .filter((item) => item.citation.clauseId === citation.clauseId && /\bsurviv/i.test(item.body))
+    .flatMap((row) => (row.amounts || []).filter((q) => q.valid && (q.unit === "year" || q.unit === "month")));
+  if (amounts.length === 1) {
+    const [amount] = amounts;
+    return { survivalMonths: amount.unit === "year" ? amount.value * 12 : amount.value, conflict: false };
+  }
+  if (amounts.length > 1) return { survivalMonths: null, conflict: true };
+  const written = String(text || "").match(
+    /\b(?:survive(?:s|d)?|survival)\b[^.\n]{0,80}\b(?:for(?: a period of)?\s+)?((?:one|two|three|four|five|six|seven|eight|nine|ten|\d+)(?:\s*\(\s*\d+\s*\))?)\s+(years?|months?)\b/i,
+  );
+  if (!written) return { survivalMonths: null, conflict: false };
+  const words = { one: 1, two: 2, three: 3, four: 4, five: 5, six: 6, seven: 7, eight: 8, nine: 9, ten: 10 };
+  const raw = written[1].toLowerCase().replace(/\s*\(\s*\d+\s*\)/, "");
+  const value = words[raw] ?? Number(raw);
+  if (!Number.isFinite(value) || value <= 0) return { survivalMonths: null, conflict: false };
+  return { survivalMonths: written[2].toLowerCase().startsWith("year") ? value * 12 : value, conflict: false };
 }
 
 function datePayment(item, date) {
@@ -376,22 +487,18 @@ export function extractObligations(doc, { now = new Date(), standingRules, leadD
   // 4. Compliance / SOC 2 / Audit obligation
   const auditCit = findCitation(
     doc,
-    /\b(?:SOC\s*2|ISO\s*27001|annual\s+audit|certificate\s+of\s+insurance|audit\s+rights?)\b[^.\n]{0,100}/i,
+    /\b(?:SOC\s*2|ISO\s*27001|annual\s+audit|audit\s+rights?)\b[^.\n]{0,100}/i,
   );
   if (auditCit) {
-    const audit = rows.find(
-      (row) => row.citation.clauseId === auditCit.clauseId && row.body.includes(auditCit.quote),
-    );
-    const lag = audit?.amounts.find(
-      (q) => q.valid && q.unit === "month" && /^after (?:the )?effective date\b/i.test(q.right),
-    );
-    const annualCheck = addMonthsUtc(effectiveDate, lag?.value);
+    const annualCheck = scheduledFromEvidence(doc, auditCit, rows, effectiveDate);
+    const cadence = statedCadence(clauseText(doc, auditCit));
     items.push({
       id: `obl-${doc.id}-compliance`,
       docId: doc.id,
       title: doc.title || doc.matter || doc.id,
       category: "compliance",
       autoRenew: false,
+      cadence,
       summary: `Ongoing compliance/audit obligation: "${auditCit.quote.trim()}"`,
       dueDate: isoDate(annualCheck),
       alertAt: addDaysUtc(annualCheck, -complianceLead)?.toISOString() ?? null,
@@ -422,6 +529,151 @@ export function extractObligations(doc, { now = new Date(), standingRules, leadD
       owner: "Legal Operations",
       status: "open",
       citation: delCit,
+      createdAt: nowDate.toISOString(),
+    });
+  }
+
+  const slaCit = findCitation(
+    doc,
+    /\b(?:SLA\s+credits?|service[- ]level\s+credits?|service\s+credits?)\b[^.\n]{0,140}/i,
+  );
+  if (slaCit) {
+    const text = clauseText(doc, slaCit);
+    const percents = creditPercents(slaCit.quote);
+    const creditPercent = uniqueNumber(percents);
+    const cadence = statedCadence(text);
+    const due = scheduledFromEvidence(doc, slaCit, rows, effectiveDate);
+    const slaLead = reminderLeadDays(options, "sla_credit", 30);
+    items.push({
+      id: `obl-${doc.id}-sla-credit`,
+      docId: doc.id,
+      title: doc.title || doc.matter || doc.id,
+      category: "sla_credit",
+      autoRenew: false,
+      cadence,
+      creditPercent,
+      needsReview: creditPercent == null,
+      summary: creditPercent
+        ? `SLA credit of ${creditPercent}%${cadence ? ` · ${cadence} cadence` : ""}: "${slaCit.quote.trim()}"`
+        : `Review the recorded SLA credit amount: "${slaCit.quote.trim()}"`,
+      dueDate: isoDate(due),
+      alertAt: addDaysUtc(due, -slaLead)?.toISOString() ?? null,
+      contractValueUsd: metrics.contractValueUsd,
+      owner: "Vendor Management",
+      status: "open",
+      citation: slaCit,
+      createdAt: nowDate.toISOString(),
+    });
+  }
+
+  const insuranceCit = findCitation(
+    doc,
+    /\b(?:certificates?\s+of\s+insurance|insurance\s+certificates?)\b[^.\n]{0,140}/i,
+  );
+  if (insuranceCit) {
+    const text = clauseText(doc, insuranceCit);
+    const cadence = statedCadence(text);
+    const due = scheduledFromEvidence(doc, insuranceCit, rows, effectiveDate);
+    const insuranceLead = reminderLeadDays(options, "insurance", 30);
+    items.push({
+      id: `obl-${doc.id}-insurance`,
+      docId: doc.id,
+      title: doc.title || doc.matter || doc.id,
+      category: "insurance",
+      autoRenew: false,
+      cadence,
+      needsReview: !due,
+      summary: due
+        ? `Insurance certificate renewal${cadence ? ` · ${cadence} cadence` : ""}: "${insuranceCit.quote.trim()}"`
+        : `Review the insurance certificate renewal date before scheduling: "${insuranceCit.quote.trim()}"`,
+      dueDate: isoDate(due),
+      alertAt: addDaysUtc(due, -insuranceLead)?.toISOString() ?? null,
+      contractValueUsd: metrics.contractValueUsd,
+      owner: "Vendor Management",
+      status: "open",
+      citation: insuranceCit,
+      createdAt: nowDate.toISOString(),
+    });
+  }
+
+  const reviewCit = findCitation(
+    doc,
+    /\b(?:quarterly\s+business\s+reviews?|QBRs?)\b[^.\n]{0,140}/i,
+  );
+  if (reviewCit) {
+    const text = clauseText(doc, reviewCit);
+    const cadence = statedCadence(text) || (/\bquarterly\b|\bQBRs?\b/i.test(text) ? "quarterly" : null);
+    const due = scheduledFromEvidence(doc, reviewCit, rows, effectiveDate);
+    const reviewLead = reminderLeadDays(options, "business_review", 30);
+    items.push({
+      id: `obl-${doc.id}-business-review`,
+      docId: doc.id,
+      title: doc.title || doc.matter || doc.id,
+      category: "business_review",
+      autoRenew: false,
+      cadence,
+      needsReview: !due,
+      summary: due
+        ? `Quarterly business review${cadence ? ` · ${cadence} cadence` : ""}: "${reviewCit.quote.trim()}"`
+        : `Review the quarterly business review date before scheduling: "${reviewCit.quote.trim()}"`,
+      dueDate: isoDate(due),
+      alertAt: addDaysUtc(due, -reviewLead)?.toISOString() ?? null,
+      contractValueUsd: metrics.contractValueUsd,
+      owner: doc.owner || doc.lifecycle?.owner || "Legal Operations",
+      status: "open",
+      citation: reviewCit,
+      createdAt: nowDate.toISOString(),
+    });
+  }
+
+  const confidentialityCit = findSurvivalCitation(doc, /\bconfidential(?:ity)?\b/i);
+  if (confidentialityCit) {
+    const text = clauseText(doc, confidentialityCit);
+    const { survivalMonths, conflict } = survivalMonthsFrom(text, rows, confidentialityCit);
+    items.push({
+      id: `obl-${doc.id}-survival-confidentiality`,
+      docId: doc.id,
+      title: doc.title || doc.matter || doc.id,
+      category: "survival",
+      autoRenew: false,
+      survivalKind: "confidentiality",
+      survivalMonths,
+      needsReview: conflict || survivalMonths == null,
+      summary: survivalMonths
+        ? `Surviving confidentiality for ${survivalMonths} months after termination: "${confidentialityCit.quote.trim()}"`
+        : `Review the surviving confidentiality period: "${confidentialityCit.quote.trim()}"`,
+      dueDate: null,
+      alertAt: null,
+      contractValueUsd: metrics.contractValueUsd,
+      owner: "Legal Operations",
+      status: "open",
+      citation: confidentialityCit,
+      createdAt: nowDate.toISOString(),
+    });
+  }
+
+  const indemnityCit = findSurvivalCitation(doc, /\bindemn/i);
+  if (indemnityCit) {
+    const text = clauseText(doc, indemnityCit);
+    const { survivalMonths, conflict } = survivalMonthsFrom(text, rows, indemnityCit);
+    items.push({
+      id: `obl-${doc.id}-survival-indemnity`,
+      docId: doc.id,
+      title: doc.title || doc.matter || doc.id,
+      category: "survival",
+      autoRenew: false,
+      survivalKind: "indemnity",
+      survivalMonths,
+      needsReview: conflict || survivalMonths == null,
+      summary: survivalMonths
+        ? `Surviving indemnity for ${survivalMonths} months after termination: "${indemnityCit.quote.trim()}"`
+        : `Review the surviving indemnity period: "${indemnityCit.quote.trim()}"`,
+      dueDate: null,
+      alertAt: null,
+      contractValueUsd: metrics.contractValueUsd,
+      owner: "Legal Operations",
+      status: "open",
+      citation: indemnityCit,
       createdAt: nowDate.toISOString(),
     });
   }
