@@ -19,6 +19,7 @@ import {
   updateObligationStatus,
   validateStandingRule,
 } from "../domain/obligations.js";
+import { buildCashFlowRollup } from "../domain/cashflow.js";
 import { computeLegalOpsRoi } from "../domain/analytics.js";
 import { computeUsageDashboard } from "../domain/usage.js";
 import {
@@ -425,6 +426,7 @@ export async function handleV1Api({
     const standingRules = getStandingRules();
     const alerts = evaluateStandingAlerts(filtered, standingRules);
     const commitments = buildMonthlyCommitments(filtered);
+    const cashFlow = buildCashFlowRollup([...store.documents()], { docId: docId || undefined });
     return json({
       apiVersion: "v1",
       obligations: filtered,
@@ -435,6 +437,7 @@ export async function handleV1Api({
       notifyRoles: STANDING_NOTIFY_ROLES,
       canEditStandingRules: !store.protectedMode || actor?.role === "owner",
       monthlyCommitments: commitments,
+      cashFlow,
     });
   }
 
@@ -480,6 +483,7 @@ export async function handleV1Api({
         standingRules,
         alerts: evaluateStandingAlerts(obligations, standingRules),
         monthlyCommitments: buildMonthlyCommitments(obligations),
+        cashFlow: buildCashFlowRollup([...store.documents()]),
         watches: watches.filter(Boolean),
       });
     }
@@ -515,6 +519,7 @@ export async function handleV1Api({
         alerts: evaluateStandingAlerts(scheduled, standingRules),
         standingRules,
         monthlyCommitments: buildMonthlyCommitments(scheduled),
+        cashFlow: buildCashFlowRollup([...store.documents()]),
       });
     }
 
