@@ -1369,7 +1369,7 @@ export function createHandler(options) {
         return json(getWorkflows());
       }
       if (post && route === "/api/workflows") {
-        const user = store.require(req, store.protectedMode);
+        const user = store.require(req, true);
         const wf = validateWorkflowTemplate(body);
         for (const tpl of wf.templates || []) {
           const lint = lintTemplate(tpl.body || "");
