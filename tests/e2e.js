@@ -1178,7 +1178,9 @@ async function checkContractLifecycle(page) {
   await page.goto(`${origin}/?id=sample`);
   await visible(page.locator(".desk .stage"));
   await visible(page.getByRole("button", { name: "Draft", exact: true }));
-  await visible(page.getByLabel("Vendor and contract record"));
+  const reviewRecord = page.getByLabel("Vendor and contract record");
+  await visible(reviewRecord);
+  await reviewRecord.locator("summary").click();
   await visible(page.getByText("Matched from contract"));
   await page.goto(`${origin}/?view=approvals&id=sample&tab=lifecycle`);
   await visible(page.getByLabel("Vendor and contract record"));

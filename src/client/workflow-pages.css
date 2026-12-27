@@ -252,7 +252,6 @@
   padding: 3px;
 }
 .workflowPage .vendorRecord {
-  grid-area: auto;
   border: 0;
   background: transparent;
   padding: 0;

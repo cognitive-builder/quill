@@ -174,8 +174,8 @@ a {
   height: 100dvh;
   display: grid;
   grid-template-columns: var(--rail) 1fr;
-  grid-template-rows: var(--head) auto 1fr;
-  grid-template-areas: "rail top" "rail record" "rail desk";
+  grid-template-rows: var(--head) 1fr;
+  grid-template-areas: "rail top" "rail desk";
 }
 .rail {
   grid-area: rail;
@@ -252,14 +252,16 @@ a {
   background: #fbdcc8;
 }
 .vendorRecord {
-  grid-area: record;
   border-bottom: 1px solid var(--line);
   background: #f8fafc;
   padding: 8px 16px 10px;
 }
 .vendorRecord.compact {
-  max-height: 28vh;
-  overflow: auto;
+  position: relative;
+  border: 0;
+  background: transparent;
+  padding: 0;
+  max-height: none;
 }
 .vendorRecord.compact summary {
   display: flex;
@@ -267,6 +269,22 @@ a {
   gap: 8px;
   cursor: pointer;
   font-weight: 600;
+  white-space: nowrap;
+}
+.vendorRecord.compact .vendorRecordPanel {
+  position: fixed;
+  top: calc(var(--head) + 8px);
+  left: calc(var(--rail) + 16px);
+  right: 16px;
+  z-index: 30;
+  width: auto;
+  max-height: min(60vh, 520px);
+  overflow: auto;
+  padding: 10px 12px 12px;
+  border: 1px solid var(--line);
+  border-radius: 10px;
+  background: #f8fafc;
+  box-shadow: 0 10px 28px #10244a1f;
 }
 .vendorFactGrid {
   display: grid;
@@ -1675,11 +1693,18 @@ input[type="checkbox"] {
 }
 @media (max-width: 520px) {
   .desk {
-    grid-template-rows: auto auto 1fr;
+    grid-template-rows: auto 1fr;
   }
-  .vendorRecord.compact {
-    max-height: none;
-    padding: 8px 12px;
+  .vendorRecord.compact summary {
+    white-space: normal;
+    max-width: 46vw;
+  }
+  .vendorRecord.compact .vendorRecordPanel {
+    position: fixed;
+    left: 12px;
+    right: 12px;
+    top: 72px;
+    width: auto;
   }
   .vendorFactGrid {
     grid-template-columns: repeat(2, minmax(0, 1fr));

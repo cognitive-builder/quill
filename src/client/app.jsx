@@ -618,7 +618,6 @@ function App({ role = "owner", protectedMode = false, name: login, username, man
         <div className="desk">
           <Sidebar compact />
           <Header />
-          <ReviewVendorRecord />
           <main>
             {visible && (
               <>
@@ -845,6 +844,7 @@ function Header() {
           </div>
         );
       })()}
+      <ReviewVendorRecord />
       <Icon
         icon={PanelLeft}
         className="wsMenuBtn"

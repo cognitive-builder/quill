@@ -66,11 +66,12 @@ export function VendorMatterRecord({ record, compact = false, onCite }) {
     ) : null;
   if (compact) {
     return (
-      <details className="vendorRecord compact" aria-label="Vendor and contract record" open>
+      <details className="vendorRecord compact" aria-label="Vendor and contract record">
         <summary>
-          Vendor and contract record
+          Vendor record
           <span className={`clmPill ${record.vendorConfirmed ? "ok" : "warning"}`}>{sourceLabel(record.vendorSource)}</span>
         </summary>
+        <div className="vendorRecordPanel">
         {inferredNote}
         {!vendor && <p className="clmSub">No directory vendor is linked to this matter.</p>}
         <div className="vendorFactGrid">
@@ -117,6 +118,7 @@ export function VendorMatterRecord({ record, compact = false, onCite }) {
             item={contract.liabilityCap || { label: "Liability cap" }}
             onCite={onCite}
           />
+        </div>
         </div>
       </details>
     );
