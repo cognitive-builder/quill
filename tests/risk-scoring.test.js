@@ -269,6 +269,61 @@ test("dollar exposure uses only stated figures and stays blank when the fee peri
   assert.match(unknown.clauseScores[0].whyItMatters, /fee period is not stated/);
 });
 
+test("each ranked issue keeps its own why-it-matters, quote, and exposure", () => {
+  const doc = uploaded(
+    "Annual SaaS platform fees are $2,000,000.",
+    "The initial term is 12 months from the Effective Date.",
+    "Provider aggregate liability is limited to three (3) months of fees.",
+    "Client shall pay undisputed invoices within fifteen (15) days of receipt.",
+    "Provider owns all deliverables created under this Agreement.",
+  );
+  doc.changes = [
+    {
+      id: "chg-cap",
+      ruleId: "liability",
+      clauseId: "p3",
+      status: "proposed",
+      priority: "High",
+      title: "Raise liability cap to 12 months",
+      before: "Provider aggregate liability is limited to three (3) months of fees.",
+      after: "Provider aggregate liability is limited to twelve (12) months of fees.",
+    },
+    {
+      id: "chg-pay",
+      ruleId: "payment",
+      clauseId: "p4",
+      status: "proposed",
+      priority: "Medium",
+      title: "Extend payment terms",
+      before: "Client shall pay undisputed invoices within fifteen (15) days of receipt.",
+      after: "Client shall pay undisputed invoices within thirty (30) days of receipt.",
+    },
+    {
+      id: "chg-own",
+      ruleId: "ownership",
+      clauseId: "p5",
+      status: "proposed",
+      priority: "High",
+      title: "Clarify deliverable ownership",
+      before: "Provider owns all deliverables created under this Agreement.",
+      after: "Client owns all deliverables created under this Agreement.",
+    },
+  ];
+  const risk = scoreDocumentRisk(doc, { playbook: starterMsa() });
+  const byRule = Object.fromEntries(risk.rankedIssues.map((item) => [item.ruleId, item]));
+  assert.match(byRule.liability.whyItMatters, /liability clause/i);
+  assert.match(byRule.liability.quote, /three \(3\) months of fees/);
+  assert.ok(byRule.liability.exposureUsd > 0 || /Exposure is not stated|uncapped|dollar/i.test(byRule.liability.exposureBasis));
+  assert.match(byRule.payment.whyItMatters, /payment clause/i);
+  assert.doesNotMatch(byRule.payment.whyItMatters, /Liability is limited|Stated term is 12 months/);
+  assert.match(byRule.payment.quote, /fifteen \(15\) days/);
+  assert.equal(byRule.payment.exposureBasis, "Exposure is not stated.");
+  assert.match(byRule.ownership.whyItMatters, /ownership clause/i);
+  assert.doesNotMatch(byRule.ownership.whyItMatters, /Liability is limited|Stated term is 12 months/);
+  assert.match(byRule.ownership.quote, /Provider owns all deliverables/);
+  assert.equal(byRule.ownership.exposureBasis, "Exposure is not stated.");
+});
+
 test("ranked clause scores stay between 0 and 100", () => {
   const doc = uploaded("Provider’s aggregate liability is uncapped.");
   doc.rules = [{ id: "f", clauseId: "p1", ruleId: "liability", outcome: "Flagged", title: "Liability cap", priority: "High" }];

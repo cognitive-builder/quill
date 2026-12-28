@@ -836,7 +836,7 @@ export function buildMonthlyCommitments(obligations = []) {
 export function updateObligationStatus(
   obligations,
   obligationId,
-  { status, owner, note, paymentStartDate, actor = "Reviewer" },
+  { status, owner, note, paymentStartDate, dueDate, actor = "Reviewer" },
 ) {
   if (status && !OBLIGATION_STATUSES.includes(status)) {
     throw Object.assign(new Error(`Invalid obligation status: ${status}`), { status: 400 });
@@ -854,8 +854,14 @@ export function updateObligationStatus(
         status: 400,
       });
     }
+    if (dueDate !== undefined && !calendarDate(dueDate)) {
+      throw Object.assign(new Error("Choose a valid obligation date."), { status: 400 });
+    }
+    const dated = dueDate === undefined
+      ? obl
+      : { ...obl, dueDate: isoDate(calendarDate(dueDate)), needsReview: false };
     return {
-      ...(paymentStartDate === undefined ? obl : datePayment(obl, paymentStartDate)),
+      ...(paymentStartDate === undefined ? dated : datePayment(dated, paymentStartDate)),
       ...(status ? { status } : {}),
       ...(owner !== undefined ? { owner: String(owner).slice(0, 80) } : {}),
       ...(note !== undefined ? { note: String(note).slice(0, 500) } : {}),

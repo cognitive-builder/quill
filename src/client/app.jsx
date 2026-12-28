@@ -32,7 +32,7 @@ import {
   MousePointer2,
   NotebookText,
 } from "lucide-react";
-import { Context, useDesk, Avatar, Menu, Icon, Diff, PendingEdit, headingFor, word, openChange, response } from "./ui.jsx";
+import { Context, useDesk, Avatar, Menu, Icon, Diff, PendingEdit, headingFor, word, openChange, response, SkipLink } from "./ui.jsx";
 import { InlineEditor, ReviewBalloon, SelectionBar, TrackChangesToggle } from "./document-edit.jsx";
 import { canEditParagraph, draftFromEdit, workingText } from "../domain/document-edit.js";
 import { useNavigation } from "./navigation.js";
@@ -268,7 +268,7 @@ function App({ role = "owner", protectedMode = false, name: login, username, man
   useEffect(() => {
     setNavOpen(false);
     if (reviewing && doc) document.title = doc.title + " · Quill";
-  }, [route, doc?.title]);
+  }, [route, doc?.title, reviewing]);
   useEffect(() => {
     if (!reviewing) setAssistantOpen(false);
   }, [route.view]);
@@ -557,7 +557,7 @@ function App({ role = "owner", protectedMode = false, name: login, username, man
   }
   if (!doc || (boundId && doc.id !== requestedId))
     return (
-      <main className="loading">
+      <main className="loading" id="main" tabIndex={-1}>
         <Feather /> {error || "Opening Quill…"}
         {error && <a href="/">Back to Home</a>}
       </main>
@@ -704,9 +704,10 @@ function App({ role = "owner", protectedMode = false, name: login, username, man
         </div>
       ) : reviewing ? (
         <div className="desk">
+          <SkipLink />
           <Sidebar compact />
           <Header />
-          <main>
+          <main id="main" tabIndex={-1}>
             {visible && (
               <>
                 <Outline />
@@ -1023,7 +1024,7 @@ function Outline() {
                 <span className={"riskScorePill " + riskTone(item.score)} title={`Risk ${item.score} of 100`}>
                   {item.score}
                 </span>
-                <div>{item.title}</div>
+                <div className="rankedTitle">{item.title}</div>
               </button>
             ))}
           </div>
@@ -1240,7 +1241,7 @@ function Manuscript() {
                 <span className={"riskScorePill " + riskTone(item.score)} title={`Risk ${item.score} of 100`}>
                   {item.score}
                 </span>
-                <span>{item.title}</span>
+                <span className="rankedTitle">{item.title}</span>
               </button>
             ))}
           </div>

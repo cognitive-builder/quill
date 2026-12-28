@@ -168,6 +168,25 @@ export default function OperationsPage() {
   );
 }
 
+function ConfirmDate({ item, busy, update }) {
+  const [date, setDate] = useState(item.dueDate || "");
+  return (
+    <form className="row" style={{ marginTop: 8, flexWrap: "wrap" }} onSubmit={(e) => {
+      e.preventDefault();
+      update(item.id, { dueDate: date });
+    }}>
+      <label className="clmSub">
+        Confirm date{" "}
+        <input type="date" required aria-label={`Confirm date · ${item.title}`} value={date}
+          onChange={(e) => setDate(e.target.value)} disabled={busy} />
+      </label>
+      {date && date !== item.dueDate && (
+        <button type="submit" className="outline" disabled={busy}>Confirm date</button>
+      )}
+    </form>
+  );
+}
+
 function InvoiceDate({ item, busy, update }) {
   const [date, setDate] = useState(item.paymentStartDate || "");
   const label = item.paymentTrigger === "invoice receipt" ? "Invoice received" : "Invoice date";
@@ -273,7 +292,7 @@ function OperationsPanel({ tab }) {
         body: JSON.stringify({ type: "update", obligationId, ...fields }),
       });
       refresh();
-      toast(fields.status ? `Obligation marked ${fields.status}` : "Payment deadline updated");
+      toast(fields.status ? `Obligation marked ${fields.status}` : fields.dueDate ? "Obligation date confirmed" : "Payment deadline updated");
     } catch (err) {
       toast(err.message);
       refresh();
@@ -489,7 +508,7 @@ function OperationsPanel({ tab }) {
                           {o.cadence && <span className="clmPill neutral">{o.cadence} cadence</span>}
                           <span className={`clmPill ${o.status === "completed" ? "ok" : "warning"}`}>
                             {["completed", "waived"].includes(o.status) ? o.status : o.dueDate ? `Due ${displayDate(o.dueDate)}`
-                              : o.needsReview ? "Needs review" : o.paymentTrigger ? `Awaiting ${o.paymentTrigger}` : "No fixed date"}
+                              : o.needsReview ? "Needs review" : o.paymentTrigger ? `Awaiting ${o.paymentTrigger}` : "Confirm date"}
                           </span>
                         </div>
                         <div className="clmSub" style={{ marginTop: 3 }}>{displayTextDates(o.summary)}</div>
@@ -510,6 +529,9 @@ function OperationsPanel({ tab }) {
                         {o.citation?.quote && <details open={!!target} className="clmSub"><summary>Source clause</summary>{o.citation.quote}</details>}
                         {canUpdate(o) && o.paymentDays && ["open", "in_progress"].includes(o.status) && (
                           <InvoiceDate key={o.paymentStartDate} item={o} busy={busy} update={updateObligation} />
+                        )}
+                        {canUpdate(o) && !o.dueDate && ["open", "in_progress"].includes(o.status) && (
+                          <ConfirmDate key={`${o.id}-confirm`} item={o} busy={busy} update={updateObligation} />
                         )}
                       </div>
                       {!matter && protectedMode && role === "owner" && (

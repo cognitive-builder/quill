@@ -459,6 +459,12 @@
   color: var(--muted);
   font-size: 13px;
 }
+.wsEmpty p {
+  margin: 0 0 10px;
+}
+.wsEmpty .outline {
+  min-height: 44px;
+}
 .wsBooks {
   display: grid;
   grid-template-columns: minmax(210px, 30%) 1fr;

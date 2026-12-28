@@ -34,7 +34,7 @@ import {
   Users,
   X,
 } from "lucide-react";
-import { Avatar, Icon, response, useDesk } from "./ui.jsx";
+import { Avatar, Icon, SkipLink, response, useDesk } from "./ui.jsx";
 import { assistantMatter, draftingMatter, locationFor, pageParams, reviewMatter, taskRoute } from "./navigation.js";
 import { accountLabel, homePriorities, matterReference, records, workItems } from "./insights-data.js";
 import { Contracts, Dashboard, MyWork } from "./insights.jsx";
@@ -204,6 +204,7 @@ export function Workspace() {
   }, [label]);
   return (
     <div className="ws">
+      <SkipLink />
       <Sidebar />
       <div className="wsMain">
         <div className="wsTop">
@@ -245,7 +246,7 @@ export function Workspace() {
         </div>
         <div className="wsBody">
           <div className="wsScroll">
-            <main className="wsContent">
+            <main className="wsContent" id="main" tabIndex={-1}>
               {!ownTitle && <h1>{label}</h1>}
               {Page ? (
                 <Page key={route.view} />
@@ -479,7 +480,16 @@ function Home() {
               <ChevronRight />
             </button>
           ))}
-          {!drafts.length && <p className="wsEmpty">No saved intakes to continue.</p>}
+          {!drafts.length && (
+            <div className="wsEmpty">
+              <p>No saved intakes to continue.</p>
+              {role !== "viewer" && (
+                <button type="button" className="outline" onClick={() => navigate("intake")}>
+                  Start an intake
+                </button>
+              )}
+            </div>
+          )}
         </Section>
         <Section title="Returned drafts" view="contracts">
           {returned.slice(0, 5).map((d) => (
