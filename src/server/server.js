@@ -82,7 +82,17 @@ import {
   seedBlueprints,
   validateBlueprint,
 } from "../domain/blueprints.js";
-import { generatePacket, lintTemplate } from "../domain/assembly.js";
+import { generatePacket, lintTemplate, textToClauses } from "../domain/assembly.js";
+import {
+  applyCitedAiTriage,
+  applyPacketDecision,
+  buildFrontDoorView,
+  DEFAULT_TRIAGE_RULES,
+  evaluateTriage,
+  mergeFrontDoorPackets,
+  normalizePacket,
+  seedFrontDoorPackets,
+} from "../domain/front-door.js";
 import {
   addMatrixColumn,
   auditMatrixCell,
@@ -252,6 +262,7 @@ const bodyLimits = {
   "/api/families": 128_000, "/api/memory": 128_000,
   "/api/workflows": 200_000, "/api/workflows/sessions": 200_000, "/api/workflows/sessions/update": 200_000,
   "/api/blueprints": 200_000, "/api/blueprints/autofill": 28_000_000, "/api/blueprints/confirm": 200_000,
+  "/api/front-door": 64_000,
   "/api/playbooks/generate": 200_000, "/api/playbooks/import": 28_000_000, "/api/projects": 200_000,
   "/api/mcp": 262_144, "/mcp": 262_144, "/api/matrix": 512_000,
   "/api/action": 8_000_000, "/api/first-pass": 8_000_000, "/api/import-pdf": 28_000_000,
@@ -379,6 +390,18 @@ export function createHandler(options) {
     if (doc.lifecycle?.activationGate) doc.lifecycle.activationGate.approvalsComplete = !steps.some(isOpenApproval);
   }
   const getWorkflowSessions = () => store.readCollection("workflow-sessions", []);
+  const getFrontDoorPackets = () => {
+    const stored = store.readCollection("front-door-packets", null);
+    if (Array.isArray(stored)) return stored;
+    return store.readCollection("demo-seed", null) ? seedFrontDoorPackets(new Date(store.now())) : [];
+  };
+  const frontDoorView = () => buildFrontDoorView({
+    packets: getFrontDoorPackets(),
+    sessions: getWorkflowSessions(),
+    docs: [...store.documents()],
+    rules: DEFAULT_TRIAGE_RULES,
+    aiAvailable: store.aiEnabled() && Boolean(provider),
+  });
   const getMatrices = () => store.readCollection("matrices", []);
   const getFamilies = () => store.readCollection("families", []);
   const getMemory = () => store.readCollection("memory", createMemoryStore);
@@ -1619,6 +1642,103 @@ export function createHandler(options) {
       }
       if (req.method === "GET" && route === "/api/workflows/sessions") {
         return json(getWorkflowSessions());
+      }
+      if (req.method === "GET" && route === "/api/front-door") {
+        return json(frontDoorView());
+      }
+      if (post && route === "/api/front-door") {
+        const user = store.require(req);
+        store.authorize(user, "import");
+        const packets = mergeFrontDoorPackets(getFrontDoorPackets(), getWorkflowSessions());
+        const now = new Date(store.now()).toISOString();
+        const actorName = user.name || "Alex Morgan";
+        if (body.type === "ingest") {
+          const packet = normalizePacket({ ...body.packet, requester: body.packet?.requester || actorName }, { now });
+          check(!packets.some((item) => item.id === packet.id), "That packet is already in the Front Door.", 409);
+          store.writeCollection("front-door-packets", [packet, ...packets]);
+          store.log(user, `Received Front Door packet ${packet.id}`);
+          return json({ packet, view: frontDoorView() });
+        }
+        const targets = body.type === "triage_all"
+          ? packets.filter((packet) => packet.status === "inbox")
+          : packets.filter((packet) => packet.id === body.packetId);
+        check(body.type === "triage_all" || targets.length, "Packet not found.", 404);
+        const nextPackets = [...packets];
+        const sessions = getWorkflowSessions();
+        let sessionsChanged = false;
+        for (const packet of targets) {
+          if (packet.status !== "inbox") continue;
+          let decision;
+          if (body.type === "decide") {
+            decision = {
+              action: body.action,
+              ruleId: "counsel",
+              reason: body.action === "skip" ? "Counsel skipped this packet." : "Counsel opened a review for this packet.",
+              citations: [],
+              aiUsed: false,
+            };
+          } else {
+            decision = evaluateTriage(packet);
+            if (decision.action === "needs_human_review" && body.useAi === true && store.aiEnabled() && provider) {
+              try {
+                const raw = await store.outsideTransaction(() => provider.complete({
+                  system: 'Return JSON only: {"action":"create_review"|"skip","quote":"exact packet wording","reason":"short reason"}. The quote must appear in the packet.',
+                  input: JSON.stringify({
+                    title: packet.title,
+                    subject: packet.subject,
+                    body: packet.body,
+                    attachment: packet.attachment,
+                  }),
+                }));
+                const cited = applyCitedAiTriage(packet, JSON.parse(raw));
+                if (cited) decision = cited;
+              } catch {
+                // Keep the deterministic Needs Human Review result when cited AI is unavailable.
+              }
+            }
+            if (decision.action === "needs_human_review") {
+              if (body.type === "triage") check(false, "No deterministic rule matched. Create a review or skip this packet.");
+              continue;
+            }
+          }
+          let updated = applyPacketDecision(packet, decision, { actor: actorName, now });
+          if (decision.action === "create_review") {
+            const sourceText = packet.attachment?.text || packet.body || packet.title;
+            const parsed = textToClauses(sourceText, packet.title);
+            const createdDoc = create(randomUUID(), parsed, actorName);
+            createdDoc.businessUnitId = packet.businessUnitId || null;
+            const name = String(packet.counterpartyName || "").trim().toLowerCase();
+            const vendor = packet.vendorId
+              ? getVendors().find((item) => item.id === packet.vendorId)
+              : name && getVendors().find((item) => item.legalName.toLowerCase().includes(name) || (item.aliases || []).some((alias) => alias.toLowerCase() === name));
+            createdDoc.vendorId = vendor?.id || packet.vendorId || null;
+            createdDoc.dealVariables = {
+              ...(packet.counterpartyName && { counterpartyName: packet.counterpartyName }),
+              ...(packet.requester && { businessRequester: packet.requester }),
+            };
+            createdDoc.lifecycle = transitionLifecycle(createdDoc, {
+              to: "internal_review",
+              actor: actorName,
+              reason: decision.reason,
+            });
+            save(createdDoc, user);
+            updated = { ...updated, linkedReviewId: createdDoc.id };
+            if (packet.sessionId) {
+              const index = sessions.findIndex((session) => session.id === packet.sessionId);
+              if (index >= 0 && !sessions[index].linkedReviewId) {
+                sessions[index] = { ...sessions[index], linkedReviewId: createdDoc.id };
+                sessionsChanged = true;
+              }
+            }
+          }
+          const at = nextPackets.findIndex((item) => item.id === packet.id);
+          if (at >= 0) nextPackets[at] = updated;
+          else nextPackets.unshift(updated);
+        }
+        store.writeCollection("front-door-packets", nextPackets);
+        if (sessionsChanged) store.writeCollection("workflow-sessions", sessions);
+        store.log(user, body.type === "triage_all" ? "Applied Front Door triage rules" : `Triaged Front Door packet ${body.packetId}`);
+        return json({ view: frontDoorView() });
       }
       const updatingIntake = route === "/api/workflows/sessions/update";
       const pushingIntake = route === "/api/workflows/sessions/push";

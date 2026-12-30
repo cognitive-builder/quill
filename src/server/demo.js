@@ -11,6 +11,7 @@ import { createMatrix } from "../domain/matrix.js";
 import { starterMsa } from "../domain/playbook.js";
 import { resolveEffectivePolicy, seedBusinessUnits, seedVendors, validateVendorProfile } from "../domain/vendors.js";
 import { createWorkflowSession, seedWorkflows } from "../domain/workflows.js";
+import { seedFrontDoorPackets } from "../domain/front-door.js";
 import { briefCalendarDay } from "../domain/portfolio.js";
 import { demoMatterTags } from "../domain/repository.js";
 import { createMemoryStore, syncMemoryFromWorkspace } from "../domain/memory.js";
@@ -480,6 +481,7 @@ export function seedDemoWorkspace(store, now = new Date()) {
   ];
   const collections = {
     "business-units": units, vendors, workflows, "workflow-sessions": sessions, obligations, families,
+    "front-door-packets": seedFrontDoorPackets(now),
     matrices: [demoMatrix(records.map(({ doc }) => doc), at(0))],
     memory: syncMemoryFromWorkspace(createMemoryStore(), records.map(({ doc }) => doc), { now }),
     "demo-seed": { version: 1, completedAt: at(0), documentCount: records.length },

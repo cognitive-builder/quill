@@ -90,6 +90,17 @@ curl -s -X POST http://127.0.0.1:4180/api/v1/contracts/sample/lifecycle \
 
 Transitions use the same guards as the desk, including approval completion and the Activate Contract confirmation. Only the matter owner or a workspace owner can write lifecycle changes.
 
+### Legal Front Door
+
+```sh
+curl -s http://127.0.0.1:4180/api/front-door
+curl -s -X POST http://127.0.0.1:4180/api/front-door \
+  -H 'Content-Type: application/json' \
+  -d '{"type":"triage_all"}'
+```
+
+`GET /api/front-door` returns the inbound packet inbox, Tasks Created and Tasks Skipped audit buckets, the saved triage rules, and a Kanban of active reviews. Columns use recorded lifecycle state and Currently with, including Needs Human Review and Agents working. Deterministic rules create a review when a contract is attached and skip automated renewal invoices. Unmatched packets stay in the inbox for counsel. Cited AI stays off unless an owner enables it and a provider is configured; a suggestion is kept only when its quote appears in the packet. Triage works with `QUILL_AI_KEY` unset.
+
 ### Obligations and standing alerts
 
 ```sh

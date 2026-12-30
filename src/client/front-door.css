@@ -1,0 +1,79 @@
+.frontDoorPage.clmWrap {
+  max-width: 1460px;
+  width: 100%;
+  margin-inline: auto;
+  gap: 18px;
+  overflow-wrap: anywhere;
+}
+.frontDoorLead {
+  margin: 0;
+}
+.frontDoorRules {
+  display: grid;
+  gap: 8px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+.frontDoorRules li {
+  display: grid;
+  gap: 2px;
+  padding: 10px 12px;
+  border: 1px solid var(--line, #e1e6ef);
+  border-radius: 10px;
+  background: #fff;
+}
+.frontDoorBoard {
+  display: grid;
+  grid-template-columns: repeat(5, minmax(180px, 1fr));
+  gap: 12px;
+  overflow-x: auto;
+  padding-bottom: 4px;
+}
+.frontDoorColumn {
+  min-width: 0;
+  display: grid;
+  align-content: start;
+  gap: 8px;
+  padding: 12px;
+  border: 1px solid var(--line, #e1e6ef);
+  border-radius: 12px;
+  background: #f7f8fb;
+}
+.frontDoorColumn h2 {
+  margin: 0;
+  font-size: 13px;
+  font-weight: 650;
+}
+.frontDoorCard {
+  display: grid;
+  gap: 6px;
+  width: 100%;
+  padding: 10px;
+  border: 1px solid var(--line, #e1e6ef);
+  border-radius: 10px;
+  background: #fff;
+  text-align: left;
+}
+.frontDoorCard strong {
+  font-size: 13px;
+  overflow-wrap: anywhere;
+  white-space: normal;
+}
+.frontDoorMeta {
+  color: var(--muted, #4e5d68);
+  font-size: 12px;
+}
+.frontDoorCite {
+  margin: 0;
+  padding: 8px 10px;
+  border-left: 3px solid #0f5c59;
+  background: #f4faf9;
+  font-size: 12.5px;
+}
+@media (max-width: 900px) {
+  .frontDoorBoard {
+    grid-template-columns: 1fr;
+    overflow-x: visible;
+  }
+}

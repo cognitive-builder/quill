@@ -52,7 +52,7 @@ These paths ran with AI unset:
 | Playbook library and Word/TXT/JSON import | Starter MSA / NDA / DPA; import works with AI off |
 | Tabular matrix | Deterministic extraction and cited cells |
 | Deal Desk Copilot | Deterministic five-step trace after the intended matter is open |
-| Intake, Approvals, Vendors, Workflows, Obligations, Usage | Workspace records |
+| Intake, Blueprints, Front Door, Approvals, Vendors, Workflows, Obligations, Usage | Workspace records |
 | Administration workspace policy | Readable toggles for SLA, escalation, paper deflection, governing law, Privacy / SOX routing, and privilege headers |
 | `/word.html` pane | Same review inspector; Word itself was not connected |
 
@@ -114,7 +114,7 @@ Terms below are labels or concepts the product uses on this commit.
 Main navigation on this walk:
 
 **Workspace:** Home · Dashboard · Ask Quill · Handbook · My Work  
-**Contracts:** Contracts · Review Desk · Intake · Approvals · Vendors  
+**Contracts:** Contracts · Review Desk · Intake · Blueprints · Front Door · Approvals · Vendors  
 **Operations:** Playbooks · Workflows · Portfolio · Obligations · Usage · Reports · Administration  
 
 Header: **Search contracts** (`⌘ K`), **Ask Quill**, notifications.
@@ -322,6 +322,8 @@ Open the intended matter before you run Copilot so the citation and the memory l
 **Workflows** lists sessions. This walk: **Sessions 24**. A row can **View intake**, **Open linked review**, **Reuse details in new intake**, or **Copy to Enterprise SaaS**. Low-value third-party paper can route onto the standard order form; high-value or regulated-data agreements route to Review Desk.
 
 **Blueprints** lists Deal summary, DPA check, and Amendment generator under All, My, Org, and Community. Drop a transcript, pricing PDF, or email thread, then **Propose fields**. Each proposal quotes the dropped files. Review the values, then **Confirm and open draft intake**. Generate stays on the intake form. Missing or conflicting values stay unresolved. This path works with cited AI off.
+
+**Front Door** is the inbound packet inbox. Deterministic rules create a review when a contract is attached and skip automated renewal invoices. Tasks Created and Tasks Skipped keep the audit. The review board uses recorded lifecycle state and Currently with, including Needs Human Review and Agents working.
 
 ### 5.17 Approvals, vendors, obligations
 

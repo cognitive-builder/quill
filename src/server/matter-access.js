@@ -4,7 +4,7 @@ import { assistantSourceIds } from "./assistant.js";
 
 const ACL = "matter-permissions";
 const installed = new WeakMap();
-const scopedLists = new Set(["obligations", "workflow-sessions", "families", "matrices", "assistant"]);
+const scopedLists = new Set(["obligations", "workflow-sessions", "families", "matrices", "assistant", "front-door-packets"]);
 const workspaceRoutes = new Set([
   "/api/memory",
   "/api/workflows/runtime",
