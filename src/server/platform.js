@@ -35,6 +35,8 @@ export const V1_ENDPOINTS = [
   { method: "POST", path: "/api/v1/qa", purpose: "Ask a cited question. Answers quote recorded sources only." },
   { method: "GET", path: "/api/v1/contracts/:id/lifecycle", purpose: "Read lifecycle state, Currently with, and the activation gate." },
   { method: "POST", path: "/api/v1/contracts/:id/lifecycle", purpose: "Move a matter through the recorded lifecycle guards." },
+  { method: "GET", path: "/api/v1/contracts/:id/esignature", purpose: "Read the prepared or issued signature envelope for a matter." },
+  { method: "POST", path: "/api/v1/contracts/:id/esignature", purpose: "Prepare or issue a signature envelope as separate confirmed actions." },
   { method: "GET", path: "/api/v1/obligations", purpose: "Read post-signature obligations, saved standing alert rules, and cash-flow rollups." },
   { method: "GET", path: "/api/v1/analytics/roi", purpose: "Read Legal Ops tiles and the BU × clause heatmap from workspace records." },
   { method: "POST", path: "/api/v1/analytics/reports", purpose: "Ask a natural-language report question. Charts and CSV use recorded workspace figures only." },

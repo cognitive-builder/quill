@@ -171,6 +171,12 @@ import {
   revokeGuestLink,
   verifyGuestToken,
 } from "../domain/collaboration.js";
+import {
+  SIGNATURE_COLLECTION,
+  envelopeSnapshot,
+  issueEnvelope,
+  prepareEnvelope,
+} from "../domain/esignature.js";
 import { applyStandingLeadDays, readStandingRules, reconcileObligations, scheduleRenewalWatch } from "../domain/obligations.js";
 import {
   appendProvenanceEntry,
@@ -263,7 +269,7 @@ const bodyLimits = {
   "/api/login": 4096, "/api/logout": 4096, "/api/access": 4096, "/api/ai": 4096,
   "/api/assignments": 4096, "/api/notifications": 4096,
   "/api/assist": 8192, "/api/comment-draft": 8192, "/api/approvals/email": 16_384,
-  "/api/guest": 2_200_000, "/api/collaboration": 16_384,
+  "/api/guest": 2_200_000, "/api/collaboration": 16_384, "/api/esignature": 16_384,
   "/api/business-units": 32_768, "/api/workspace-policy": 8_192, "/api/portfolio/qa": 32_768, "/api/v1/webhooks": 32_768,
   "/api/cover-email": 64_000, "/api/workflows/lint": 100_000, "/api/specialists": 32_768,
   "/api/search/views": 8_192, "/api/search/tags": 4_096,
@@ -310,7 +316,7 @@ function requestCatalog(url) {
   return {
     includeObligations: route.startsWith("/api/v1/contracts/") ||
       ["/api/notifications", "/api/v1/obligations", "/api/assignments",
-      "/api/matter-access", "/api/access", "/api/lifecycle", "/api/portfolio",
+      "/api/matter-access", "/api/access", "/api/lifecycle", "/api/esignature", "/api/portfolio",
       "/api/search", "/api/search/views", "/api/portfolio/qa"].includes(route),
   };
 }
@@ -683,6 +689,55 @@ export function createHandler(options) {
       vendorSource: inputs.vendorSource,
       policy,
     };
+  }
+  function signatureRecord(docId) {
+    const all = store.readCollection(SIGNATURE_COLLECTION, {});
+    return all[docId] || null;
+  }
+  function saveSignatureRecord(docId, record) {
+    const all = { ...store.readCollection(SIGNATURE_COLLECTION, {}) };
+    all[docId] = record;
+    store.writeCollection(SIGNATURE_COLLECTION, all);
+    return record;
+  }
+  function signaturePayload(doc) {
+    const collaboration = normalizeCollaboration(
+      store.readCollection(COLLABORATION_COLLECTION, {})[doc.id] || emptyCollaboration(),
+    );
+    return {
+      ...envelopeSnapshot(doc, signatureRecord(doc.id)),
+      suggestedRecipients: collaboration.people
+        .filter((person) => person.role === "signatory")
+        .map((person) => ({ name: person.name, email: "", role: "signatory" })),
+    };
+  }
+  async function applyMatterEsignature(user, docId, body = {}) {
+    store.authorize(user, "round");
+    check(store.has(docId), "Document not found", 404);
+    const doc = store.load(docId);
+    check(managesMatter(user, doc.ownerUsername), "Only the matter or workspace owner can prepare or issue a signature envelope.", 403);
+    const current = signatureRecord(docId);
+    const actorName = user.name || body.author || "Alex Morgan";
+    const now = new Date(store.now()).toISOString();
+    let next = current;
+    if (body.type === "prepare") {
+      next = prepareEnvelope(doc, current, body, { actor: actorName, now });
+    } else if (body.type === "issue") {
+      next = await issueEnvelope(doc, current, body, { actor: actorName, now });
+    } else {
+      check(false, "Unknown signature action.");
+    }
+    saveSignatureRecord(docId, next);
+    recordProvenance({
+      docId,
+      eventType: `esignature.${next.status}`,
+      actor: actorName,
+      outputSummary: next.status === "issued"
+        ? (next.sent ? "Issued signature envelope and sent a signature request" : "Issued signature envelope and recorded it without sending")
+        : "Prepared signature envelope",
+    });
+    store.log(user, `esignature · ${next.status}`, docId);
+    return signaturePayload(doc);
   }
   const logDeliveries = (deliveries) => {
     if (deliveries.length) {
@@ -1265,6 +1320,15 @@ export function createHandler(options) {
 
     async function authorized(actor, route, post) {
       checkMatterRoute(store, actor, route);
+      if (route === "/api/esignature" && (post || req.method === "GET")) {
+        const id = url.searchParams.get("id") || "sample";
+        check(store.has(id), "Document not found", 404);
+        const doc = store.load(id);
+        if (post) {
+          return json(await applyMatterEsignature(actor, id, body || {}));
+        }
+        return json(signaturePayload(doc));
+      }
       if (route === "/api/collaboration" && (post || req.method === "GET")) {
         const id = url.searchParams.get("id") || "sample";
         check(store.has(id), "Document not found", 404);
@@ -1373,6 +1437,8 @@ export function createHandler(options) {
           aiEnabled: store.aiEnabled() && Boolean(provider),
           runReview: ({ docId, body: reviewBody, actor: user }) => runMatterReview(user, docId, reviewBody),
           applyLifecycle: ({ docId, body: lifeBody, actor: user }) => applyMatterLifecycle(user, docId, lifeBody),
+          loadEsignature: (doc) => signaturePayload(doc),
+          applyEsignature: ({ docId, body: signBody, actor: user }) => applyMatterEsignature(user, docId, signBody),
           answerQuestion: async ({ body: qaBody }) => {
             const enabled = store.aiEnabled() && Boolean(provider);
             return answerCitedQuestion({

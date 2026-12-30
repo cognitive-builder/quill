@@ -303,6 +303,8 @@ export async function handleV1Api({
   loadLifecycleContext,
   runReview,
   applyLifecycle,
+  loadEsignature,
+  applyEsignature,
   answerQuestion,
   aiEnabled = false,
 }) {
@@ -354,6 +356,21 @@ export async function handleV1Api({
       const next = store.load(contractId);
       const nextContext = typeof loadLifecycleContext === "function" ? loadLifecycleContext(next) : {};
       return json(lifecycleSnapshot(next, nextContext));
+    }
+  }
+
+  const esignatureMatch = route.match(/^\/api\/v1\/contracts\/([^/]+)\/esignature$/);
+  if (esignatureMatch) {
+    const contractId = decodeURIComponent(esignatureMatch[1]);
+    check(store.has(contractId), "Contract not found", 404);
+    const doc = store.load(contractId);
+    if (req.method === "GET") {
+      check(typeof loadEsignature === "function", "Signature envelope reader is unavailable.", 500);
+      return json(loadEsignature(doc));
+    }
+    if (post) {
+      check(typeof applyEsignature === "function", "Signature envelope writer is unavailable.", 500);
+      return json(await applyEsignature({ docId: contractId, body: body || {}, actor }));
     }
   }
 

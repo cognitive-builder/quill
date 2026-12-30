@@ -41,6 +41,8 @@ Protected workspaces require a session cookie. See [ACCESS.md](ACCESS.md).
 | POST | `/api/v1/qa` | Ask a cited question |
 | GET | `/api/v1/contracts/:id/lifecycle` | Read lifecycle state, Currently with, and the activation gate |
 | POST | `/api/v1/contracts/:id/lifecycle` | Move a matter through the recorded lifecycle guards |
+| GET | `/api/v1/contracts/:id/esignature` | Read the prepared or issued signature envelope |
+| POST | `/api/v1/contracts/:id/esignature` | Prepare or issue a signature envelope as separate confirmed actions |
 | GET | `/api/v1/obligations` | Read post-signature obligations, saved standing alert rules, and cash-flow rollups |
 | POST | `/api/v1/analytics/reports` | Ask a natural-language report question. Charts and CSV use recorded workspace figures |
 | GET | `/api/v1/analytics/reports` | Run the same report. Add `format=csv` to download the privileged table |
@@ -91,6 +93,20 @@ curl -s -X POST http://127.0.0.1:4180/api/v1/contracts/sample/lifecycle \
 ```
 
 Transitions use the same guards as the desk, including approval completion and the Activate Contract confirmation. Only the matter owner or a workspace owner can write lifecycle changes.
+
+### Signature envelopes
+
+```sh
+curl -s http://127.0.0.1:4180/api/v1/contracts/sample/esignature
+curl -s -X POST http://127.0.0.1:4180/api/v1/contracts/sample/esignature \
+  -H 'Content-Type: application/json' \
+  -d '{"type":"prepare","confirmed":true,"provider":"docusign","recipients":[{"name":"Jordan Lee","email":"jordan@example.com"}]}'
+curl -s -X POST http://127.0.0.1:4180/api/v1/contracts/sample/esignature \
+  -H 'Content-Type: application/json' \
+  -d '{"type":"issue","confirmed":true}'
+```
+
+Prepare envelope and Issue signature envelope are separate confirmed actions. Ready for Signature, Out for Signature, and Signed stay tracking stages. The local demo records the envelope and sends a signature request only when DocuSign or Adobe Sign credentials are configured. Activation still requires Signed and the existing gate. These routes work with `QUILL_AI_KEY` unset.
 
 ### Legal Front Door
 
@@ -164,6 +180,7 @@ curl -s -X POST http://127.0.0.1:4180/mcp \
 ## What this API does not do
 
 - It does not send email or approval links.
+- It records a signature envelope on Issue. A signature request is sent only when DocuSign or Adobe Sign credentials are configured.
 - It does not connect Slack, Teams, CRM, or procurement tools.
 - It does not host Word or browser embeds.
 - It does not invent sources when a citation cannot be verified.
