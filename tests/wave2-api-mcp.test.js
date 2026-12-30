@@ -39,7 +39,8 @@ test("versioned API exposes review, playbook, cited Q&A, and lifecycle with AI u
   const catalog = await request("/api/v1");
   assert.equal(catalog.apiVersion, "v1");
   assert.match(catalog.aiPolicy, /QUILL_AI_KEY unset/);
-  assert.doesNotMatch(JSON.stringify(catalog), /Slack|Teams|CRM|procurement/i);
+  assert.doesNotMatch(JSON.stringify(catalog), /Slack|Teams|procurement/i);
+  assert.ok(catalog.endpoints.some((row) => row.path === "/api/v1/crm"));
   assert.ok(catalog.endpoints.some((row) => row.path === "/api/v1/qa"));
   assert.ok(catalog.mcp.tools.some((tool) => tool.name === "quill_review"));
   assert.ok(catalog.mcp.tools.some((tool) => tool.name === "quill_lifecycle"));
