@@ -1158,8 +1158,9 @@ async function checkContractLifecycle(page) {
   await page.goto(`${origin}/?view=approvals&id=demo-controls&tab=lifecycle`);
   await visible(page.getByRole("heading", { name: "Signed", exact: true }));
   await visible(page.getByText("Currently with Internal"));
-  await visible(page.getByText("Prepare envelope records the packet"));
-  await visible(page.getByRole("heading", { name: "Signature envelope" }));
+  const envelope = page.getByRole("region", { name: "Signature envelope" });
+  await visible(envelope.getByText("Prepare envelope records the packet"));
+  await visible(envelope.getByRole("heading", { name: "Signature envelope" }));
   await page.getByRole("button", { name: /Activate Contract/ }).click();
   const confirm = page.getByRole("dialog", { name: "Activate Contract" });
   await visible(confirm);

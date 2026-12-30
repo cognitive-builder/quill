@@ -794,7 +794,7 @@ function Lifecycle({ id, data, approvalsOpen, canEdit, busy, run }) {
         )}
         {["ready_for_signature", "out_for_signature", "signed"].includes(state) && (
           <p className="clmSub">
-            Ready for Signature, Out for Signature, and Signed stay tracking stages. Prepare envelope records the packet. Issue signature envelope is a separate confirmed action.
+            Ready for Signature, Out for Signature, and Signed stay tracking stages.
           </p>
         )}
         <div className="wpActions">
