@@ -29,6 +29,7 @@ import {
   PenLine,
   Plus,
   NotebookPen,
+  Scale,
   Search,
   Settings2,
   Sparkles,
@@ -54,6 +55,7 @@ import Handbook from "./handbook.jsx";
 import PolicyToggles from "./policy-toggles.jsx";
 import DraftingCanvas from "./drafting.jsx";
 import UsagePage from "./usage.jsx";
+import Specialists from "./specialists.jsx";
 
 const groups = [
   [
@@ -84,6 +86,7 @@ const groups = [
     [
       ["playbooks", "Playbooks", BookOpen, Playbooks],
       ["workflows", "Workflows", Network, Intake],
+      ["specialists", "Specialists", Scale, Specialists],
       ["portfolio", "Portfolio", TrendingUp, Portfolio],
       ["obligations", "Obligations", CalendarClock, Operations],
       ["usage", "Usage", Activity, UsagePage],

@@ -41,7 +41,7 @@ export function draftingMatter(route, lastReviewId) {
 }
 
 export function pageParams(view, docId, params = {}) {
-  const scoped = ["review", "draft", "approvals", "portfolio", "playbooks", "obligations"].includes(view);
+  const scoped = ["review", "draft", "approvals", "portfolio", "playbooks", "obligations", "specialists"].includes(view);
   return { ...(scoped && { id: docId }), ...params };
 }
 

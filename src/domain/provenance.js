@@ -12,7 +12,7 @@ export const GENESIS_HASH = "0".repeat(64);
 
 const SECRET_KEY = /(?:key|secret|token|password|authorization|cookie|passphrase)/i;
 const GOVERNED_EVENT =
-  /^(?:first_pass\.|human\.|brief\.|rewrite\.|redlines\.|cover_email\.|playbook\.|copilot\.|word\.chat|approvals\.(?:decide|email_decide))/;
+  /^(?:first_pass\.|human\.|brief\.|rewrite\.|redlines\.|cover_email\.|playbook\.|copilot\.|specialist\.|word\.chat|approvals\.(?:decide|email_decide))/;
 
 export function canonicalJson(value) {
   if (value === null || typeof value !== "object") return JSON.stringify(value);

@@ -23,6 +23,7 @@ test("Review Desk opens the review workspace and resumes an explicit or last ope
   assert.equal(locationFor("review", { id: reviewMatter(readRoute(""), "") }), "/?view=review");
   assert.equal(locationFor("review", { id: reviewMatter(readRoute(""), "demo-voice") }), "/?id=demo-voice");
   assert.equal(locationFor("contracts"), "/?view=contracts");
+  assert.equal(locationFor("specialists", pageParams("specialists", "sample")), "/?view=specialists&id=sample");
 });
 
 test("Drafting Canvas keeps the matter in the URL and resumes the last opened review", () => {

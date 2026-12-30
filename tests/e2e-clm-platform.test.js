@@ -130,6 +130,16 @@ test("Full 6-Layer Quill CLM Platform E2E: Intake -> Review -> Risk -> Approvals
     assert.equal(copilot.readOnly, true);
     assert.ok(copilot.trace.length >= 1);
 
+    const specialists = await getJson("/api/specialists");
+    assert.equal(specialists.catalog.length, 5);
+    const specialistRun = await postJson("/api/specialists", {
+      type: "run",
+      presetId: "sales_contract",
+      docId: reviewId,
+    });
+    assert.equal(specialistRun.run.mode, "deterministic");
+    assert.equal(specialistRun.run.docId, reviewId);
+
     // 5. Layer 6: Obligations, Legal Ops ROI, Provenance Chain Verification & MCP Endpoint
     const obs = await getJson(`/api/v1/obligations?docId=${reviewId}`);
     const payment = obs.obligations.find((o) => o.category === "payment");
