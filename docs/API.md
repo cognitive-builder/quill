@@ -46,6 +46,8 @@ Protected workspaces require a session cookie. See [ACCESS.md](ACCESS.md).
 | GET | `/api/v1/provenance` | Read the hash-chained provenance ledger |
 | GET/POST | `/api/v1/webhooks` | List or register signed lifecycle webhooks |
 
+Workspace blueprint routes sit beside guided intake. `GET /api/blueprints` lists the catalog. `POST /api/blueprints/autofill` proposes intake fields from dropped files and does not create a session. `POST /api/blueprints/confirm` opens a draft intake only after `confirmed: true`. These routes work with `QUILL_AI_KEY` unset.
+
 POST bodies use `Content-Type: application/json`.
 
 ### Review

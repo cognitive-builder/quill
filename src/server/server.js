@@ -76,6 +76,12 @@ import {
   updateWorkflowSession,
   validateWorkflowTemplate,
 } from "../domain/workflows.js";
+import {
+  confirmBlueprintAutofill,
+  proposeBlueprintAutofill,
+  seedBlueprints,
+  validateBlueprint,
+} from "../domain/blueprints.js";
 import { generatePacket, lintTemplate } from "../domain/assembly.js";
 import {
   addMatrixColumn,
@@ -228,6 +234,7 @@ const bodyLimits = {
   "/api/search/views": 8_192, "/api/search/tags": 4_096,
   "/api/families": 128_000, "/api/memory": 128_000,
   "/api/workflows": 200_000, "/api/workflows/sessions": 200_000, "/api/workflows/sessions/update": 200_000,
+  "/api/blueprints": 200_000, "/api/blueprints/autofill": 28_000_000, "/api/blueprints/confirm": 200_000,
   "/api/playbooks/generate": 200_000, "/api/playbooks/import": 28_000_000, "/api/projects": 200_000,
   "/api/mcp": 262_144, "/mcp": 262_144, "/api/matrix": 512_000,
   "/api/action": 8_000_000, "/api/first-pass": 8_000_000, "/api/import-pdf": 28_000_000,
@@ -308,6 +315,7 @@ export function createHandler(options) {
   const getBusinessUnits = () => store.readCollection("business-units", seedBusinessUnits);
   const getVendors = () => store.readCollection("vendors", seedVendors);
   const getWorkflows = () => store.readCollection("workflows", seedWorkflows);
+  const getBlueprints = () => store.readCollection("blueprints", seedBlueprints);
   const getPlaybookCatalog = () => store.readCollection("playbook-releases", createPlaybookCatalog);
   const savedPlaybooks = (settings, actor) => {
     const saved =
@@ -1372,6 +1380,77 @@ export function createHandler(options) {
       }
       if (req.method === "GET" && route === "/api/workflows") {
         return json(getWorkflows());
+      }
+      if (req.method === "GET" && route === "/api/blueprints") {
+        return json(getBlueprints());
+      }
+      if (post && route === "/api/blueprints") {
+        const user = store.require(req, true);
+        const book = validateBlueprint({
+          ...body,
+          starter: false,
+          scope: body.scope === "org" ? "org" : "my",
+          owner: user.name || body.owner || "Alex Morgan",
+          ownerUsername: user.username || null,
+          updatedAt: new Date().toISOString(),
+        });
+        check(getWorkflows().some((wf) => wf.id === book.workflowId), "Workflow not found.", 404);
+        const list = getBlueprints();
+        const idx = list.findIndex((item) => item.id === book.id);
+        const next = idx >= 0 ? list.map((item, i) => (i === idx ? { ...item, ...book, starter: item.starter } : item)) : [...list, book];
+        store.writeCollection("blueprints", next);
+        store.log(user, `Saved blueprint ${book.id}`);
+        return json(book);
+      }
+      if (post && route === "/api/blueprints/autofill") {
+        const user = store.require(req);
+        store.authorize(user, "import");
+        const book = getBlueprints().find((item) => item.id === body.blueprintId);
+        check(book, "Blueprint not found.", 404);
+        const wf = getWorkflows().find((item) => item.id === book.workflowId);
+        check(wf, "Workflow not found.", 404);
+        const proposal = await unlocked(user, () =>
+          proposeBlueprintAutofill({
+            blueprint: book,
+            workflow: wf,
+            files: body.files,
+            ocrPdf: defaultPdfOcr,
+          }));
+        store.log(user, `Proposed blueprint fields ${book.id}`);
+        return json(proposal);
+      }
+      if (post && route === "/api/blueprints/confirm") {
+        const user = store.require(req);
+        store.authorize(user, "import");
+        const book = getBlueprints().find((item) => item.id === body.blueprintId);
+        check(book, "Blueprint not found.", 404);
+        const wf = getWorkflows().find((item) => item.id === book.workflowId);
+        check(wf, "Workflow not found.", 404);
+        const unitId = body.businessUnitId || wf.businessUnitId || null;
+        const bu = getBusinessUnits().find((item) => item.id === unitId) || null;
+        check(unitId == null || unitId === "" || bu, "Business unit not found. Choose an available business unit.");
+        const confirmed = confirmBlueprintAutofill({
+          blueprint: book,
+          workflow: wf,
+          proposal: body.proposal,
+          answers: body.answers || {},
+          confirmed: body.confirmed === true,
+          createdBy: user.name || "Alex Morgan",
+          businessUnit: bu,
+          globalPolicy: getWorkspacePolicy(),
+        });
+        const sessions = getWorkflowSessions();
+        store.writeCollection("workflow-sessions", [confirmed.session, ...sessions]);
+        const workflowRuntime = await runtime();
+        const runtimeId = `intake-${confirmed.session.id}`;
+        if (!workflowRuntime.getWorkflow(runtimeId)) {
+          await workflowRuntime.startWorkflow("guided_intake_session", {
+            workflowId: runtimeId,
+            input: { sessionId: confirmed.session.id, workflowId: wf.id },
+          });
+        }
+        store.log(user, `Confirmed blueprint ${book.id} into draft intake ${confirmed.session.id}`);
+        return json(confirmed);
       }
       if (post && route === "/api/workflows") {
         const user = store.require(req, true);
