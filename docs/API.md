@@ -42,6 +42,8 @@ Protected workspaces require a session cookie. See [ACCESS.md](ACCESS.md).
 | GET | `/api/v1/contracts/:id/lifecycle` | Read lifecycle state, Currently with, and the activation gate |
 | POST | `/api/v1/contracts/:id/lifecycle` | Move a matter through the recorded lifecycle guards |
 | GET | `/api/v1/obligations` | Read post-signature obligations, saved standing alert rules, and cash-flow rollups |
+| POST | `/api/v1/analytics/reports` | Ask a natural-language report question. Charts and CSV use recorded workspace figures |
+| GET | `/api/v1/analytics/reports` | Run the same report. Add `format=csv` to download the privileged table |
 | POST | `/api/v1/obligations` | Extract obligations, update a tracked duty, or save owner-authored standing alert rules |
 | GET | `/api/v1/provenance` | Read the hash-chained provenance ledger |
 | GET/POST | `/api/v1/webhooks` | List or register signed lifecycle webhooks |
@@ -109,6 +111,17 @@ curl -s -X POST http://127.0.0.1:4180/api/v1/obligations \
   -H 'Content-Type: application/json' \
   -d '{"type":"save_rule","rule":{"name":"Sixty-day opt-out watch","description":"Alert legal owner and vendor owner 60 days before auto-renewal opt-out deadline","category":"renewal","leadDays":60,"minValueUsd":50000,"notifyRoles":["legal_owner","vendor_owner"],"assignedOwner":"Legal Operations","enabled":true}}'
 ```
+
+### Self-service reports
+
+```sh
+curl -s -X POST http://127.0.0.1:4180/api/v1/analytics/reports \
+  -H 'Content-Type: application/json' \
+  -d '{"question":"How many contracts are in each business unit?"}'
+curl -s 'http://127.0.0.1:4180/api/v1/analytics/reports?question=How%20many%20contracts%20are%20in%20each%20business%20unit%3F&format=csv'
+```
+
+The report maps the question to a fixed plan, then charts and tabulates recorded workspace figures. The same question against the same records returns the same fingerprint. Missing amounts stay unresolved. Market, forecast, and unsupported questions abstain. CSV downloads carry the internal privilege header. Reports work with `QUILL_AI_KEY` unset.
 
 `GET /api/v1/obligations` returns tracked duties, triggered alerts, the workspace standing rules, and a cash-flow rollup. Extraction records renewal, payment, security notice, compliance, termination exit, SLA credits, insurance-certificate renewals, quarterly business reviews, and surviving confidentiality or indemnity, each with a citation from accepted clause text. Recurring cadence is stored when the clause states one. Missing dates and amounts stay unresolved. The cash-flow rollup uses recorded fee amounts, billing frequency, escalators, and dates from active contracts. A missing figure stays unresolved and is left out of a completed total. Owners can save or remove a rule with `type` `save_rule` or `delete_rule`. Evaluation uses recorded obligation dates and stays deterministic with `QUILL_AI_KEY` unset. Horizon’s renewal opt-out queue reads the enabled renewal rule’s lead days.
 
