@@ -54,6 +54,8 @@ Protected workspaces require a session cookie. See [ACCESS.md](ACCESS.md).
 
 Workspace blueprint routes sit beside guided intake. `GET /api/blueprints` lists the catalog. `POST /api/blueprints/autofill` proposes intake fields from dropped files and does not create a session. `POST /api/blueprints/confirm` opens a draft intake only after `confirmed: true`. These routes work with `QUILL_AI_KEY` unset.
 
+Workspace reverse-tagging sits beside the workflow builder. `POST /api/workflows/reverse-tag` reads a golden DOCX and drafts variables plus a questionnaire. The draft stays unsaved. `POST /api/workflows/reverse-tag/save` writes the workflow only after `confirmed: true`. Quotes come from the uploaded document. These routes work with `QUILL_AI_KEY` unset.
+
 POST bodies use `Content-Type: application/json`.
 
 ### Review
