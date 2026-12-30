@@ -24,7 +24,7 @@ See Microsoft's [sideloading instructions](https://learn.microsoft.com/office/de
 
 The Word pane uses the same 3-mode review scope as the web desk: **Review Entire Document**, **Review Tracked Changes**, or **Review Changes Since Version** against a prior saved round. Scope filtering is deterministic and still runs with AI off. If a returned copy changes text outside Word Track Changes, Quill shows a **Hidden/Untracked Redline Alert**.
 
-On the web desk, **Upload returned Word draft** stores the counterparty’s DOCX as the next Word round-trip version, then runs Changes Since Version and hidden-redline analysis against the latest sent round. The counterparty stays in Microsoft Word. Quill does not watch an email inbox and does not send the file.
+On the web desk, **Upload returned Word draft** stores the counterparty’s DOCX as the next Word round-trip version, then runs Changes Since Version and hidden-redline analysis against the latest sent round. The counterparty stays in Microsoft Word. Quill does not watch an email inbox and does not send the file. **Mail and drive** can open a chosen Outlook, Gmail, SharePoint, or Google Drive PDF or DOCX into intake. The original file stays in the mailbox or drive.
 
 Setup is a 30-second guide for Word Desktop, Word 365 Online, or the web desk if Word is unavailable. The pane includes a **Chat** tab with numbered citations and proactive unfilled-placeholder warnings, drag-and-drop TXT/DOCX context files, **Approve and add comment** (tracked edit plus a counterparty-safe Word comment), a **CURRENT** vs **PROPOSED** batch modal, and a live **Sync •** indicator with the web desk. Chat, placeholder warnings, and batch review work with AI off.
 

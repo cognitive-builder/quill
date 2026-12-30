@@ -10,6 +10,7 @@ const workspaceRoutes = new Set([
   "/api/workflows/runtime",
   "/api/v1/provenance",
   "/api/v1/webhooks",
+  "/api/surfaces",
   "/api/mcp",
   "/mcp",
 ]);

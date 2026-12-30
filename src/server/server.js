@@ -1,7 +1,8 @@
 import http from "node:http";
 import https from "node:https";
 import fs from "node:fs";
-import { pathToFileURL } from "node:url";
+import path from "node:path";
+import { fileURLToPath, pathToFileURL } from "node:url";
 import { createInterface } from "node:readline/promises";
 import { randomUUID } from "node:crypto";
 import { isDeepStrictEqual } from "node:util";
@@ -25,6 +26,23 @@ import { assistBrief } from "../domain/brief.js";
 import { checkConsistency } from "../domain/consistency.js";
 import { buildScopeDisclosure, checkHygiene } from "../domain/hygiene.js";
 import { confirmedIntakeDoc, extractIntake } from "../domain/intake.js";
+import { readDocx } from "../domain/docx.js";
+import {
+  buildSurfacesView,
+  chatCredentialsConfigured,
+  confirmApprovalCard,
+  confirmDraftReply,
+  createDraftReply,
+  exampleFileName,
+  mailboxCredentialsConfigured,
+  markIngested,
+  prepareApprovalCard,
+  readSurfaces,
+  requireConnectedItem,
+  saveDraftReply,
+  setConnection,
+  wrapApprovalCard,
+} from "../domain/surfaces.js";
 import { buildVendorMatterRecord } from "../domain/vendor-record.js";
 import { defaultPdfOcr } from "../domain/ocr.js";
 import { readPdf } from "../domain/pdf.js";
@@ -276,7 +294,7 @@ const bodyLimits = {
   "/api/families": 128_000, "/api/memory": 128_000,
   "/api/workflows": 200_000, "/api/workflows/sessions": 200_000, "/api/workflows/sessions/update": 200_000,
   "/api/blueprints": 200_000, "/api/blueprints/autofill": 28_000_000, "/api/blueprints/confirm": 200_000,
-  "/api/front-door": 64_000,
+  "/api/front-door": 64_000, "/api/surfaces": 64_000,
   "/api/playbooks/generate": 200_000, "/api/playbooks/import": 28_000_000, "/api/projects": 200_000,
   "/api/mcp": 262_144, "/mcp": 262_144, "/api/matrix": 512_000,
   "/api/action": 8_000_000, "/api/first-pass": 8_000_000, "/api/import-pdf": 28_000_000,
@@ -408,6 +426,23 @@ export function createHandler(options) {
     const stored = store.readCollection("front-door-packets", null);
     if (Array.isArray(stored)) return stored;
     return store.readCollection("demo-seed", null) ? seedFrontDoorPackets(new Date(store.now())) : [];
+  };
+  const examplesDir = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "../../examples");
+  const getSurfaces = () => readSurfaces(store.readCollection("surfaces", null), {
+    demo: Boolean(store.readCollection("demo-seed", null)),
+    now: new Date(store.now()),
+  });
+  const surfacesView = () => buildSurfacesView(getSurfaces(), {
+    docs: [...store.documents()],
+    env,
+    aiEnabled: store.aiEnabled() && Boolean(provider),
+  });
+  const readSurfaceBytes = (item) => {
+    const name = exampleFileName(item);
+    const file = path.join(examplesDir, name);
+    check(file.startsWith(examplesDir + path.sep), "Choose a PDF or DOCX file.");
+    check(fs.existsSync(file), "That file is not available in this workspace.");
+    return fs.readFileSync(file);
   };
   const frontDoorView = () => buildFrontDoorView({
     packets: getFrontDoorPackets(),
@@ -1794,6 +1829,108 @@ export function createHandler(options) {
       }
       if (req.method === "GET" && route === "/api/front-door") {
         return json(frontDoorView());
+      }
+      if (req.method === "GET" && route === "/api/surfaces") {
+        return json(surfacesView());
+      }
+      if (post && route === "/api/surfaces") {
+        const user = store.require(req);
+        store.authorize(user, "import");
+        const now = new Date(store.now());
+        const actorName = user.name || "Alex Morgan";
+        let state = getSurfaces();
+        if (body.type === "connect" || body.type === "disconnect") {
+          state = setConnection(state, body.provider, body.type === "connect", now);
+          store.writeCollection("surfaces", state);
+          store.log(user, `${body.type} ${body.provider}`);
+          return json({ view: surfacesView() });
+        }
+        if (body.type === "ingest") {
+          const item = requireConnectedItem(state, body.itemId);
+          const bytes = readSurfaceBytes(item);
+          if (item.kind === "pdf") {
+            const preview = await unlocked(user, () => extractIntake(bytes, item.fileName));
+            state = markIngested(state, item.id, { now });
+            store.writeCollection("surfaces", state);
+            store.log(user, `Opened ${item.fileName} from ${item.place} for intake`);
+            return json({ kind: "pdf", preview, view: surfacesView() });
+          }
+          check(item.kind === "docx", "Choose a PDF or DOCX file.");
+          const parsed = await unlocked(user, () => readDocx(bytes, item.fileName));
+          const doc = create(randomUUID(), parsed, actorName);
+          save(doc, user);
+          state = markIngested(state, item.id, { matterId: doc.id, now });
+          store.writeCollection("surfaces", state);
+          store.log(user, `import-docx · ${item.place} · v${doc.revision}`, doc.id);
+          return json({ kind: "docx", doc: view(visibleDoc(doc, user)), view: surfacesView() });
+        }
+        if (body.type === "draft_reply") {
+          const drafted = createDraftReply(state, body.itemId, { body: body.body, author: actorName, now });
+          store.writeCollection("surfaces", drafted.state);
+          store.log(user, `Draft reply for ${body.itemId}`);
+          return json({ reply: drafted.reply, view: surfacesView() });
+        }
+        if (body.type === "save_reply") {
+          const saved = saveDraftReply(state, body.replyId, body.body);
+          store.writeCollection("surfaces", saved.state);
+          return json({ reply: saved.reply, view: surfacesView() });
+        }
+        if (body.type === "confirm_reply") {
+          const confirmed = confirmDraftReply(state, body.replyId, {
+            credentials: mailboxCredentialsConfigured(env),
+            now,
+          });
+          store.writeCollection("surfaces", confirmed.state);
+          store.log(user, `Confirmed reply ${body.replyId}; Quill did not send mail`);
+          return json({ reply: confirmed.reply, view: surfacesView() });
+        }
+        if (body.type === "prepare_card") {
+          check(typeof body.docId === "string" && store.has(body.docId), "Document not found", 404);
+          const doc = store.load(body.docId);
+          checkEmailApprovalAccess(store, doc.id);
+          const inputs = approvalInputs(doc);
+          let steps = evaluateApprovals(doc, inputs);
+          const step = savedApproval(doc, steps, body.stepId);
+          check(step.status === "pending", "Only pending approvals can receive a card.", 409);
+          const emailLink = mintEmailApprovalToken({
+            reviewId: doc.id,
+            stepId: step.id,
+            assignee: step.assigneeUsername || step.assignee,
+            secret: store.approvalSecret(),
+            now: store.now(),
+          });
+          step.emailTokenDigest = emailLink.digest;
+          step.emailTokenUsed = false;
+          setApprovals(doc, steps);
+          save(doc, user);
+          const approval = {
+            docId: doc.id,
+            title: doc.title,
+            stepId: step.id,
+            approverLabel: step.approverLabel || step.approverRole,
+            assignee: step.assignee || null,
+          };
+          const card = wrapApprovalCard({
+            channel: body.channel,
+            approval,
+            signedPath: `/?view=approve&token=${encodeURIComponent(emailLink.token)}`,
+            now,
+          });
+          state = prepareApprovalCard(state, card);
+          store.writeCollection("surfaces", state);
+          store.log(user, `Draft ${card.channelLabel} card for ${doc.id}`, doc.id);
+          return json({ card, view: surfacesView() });
+        }
+        if (body.type === "confirm_card") {
+          const confirmed = confirmApprovalCard(state, body.cardId, {
+            credentials: chatCredentialsConfigured(env),
+            now,
+          });
+          store.writeCollection("surfaces", confirmed.state);
+          store.log(user, `Confirmed ${confirmed.card.channelLabel} card; Quill did not post chat`);
+          return json({ card: confirmed.card, view: surfacesView() });
+        }
+        check(false, "Unknown mail and drive action.");
       }
       if (post && route === "/api/front-door") {
         const user = store.require(req);

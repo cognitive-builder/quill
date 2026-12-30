@@ -1,0 +1,87 @@
+.surfacesPage.clmWrap {
+  max-width: 1460px;
+  width: 100%;
+  margin-inline: auto;
+  gap: 18px;
+  overflow-wrap: anywhere;
+}
+.surfacesLead {
+  margin: 0;
+}
+.surfacesConnections,
+.surfacesList {
+  display: grid;
+  gap: 8px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+.surfacesConnections li {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto auto;
+  gap: 10px;
+  align-items: center;
+  padding: 10px 12px;
+  border: 1px solid var(--line, #e1e6ef);
+  border-radius: 10px;
+  background: #fff;
+}
+.surfacesConnections li > div {
+  display: grid;
+  gap: 2px;
+}
+.surfacesSplit {
+  display: grid;
+  grid-template-columns: minmax(240px, 0.9fr) minmax(0, 1.2fr);
+  gap: 14px;
+  align-items: start;
+}
+.surfacesItem {
+  display: grid;
+  gap: 2px;
+  width: 100%;
+  min-height: 44px;
+  padding: 10px 12px;
+  border: 1px solid var(--line, #e1e6ef);
+  border-radius: 10px;
+  background: #fff;
+  text-align: left;
+}
+.surfacesItem.current {
+  border-color: #0f5c59;
+  background: #d7ebe9;
+}
+.surfacesMeta {
+  color: var(--muted, #4e5d68);
+  font-size: 12px;
+}
+.surfacesReply {
+  display: grid;
+  gap: 8px;
+}
+.surfacesReply label {
+  font-weight: 650;
+}
+.surfacesReply textarea {
+  width: 100%;
+  min-height: 120px;
+}
+.surfacesCard {
+  display: grid;
+  gap: 6px;
+  padding: 10px 12px;
+  border: 1px solid var(--line, #e1e6ef);
+  border-radius: 10px;
+  background: #f7f8fb;
+}
+.surfacesPage .wpActions > button,
+.surfacesConnections button,
+.surfacesItem {
+  min-height: 44px;
+}
+@media (max-width: 900px) {
+  .surfacesSplit,
+  .surfacesConnections li {
+    grid-template-columns: 1fr;
+  }
+}
