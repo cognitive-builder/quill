@@ -19,7 +19,7 @@ Run commands in the Quill folder with Node.js 22 or newer after `npm ci`. Keep a
   node server.js --protected
   ```
 
-  Open **http://localhost:4173/** and sign in. A link alone never grants access. The data folder defaults to `quill-protected-v2/`. Starting without `--protected` opens the separate demo, not these files. No demo or v1 data is migrated.
+  Open **http://localhost:4173/** and sign in. A workspace link alone never grants a seat. An expiring guest link can open a scoped guest view without creating an account. The data folder defaults to `quill-protected-v2/`. Starting without `--protected` opens the separate demo, not these files. No demo or v1 data is migrated.
 
 ## Accounts, privacy and activity
 
@@ -30,6 +30,10 @@ Use **Workspace access** in the document menu or select the role badge. Under **
 | Viewer   | Read accessible matters, internal threads, versions, shared playbooks, and matrices that include the viewer. No document writes. |
 | Reviewer | Also review, edit and decide document changes, sync Word, import, create samples, manage rounds, create matrices, and act on assigned work. |
 | Owner    | Also approve escalated edits, assign work, save playbooks, set private or shared access, rename matters, and manage accounts, retention, activity, matter grants, cited AI, and workspace policy toggles. |
+
+Workspace seats stay Viewer, Reviewer, and Owner. Each matter can also name **Reviewer**, **Approver**, **Signatory**, and **Recipient** collaborators. Those labels describe the work on that matter. They do not create a workspace account.
+
+The matter or workspace owner can prepare an expiring guest link for an approved summary, a file upload, or a sign-off. Quill does not send that link. A guest view shows the approved summary only. It never shows internal comments or playbook rationale. In a protected workspace a guest link still cannot grant a full seat: `/api/doc` and the rest of the workspace stay closed until someone signs in. Restricted matters retire outstanding guest links, the same way they retire email approval links.
 
 Everyone is internal to this workspace. Matter restrictions, private playbooks, and private matrices hide records from other accounts. Internal notes are not meant for a counterparty copy. Read access does not prevent copying. Imported files and Word can supply their own revision or comment labels; these are not verified identities. Live workspace actions and presence use the signed-in account.
 
