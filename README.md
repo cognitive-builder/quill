@@ -2,7 +2,11 @@
 
 Contract review and redlining for the browser and Microsoft Word.
 
-Quill helps legal and commercial teams inspect a draft, apply playbook-driven proposals, collaborate on tracked changes and comments, and export a controlled redline—locally, with an optional Word task pane that syncs the open document.
+**Author:** Sashi Kumar Nagulakonda  
+**Benchmark:** Gavel  
+**Repository:** https://github.com/cognitive-builder/quill
+
+Quill helps legal and commercial teams inspect a draft, apply playbook-driven proposals, collaborate on tracked changes and comments, and export a controlled redline—locally, with an optional Word task pane that syncs the open document. Gavel is the contract-review benchmark: Quill aims for equivalent review capability and a clearer local workflow.
 
 ## Value
 
@@ -41,7 +45,7 @@ Quill helps legal and commercial teams inspect a draft, apply playbook-driven pr
 | Repository search | `Cmd+K` opens instant faceted search across All, Matters, Templates, Counterparties, and Owners, with saved views, custom tags, and expiry urgency filters from recorded dates. Cross-contract Q&A quotes recorded passages only. Search works with AI off. Unsupported questions abstain and never invent citations |
 | Inspector | Review Desk and the Word pane share a TASKS, PLAYBOOK, and PRECEDENT inspector. Tasks keep the original suggestions, changes, comments, and checks. Playbook shows the active four-rung ladder and failure reason. Precedent shows verified accepted language from prior workspace deals. A rule that hits more than one span is grouped as Proposed change(s) [N], with Show, accept or reject, and regenerate. These inspector paths work with AI off |
 | First pass | Review document collects party, posture, jurisdiction, context, and instructions. A timed six-stage trace (Paper intake, Clause matcher, Deviation scorer, Redline drafter, Consistency checker, Approval router) streams over the review channel while the original document stays readable. Every review summary includes a scope disclosure of clauses and exhibits read, missing referenced schedules, and evidence spans. The disclosure is deterministic with AI off. Playbook rules run first. Fallback 1 clauses show a blue Accept? badge, and matching clauses collapse into a playbook-match count. Optional AI findings appear only with verified spans and stay proposals until Track |
-| Specialist agents | Sales Contract, Mutual NDA, Procurement, Privacy / DPA, and Vendor Screening presets store instructions plus workspace knowledge, memory, and connector pointers. In-playbook reviews run the deterministic first pass. Playbook breaches open an exception brief with the clause diff and recorded counterparty memory. Approve and send prepares a draft. Take over opens the matter. The agents work with AI off and do not send email |
+| Specialist agents | Sales Contract Agent, Mutual NDA Agent, Procurement Agent, Privacy / DPA Agent, and Vendor Screening Agent store instructions plus workspace knowledge, memory, and connector pointers. In-playbook reviews run the deterministic first pass. Playbook breaches open an exception brief with the clause diff and recorded counterparty memory. Approve and send prepares a draft. Take over opens the matter. The agents work with AI off and do not send email |
 | Intake and routing | Resume a saved intake, assemble the packet and open its linked review. In protected mode, owners assign work to eligible accounts and only an assigned account can decide its approval or update its obligation |
 | Blueprints | Catalog of repeatable intake blueprints with All, My, Org, and Community tabs. Drop transcripts, pricing PDFs, and email threads to propose intake fields from quoted file text. Review and confirm before a draft intake opens. Generate stays on the intake form. Deterministic extractors work with `QUILL_AI_KEY` unset and leave missing or conflicting values unresolved |
 | Legal Front Door | Inbox of inbound packets, deterministic create-review and skip-invoice rules, Tasks Created vs Tasks Skipped audit, and a Kanban of active reviews using recorded lifecycle and Currently with. Triage works with `QUILL_AI_KEY` unset |
@@ -51,10 +55,11 @@ Quill helps legal and commercial teams inspect a draft, apply playbook-driven pr
 | Workspace policy | Administration shows plain-English toggles for turnaround SLA, early-escalation thresholds, third-party-paper deflection, vetted Fallback 1 governing-law acceptance, Privacy / DPO and Finance / SOX routing, and privilege headers on internal notes. Saved settings drive deterministic review and escalation with AI off. Business units may still override numeric thresholds. |
 | Workspace access | Loopback demo mode, or protected local workspace with owner, reviewer, and viewer roles, matter grants, private and shared playbooks and matrices, sessions, encryption, retention, and activity log — see [docs/ACCESS.md](docs/ACCESS.md) |
 | CRM and ticketing sync | Connect Salesforce, HubSpot, Jira, or the local record. First pass pulls recorded deal value, account tier, and close date into the matter. Write-back of review status and the executed package waits for confirmation. While the CRM is disconnected, risk math uses recorded Quill fields. Sync works with `QUILL_AI_KEY` unset |
+| Embeds | Hosted widgets at `/embed.html` show a read-only contract summary, a cited question, or Mutual NDA intake. Widgets call `/api/v1` and keep the same citation rules. See [docs/EMBEDS.md](docs/EMBEDS.md) |
 
 ## Workflow
 
-The browser opens **Home**. The daily brief, upcoming notices, approvals, recent contracts and returned drafts link to the underlying work. **Dashboard** is a separate portfolio view with drill-downs; **My Work** is the task queue. **Usage** shows usage and review outcomes from recorded workspace activity. **Handbook** opens the platform handbook in the workspace. Use `Ctrl`/`⌘` + `K` to find contracts. The main navigation is a set of bookmarkable pages: reload and browser Back/Forward preserve the page and URL filters. Existing `/?id=…` review links and `/word.html` still open the editor directly. In Review Desk, expand the compact navigation to switch workspaces.
+The browser opens **Home**. The daily brief, upcoming notices, approvals, recent contracts and returned drafts link to the underlying work. **Dashboard** is a separate portfolio view with drill-downs; **My Work** is the task queue. **Usage** shows usage and review outcomes from recorded workspace activity. **Handbook** opens the platform handbook in the workspace. Use `Ctrl`/`⌘` + `K` to find contracts. Sidebar labels on this build: Home, Dashboard, Ask Quill, Handbook, My Work, Contracts, Review Desk, Drafting Canvas, Intake, Blueprints, Front Door, Mail and drive, Approvals, Vendors, Playbooks, Workflows, Specialists, Portfolio, Obligations, Usage, Reports, Embeds, Administration. The main navigation is a set of bookmarkable pages: reload and browser Back/Forward preserve the page and URL filters. Existing `/?id=…` review links and `/word.html` still open the editor directly. In Review Desk, expand the compact navigation to switch workspaces.
 
 1. **Inspect** — Open the sample, import a DOCX, or open a PDF or PNG/JPEG. PDF and image intake shows an extraction preview; confirm the text before it becomes the matter. Select paragraphs or outline entries; review proposals and tracked markup.
 2. **Decide** — Verify rule evidence, then track, accept, reject, or dismiss. Use a second browser seat via **Share** to exercise multi-reviewer flow on the same local server.
@@ -67,6 +72,18 @@ The browser opens **Home**. The daily brief, upcoming notices, approvals, recent
 Keyboard: `Alt`+`↑`/`↓` traverses issues; `Alt`+`H` jumps to high priority; `Alt`+`E` edits. Tab to actions and press Enter. Drag (or focus and arrow) the divider; double-click to reset.
 
 ## Quick start
+
+A stranger can clone the public repository and run the local demo with `QUILL_AI_KEY` unset. Full first-walk steps: **[docs/QUICKSTART.md](docs/QUICKSTART.md)**.
+
+```sh
+git clone https://github.com/cognitive-builder/quill.git
+cd quill
+npm ci
+unset QUILL_AI_KEY QUILL_AI_ENDPOINT OPENAI_API_KEY QUILL_AI_PROVIDER
+QUILL_DATA="$(mktemp -d)" QUILL_DEMO=1 PORT=4173 node server.js
+```
+
+Open **http://localhost:4173**. Try Home, the sample Master Services Agreement, **Send the redline**, Ask Quill in **Local mode**, the Aster Grove hidden-redline return, and **Handbook**.
 
 Requires **Node.js 22+**. For the PostgreSQL demo on macOS or Linux, start Docker Desktop and run from the repository root:
 
@@ -193,6 +210,7 @@ Verified on Linux for two-browser collaboration, scoped rules, conflict and role
 
 ## Documentation
 
+- [docs/QUICKSTART.md](docs/QUICKSTART.md) — clone, run the local demo with `QUILL_AI_KEY` unset, and try the first walk
 - [docs/API.md](docs/API.md) — versioned REST API and MCP tools for review, playbook evaluation, cited Q&A, and matter lifecycle
 - [docs/EMBEDS.md](docs/EMBEDS.md) — hosted read-only and intake widgets, citation rules, and the embed contract
 - [docs/quill-platform-handbook.md](docs/quill-platform-handbook.md) — glossary, step-by-step capabilities, and demo-portfolio walkthroughs. The same handbook is in the web app under **Handbook**.
@@ -204,6 +222,10 @@ Verified on Linux for two-browser collaboration, scoped rules, conflict and role
 - [quill-proof/README.md](quill-proof/README.md) — Offline proof kit
 - [quill-eval/README.md](quill-eval/README.md) — Frozen citation, occupancy, and abstention eval
 - [dist/THIRD_PARTY_NOTICES.txt](dist/THIRD_PARTY_NOTICES.txt) — Bundled dependency notices
+
+## Author
+
+Sashi Kumar Nagulakonda. Gavel is the contract-review benchmark for this public reference.
 
 ## License
 

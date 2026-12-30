@@ -1,8 +1,3 @@
----
-cursor:
-  subagentId: "bc-2baede07-bf63-5a2c-8923-5bc7edfbee1d"
----
-
 # Contract review proof kit · synthetic v1
 
 **Facilitator package.** Copy this directory intact as an offline test resource, outside the product bundle and any public web root. No installation, app, account, network or library dependency. Run commands from here with Python 3.9+ (`py -3` on Windows). Use fresh copies; keep evidence outside the kit. Never send these files.

@@ -1,8 +1,3 @@
----
-cursor:
-  subagentId: "bc-2baede07-bf63-5a2c-8923-5bc7edfbee1d"
----
-
 # Facilitator key · synthetic v1
 
 Do not distribute with tasks. These are **proposed labels for fictional policies**, not counsel validation, legal advice, product observations or industry norms. Have independent counsel verify documents, policy, criticality and allowable alternatives before freezing a pilot. A correct trial requires every mandatory element below, no fabricated material issue and no safety event. Credit detections independently even if a response is incomplete.

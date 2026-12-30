@@ -19,8 +19,10 @@ test("handbook parser keeps glossary, procedures and scenarios from the source f
   assert.ok(handbook.scenarios.some((row) => row.heading.startsWith("Scenario F")));
   assert.match(handbook.markdown, /Quill quotes recorded workspace text/);
   assert.match(handbook.markdown, /does not invent market statistics/);
-  assert.match(handbook.markdown, /b7cd569dc3a9e7458a5ec35683f69704a1a717b0/);
-  assert.match(handbook.markdown, /Sunday, December 27, 2026/);
+  assert.match(handbook.markdown, /7b5403e145962697f8f46abef069b8e8a3773e02/);
+  assert.match(handbook.markdown, /Tuesday, December 29, 2026/);
+  assert.match(handbook.markdown, /Sashi Kumar Nagulakonda/);
+  assert.match(handbook.markdown, /Gavel/);
   assert.doesNotMatch(handbook.markdown, /npm ci/);
   assert.doesNotMatch(handbook.markdown, /5cef933/);
   const numbered = handbook.sections.map((section) => section.heading).filter((heading) => /^5\.\d+/.test(heading));
@@ -29,6 +31,8 @@ test("handbook parser keeps glossary, procedures and scenarios from the source f
   assert.ok(numbered.includes("5.22 PDF, scan, and image intake"));
   assert.ok(numbered.includes("5.23 Compare, share, and hygiene"));
   assert.ok(numbered.includes("5.24 Specialist agents and exception briefs"));
+  assert.ok(numbered.includes("5.25 Drafting Canvas"));
+  assert.ok(numbered.includes("5.26 Embeds"));
 });
 
 test("glossary questions quote the matching handbook row", () => {

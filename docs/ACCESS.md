@@ -1,10 +1,10 @@
 # Quill · local workspace access
 
-Run commands in the Quill folder with Node.js 22 or newer after `npm ci`. Keep a single server process per data folder. See [PostgreSQL setup and migration](POSTGRES.md) for the database-backed mode.
+Clone https://github.com/cognitive-builder/quill, then run commands in the Quill folder with Node.js 22 or newer after `npm ci`. Keep a single server process per data folder. Leave `QUILL_AI_KEY` unset for the local demo. See [QUICKSTART.md](QUICKSTART.md) for the first walk and [PostgreSQL setup and migration](POSTGRES.md) for the database-backed mode.
 
 ## Choose a mode
 
-- **Local demo:** `node server.js` opens a sample with no sign-in. Display names (including `?as=` links) are labels, not identities. Reviews are plain JSON under `quill-demo-v2/`. Use fictional data only.
+- **Local demo:** `node server.js` opens a sample with no sign-in. Display names (including `?as=` links) are labels, not identities. Reviews are plain JSON under `quill-demo-v2/`. Use fictional data only. Cited AI stays off until an owner configures a provider.
 - **Protected workspace:** stop the demo, choose a login and display name, and initialize once:
 
   ```sh

@@ -2,6 +2,8 @@
 
 This is a local development add-in. Use a spare `.docx` and non-confidential test data. **Review open document** sends main-body text, revisions, Word comments and attribution to a **new** review on the Quill server. It does not replace the Word body. Once connected, supported edits sync in both directions.
 
+The web Review Desk can edit document text in place, with Track Changes, Accept, and Reject on the current paragraph. The Word pane keeps Word as the editor for the open document. Deterministic pane tools work with `QUILL_AI_KEY` unset. First-walk clone steps are in [QUICKSTART.md](QUICKSTART.md).
+
 ## Run and sideload
 
 1. On the computer running Word or its browser, use Node 22 and a current Microsoft 365 subscription supporting WordApi 1.6. Your organization must permit custom add-ins. Use a normal editable document, not Protected View or locked tracking.

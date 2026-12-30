@@ -1,6 +1,8 @@
 # Quill · 6-Layer AI-Native CLM Reference Architecture
 
-This document defines the target reference architecture for evolving **Quill** from a local contract review and redlining desk into a **modular, AI-native Contract Lifecycle Management (CLM) reference platform** serving in-house legal, vendor management, procurement, and commercial teams across multiple business units.
+This document describes the architecture of **Quill** on `main`: a local contract review desk and Microsoft Word add-in that also serves as a **modular, AI-native Contract Lifecycle Management (CLM) reference platform** for in-house legal, vendor management, procurement, and commercial teams across multiple business units.
+
+**Author:** Sashi Kumar Nagulakonda. **Benchmark:** Gavel. Clone https://github.com/cognitive-builder/quill and start with [QUICKSTART.md](../QUICKSTART.md). `QUILL_AI_KEY` stays optional.
 
 All examples, entities, vendors, and fixtures in this repository are **100% synthetic** so the architecture, code, and documentation can be shared publicly as an open reference for the engineering and LegalTech community.
 
@@ -30,8 +32,8 @@ flowchart TB
   subgraph Channels["Client & Integration Surfaces"]
     Web["Web Desk (src/client)"]
     Word["Word Add-in (src/word)"]
-    Intake["Self-Service Intake & Portals"]
-    API["REST API, Webhooks & MCP Server"]
+    Intake["Self-Service Intake, Front Door & Portals"]
+    API["REST API, Webhooks, MCP Server & Embeds"]
   end
 
   subgraph Core["Quill Server & Pure Domain Core (src/server + src/domain)"]
@@ -43,7 +45,7 @@ flowchart TB
     L1["Layer 1 · Deterministic Document, Hygiene & Consistency Core"]
   end
 
-  subgraph Store["Encrypted Workspace Store (AES-256-GCM / JSON / Future SQLite/Postgres Adapter)"]
+  subgraph Store["Workspace Store (file-backed JSON or PostgreSQL; AES-256-GCM in protected mode)"]
     Docs["Matters, Clauses, Rounds & Revisions"]
     Graph["BUs, Vendors, Families, Approvals & Memory"]
     Audit["Provenance, Activity & AI Usage Logs"]
@@ -78,67 +80,69 @@ flowchart TB
 
 ## 3. Layer-by-Layer Architecture & Codebase Mapping
 
-Every layer extends Quill's existing single-package layout (`src/domain/`, `src/server/`, `src/client/`, `src/word/`) without breaking backward compatibility for existing reviews, playbooks, rounds, or Word sync.
+Every layer uses Quill's single-package layout (`src/domain/`, `src/server/`, `src/client/`, `src/word/`) and keeps existing reviews, playbooks, rounds, and Word sync loadable. The modules below are on this `main` build.
 
 ### Layer 1 · Deterministic Document, Hygiene & Consistency Core
 - **Purpose:** Guarantee clean ingestion, structural integrity, and zero-leak handoff before and after AI touches a contract.
-- **Already in Quill (`main`):**
+- **On this build:**
   - `src/domain/docx.js` — DOCX XML parser/writer for main body, revisions, comments.
-  - `src/domain/handoff.js` — Strict post-build DOCX inspector blocking unexpected parts, metadata, or leaked internal comments.
-  - `src/domain/rounds.js` — Sent-round snapshots, ordinal paragraph alignment, and untracked counterparty change detection.
+  - `src/domain/handoff.js` — Strict post-build DOCX inspector blocking unexpected parts, metadata, or leaked internal comments, plus the Send the redline pre-flight proof and cover-email draft.
+  - `src/domain/rounds.js` — Sent-round snapshots, ordinal paragraph alignment, untracked counterparty change detection, and 3-mode review scope.
   - `src/domain/projects.js` — `definedTerms(doc)` baseline term extractor.
-- **Target Additions:**
-  - **Defined-Term & Cross-Reference Consistency Engine (`src/domain/consistency.js`):** Extracts `§1` definitions, flags undefined capitalized terms, detects terminology drift (`"Customer Data"` vs `"Client Data"`), proposes missing `§1` definitions for inserted clauses, and flags broken section references (`§14.3` -> `§14.4`) with 1-click fixes.
-  - **Pre-Signature Hygiene Validator (`src/domain/hygiene.js`):** Deterministic scanner for unfilled template brackets (`[Agreement Term]`, `[30/45]`, `TBD`, `____`), legal-entity name mismatches across recitals/signatures, and missing referenced exhibits/schedules.
-  - **Multi-Format PDF & Text Intake (`src/domain/pdf.js`):** Native text-PDF extraction + pluggable OCR adapter hook for scanned PDFs with field confirmation before entering the review desk.
-  - **3-Mode Review Scope (`Entire Document` / `Tracked Changes` / `Changes Since Version`)** with explicit **Hidden Redline Alert** surfacing.
-  - **Sanitized Outbound Proof & Diplomatic Cover Email (`src/domain/handoff.js`):** Explicit pre-send verification receipt (`N tracked changes · internal comments removed · metadata cleaned`) paired with a commercial, counterparty-safe cover email draft.
+  - **Defined-Term & Cross-Reference Consistency Engine (`src/domain/consistency.js`):** Extracts `§1` definitions, flags undefined capitalized terms, detects terminology drift, and flags broken section references.
+  - **Pre-Signature Hygiene Validator (`src/domain/hygiene.js`):** Unfilled template brackets, legal-entity name mismatches, and missing referenced exhibits or schedules.
+  - **Multi-Format PDF & Text Intake (`src/domain/pdf.js`, `src/domain/ocr.js`):** Native text-PDF extraction and local OCR for scanned PDFs and PNG/JPEG, with Review and Confirm before the matter opens.
+  - **Hidden/Untracked Redline Alert** when a returned copy changes text outside Word Track Changes.
 
 ### Layer 2 · Executable Playbooks & Negotiation Workbench
 - **Purpose:** Turn legal policy into structured negotiation ladders and high-precision redlines across both the browser desk and Microsoft Word.
-- **Already in Quill (`main`):**
+- **On this build:**
   - `src/domain/playbook.js`, `src/domain/review.js`, `src/domain/firstpass.js`, `src/domain/redlines.js`, `src/domain/prompts.js`, `src/domain/model.js`, `src/word/`.
-- **Target Additions:**
-  - **4-Rung Executable Playbook Ladders:** Evolve `Preferred / Fallback / Unacceptable` into `Standard / Fallback 1 / Fallback 2 / Walk-away`, where each rung carries approved model text, required approver role, conditional escalation triggers (e.g., DPO for personal/health data; Finance/SOX for deal value `> $1M`), and workspace-derived landing metrics.
-  - **Counterparty Defined-Term Translation:** Feed extracted `§1` definitions into redline drafting so every replacement uses the contract's exact defined terms.
-  - **Anti-Over-Redlining (`Accept?` Triage) & Pass/Fail Playbook Scorecard:** Explicitly flag counterparty wording that already satisfies `Fallback 1` so counsel avoids unnecessary redlines, summarized in a compact scorecard (`N rules checked · M need changes`).
-  - **Deal-Contextualized Risk Scoring & Risk Minimap:** Compute numeric clause risk (`0–100`) and dollar exposure from extracted deal value + liability cap, paired with a vertical clause risk minimap and fact-inferred missing clauses.
-  - **Glass-Box Multi-Agent Pipeline & Scope Disclosure:** Stream timed first-pass stages (`Paper intake -> Clause matcher -> Deviation scorer -> Redline drafter -> Consistency checker -> Approval router`) over SSE, and append an explicit **Scope Disclosure** listing inspected clauses and missing schedules.
-  - **Word Add-in Upgrades:** 30-second Desktop/Web setup helper, inline citation chat, `Approve and add comment` single click, `CURRENT vs PROPOSED` batch modal, and `TASKS | PLAYBOOK | PRECEDENT` inspector alignment.
+  - **4-Rung Executable Playbook Ladders:** Standard / Fallback 1 / Fallback 2 / Walk-away, with approved wording, named approvers, and escalation triggers. Older preferred/fallback/unacceptable playbooks still load.
+  - **`Accept?` triage and playbook scorecard:** Fallback 1 wording is marked Accept? and is not auto-redlined.
+  - **Deal-value risk scoring:** Clause risk 0–100 and dollar exposure from stated figures only.
+  - **First-pass trace and scope disclosure:** Paper intake, Clause matcher, Deviation scorer, Redline drafter, Consistency checker, Approval router.
+  - **Review Desk in-document editing:** Edit paragraph text, Track Changes, Accept, and Reject on the web desk.
+  - **Word add-in:** 30-second setup, citation chat, Approve and add comment, CURRENT vs PROPOSED batch review, and the TASKS / PLAYBOOK / PRECEDENT inspector.
 
 ### Layer 3 · Guided Intake, Paper Deflection & Deterministic Assembly
-- **Purpose:** Prevent low-value or standard agreements from entering slow third-party redline cycles by assembling governed first-party paper deterministically *(inspired by Gavel Workflows)*.
-- **Target Modules:**
-  - **Conditional Intake & Decision Engine (`src/domain/workflows.js`):** Typed intake questions (Text, Number, Date, Currency, Single/Multi-Select, Combobox, File Upload, Repeating Items with 1-level nesting, Entity References, CSV Lookup Tables), `Show if` branching rules, and deterministic **Calculations** (arithmetic, grouped pronouns/titles, business-day date arithmetic).
-  - **Paper Deflection & `Kickout` Router:** Policy-driven rules (e.g., *"Under $50,000 and standard SaaS scope -> auto-assemble our Mutual NDA / Order Form; over $50,000 or counterparty paper -> kick straight into Layer 2 Review Desk with pre-filled Deal Variables"*).
-  - **Deterministic DOCX Template Assembly (`src/domain/assembly.js`):** Jinja-like conditional phrase (`{% if %}`), clean paragraph removal (`{%p if %}` with automatic numbering adjustment), repeating tables/signatory blocks, composable clause sub-templates wired directly to Playbook `Standard` clauses, `Check for Errors` template linter, and AI reverse-tagging (*"Start with DOCX"* -> draft variable schema for human approval).
-  - **Cross-Workflow Data Reuse & Partial Pre-Fill API:** Reuse structured `DealVariables` from Intake -> NDA -> MSA -> SOW/Amendment without re-typing, and support headless `POST /api/workflows/:id/sessions` returning a `continuationUrl` that prompts only for missing fields.
+- **Purpose:** Keep low-value or standard agreements on governed first-party paper. Gavel Workflows is the benchmark for this intake and assembly path.
+- **On this build:**
+  - **Conditional Intake & Decision Engine (`src/domain/workflows.js`):** Typed intake questions, Show-if branching, and deterministic calculations. The visual workflow builder and generic intake renderer sit on Intake and Workflows.
+  - **Paper Deflection & Kickout Router:** Low-value third-party paper can route onto the standard order form; high-value or regulated-data agreements route to Review Desk.
+  - **Deterministic DOCX Template Assembly (`src/domain/assembly.js`):** Conditional phrases, repeating tables, and template check before publish.
+  - **Blueprints:** Catalog autofill from dropped files. Proposed fields stay inert until Review and Confirm.
+  - **Legal Front Door:** Inbound packet inbox, deterministic create-review and skip-invoice rules, Tasks Created vs Tasks Skipped, and a review Kanban.
 
 ### Layer 4 · Multi-BU Lifecycle FSM, Vendor/TPRM Risk & Dynamic Approvals
 - **Purpose:** Coordinate Legal, Vendor Management, InfoSec/Privacy, Finance, and multiple Business Units under a single auditable lifecycle.
-- **Target Modules:**
-  - **Unified Multi-BU & Vendor/TPRM Registry (`src/domain/vendors.js`):** First-class `BusinessUnit` and `VendorProfile` entities (`tier/criticality`, `dataCategories`, `infoSecStatus`, `subProcessors`, `businessOwner`, `spendToDate`) linked to every matter.
-  - **Production Contract Finite State Machine (`src/domain/lifecycle.js`):** Explicit reversible states (`draft -> internal_review -> approval -> counterparty_review -> ready_for_signature -> out_for_signature -> signed -> active`) plus three distinct terminal states (`cancelled`, `terminated`, `expired`), reversible transitions (`cancel_approval`, `revoke_signature`, `redraft`), explicit `ballInCourt` (`internal` / `external` / `agents`), and an **`Activate Contract` metadata verification gate**.
-  - **Live Clause-Scoped Dynamic Approval Router (`src/domain/approvals.js`):** Recomputes required approvers live whenever counsel changes a clause's playbook rung or deal value changes — showing explainable `LOGIC CONDITION` rules (`Auto-route: Value > $50,000`, `Fallback 2 on §8.2 Liability -> Finance + GC`, `Health/Student Data -> Privacy/DPO`).
-  - **Approver Bottleneck Board & Signed Email-Link Approvals:** Cross-matter approver columns showing wait times (`Waiting 3 d`), sequential dependencies (`After counsel approves`), 1-click `Nudge`, and single-use HMAC-signed email-link approval tokens logged with timestamp and scope.
+- **On this build:**
+  - **Unified Multi-BU & Vendor/TPRM Registry (`src/domain/vendors.js`):** Business units and vendor profiles linked to every matter, plus the unified vendor and contract record on Review Desk and Lifecycle.
+  - **Contract Finite State Machine (`src/domain/lifecycle.js`):** Draft through Active, plus Cancelled, Terminated, and Expired. Currently with shows Internal, External, or Agents. Activate Contract keeps the existing gate.
+  - **Clause-Scoped Dynamic Approval Router (`src/domain/approvals.js`):** Recalculates the chain from the selected playbook rung and recorded deal or vendor facts, with LOGIC CONDITION badges.
+  - **Approver Bottleneck Board & Signed Email-Link Approvals:** Recorded wait times, Nudge that logs a reminder, and signed links that Quill does not send.
+  - **Four-role matter collaboration:** Reviewer, Approver, Signatory, and Recipient labels, plus expiring guest links that show the approved summary only.
+  - **Signature envelopes:** Prepare envelope and Issue signature envelope are separate confirmed actions. The local demo records the envelope and sends a signature request only when credentials are configured.
 
 ### Layer 5 · Portfolio Intelligence, Tabular Review & Institutional Memory
 - **Purpose:** Move from reviewing one contract at a time to governing an entire enterprise portfolio.
-- **Target Modules:**
-  - **Multi-Document Tabular Review Matrix (`src/domain/matrix.js`):** Typed extraction columns (`date`, `boolean`, `text`, `single_tag`, `multi_tag`) executed across N contracts with per-cell cited span popovers, human audit states (`unreviewed`, `approved`, `flagged`, `locked` — where locked cells survive batch re-runs), and CSV/JSON export.
-  - **Contract Family Hierarchies (`src/domain/families.js`):** Explicit parent/child trees (`MSA -> DPA / BAA / SOW / Order Form / Amendment`) so reviewing a child SOW or Amendment automatically surfaces governing parent terms and precedence conflicts.
-  - **2D Portfolio `Risk Map` & `Horizon` Daily Brief (`src/domain/portfolio.js`):** Log-scale `Contract Value × Risk Score` scatter data with configurable `Escalate Early` thresholds (`risk >= 75 && value >= $1M`), BU/vendor filters, `Cmd+K` faceted search, cross-contract cited Q&A, and daily priority action queues.
-  - **Institutional Memory & Weekly Playbook Gap Report (`src/domain/memory.js`):** Workspace-grounded `CounterpartyProfile` history (`prior concessions`, `dispute notes`, `preferred fallbacks`) with explicit inspect/reset provenance controls, plus automated weekly **Playbook Gap Reports** flagging recurring uncovered clauses and near-100%-accepted fallbacks for owner-approved playbook updates.
+- **On this build:**
+  - **Tabular Review Matrix (`src/domain/matrix.js`):** Typed columns, cited cells, Lock / Flag / Approve, and privileged CSV or XLSX export.
+  - **Contract Family Hierarchies (`src/domain/families.js`):** MSA → DPA → SOW → Amendment trees and parent-clause override checks.
+  - **Portfolio Risk Map & Horizon brief (`src/domain/portfolio.js`):** Recorded value and risk, escalate-early zone, `Cmd+K` search, and cited portfolio Q&A.
+  - **Institutional Memory & Weekly Playbook Gap Report (`src/domain/memory.js`):** Counterparty profiles and gap counts from completed reviews. Playbook changes stay owner-approved.
+  - **Specialist agents:** Sales Contract Agent, Mutual NDA Agent, Procurement Agent, Privacy / DPA Agent, and Vendor Screening Agent. Approve and send prepares a draft.
 
-### Layer 6 · Post-Signature Ops, Legal Ops ROI & Open MCP Platform
-- **Purpose:** Operationalize executed commitments, prove Legal Ops ROI, and expose Quill cleanly to enterprise ecosystems.
-- **Target Modules:**
-  - **Renewal Radar & Post-Signature Obligations (`src/domain/obligations.js`):** Auto-extracts notice cutoffs ("in time to say no"), auto-renewal windows, SLA credits, annual SOC 2 deliverables, insurance-certificate renewals, quarterly business reviews, surviving confidentiality and indemnity, and termination data-deletion duties upon `Activate Contract`, with plain-English standing alert rules and owner assignments. Missing dates stay unresolved.
-  - **Cash-Flow Rollups (`src/domain/cashflow.js`):** Builds a monthly commitment projection and upcoming renewal spend from recorded fee amounts, billing frequency, escalators, and dates on active contracts. Missing figures stay unresolved.
-  - **Legal Ops ROI & Analytics Engine (`src/domain/analytics.js`):** Aggregates real workspace metadata into baseline-anchored KPIs (turnaround vs SLA, first-pass latency, `% agreed within playbook`, issue landing breakdown `Standard / Fallback / Counterparty / Negotiating`, monthly commitment rollups, and `Business Unit × Clause Family` deviation heatmaps).
-  - **Governed AI Provenance Ledger (`src/domain/provenance.js`):** Append-only, tamper-evident per-matter audit log (`Provenance: N governed actions`) capturing playbook version, model/prompt version, verified spans, human decisions, and email-link sign-offs, exportable as JSON/Markdown audit bundles.
-  - **Open REST API, Signed Webhooks & Native MCP Server (`src/server/api.js`, `src/server/mcp.js`):** Exposes Quill's deterministic checks, playbook evaluation, cited Q&A, matter lifecycle, tabular extraction, and workflow sessions as versioned HTTP endpoints, outbound lifecycle webhooks, and **Model Context Protocol (MCP)** tools. Clients speak to this server directly. CRM and ticketing sync can pull recorded deal fields and write back review status after confirmation. The versioned API does not send Slack, Teams, or procurement traffic. See [docs/API.md](../API.md).
-  - **Mail and drive (`src/domain/surfaces.js`):** Opens a connected Outlook, Gmail, SharePoint, or Google Drive PDF or DOCX into existing intake. Draft replies and Slack or Teams approval cards wrap recorded workspace state. Confirmation records the action. Quill does not send mail or chat, and it does not archive the original file.
+### Layer 6 · Post-Signature Ops, Workspace Analytics & Open MCP Platform
+- **Purpose:** Operationalize executed commitments, report recorded workspace figures, and expose Quill to local integrations.
+- **On this build:**
+  - **Post-Signature Obligations (`src/domain/obligations.js`):** Renewal cutoffs, SLA credits, insurance-certificate renewals, quarterly business reviews, surviving confidentiality and indemnity, and owner-authored standing alert rules. Missing dates stay unresolved.
+  - **Cash-Flow Rollups (`src/domain/cashflow.js`):** Monthly commitment and renewal spend from recorded fee amounts, billing frequency, escalators, and dates. Missing figures stay unresolved.
+  - **Reports (`src/domain/analytics.js`):** Turnaround, SLA, playbook alignment, deflection, and a Business Unit × Clause Family heatmap from workspace records. Natural-language reports chart and export CSV from those same records, or abstain.
+  - **Governed provenance ledger (`src/domain/provenance.js`):** Per-matter `Provenance · N governed actions` log with JSON or PDF export.
+  - **REST API, webhooks, MCP, and embeds (`src/server/api.js`, `src/server/mcp.js`):** Versioned HTTP, signed lifecycle webhooks, MCP tools, and `/embed.html` widgets. See [API.md](../API.md) and [EMBEDS.md](../EMBEDS.md).
+  - **Mail and drive (`src/domain/surfaces.js`):** Opens a connected Outlook, Gmail, SharePoint, or Google Drive PDF or DOCX into intake. Draft replies and Slack or Teams cards stay unsent until confirmed.
+  - **CRM and ticketing sync:** Pulls recorded deal value, account tier, and close date. Write-back waits for confirmation. While the CRM is disconnected, risk math uses recorded Quill fields.
 
 ---
 
@@ -182,7 +186,7 @@ Designed specifically for multi-BU enterprises with shared Legal and Vendor Mana
 ## 6. Architecture Decision Records & Related Docs
 
 - **[Unified Domain Model (`DOMAIN_MODEL.md`)](./DOMAIN_MODEL.md)** — Canonical JSON schemas extending Quill's existing records with zero breaking changes.
-- **[PR-by-PR Implementation Plan (`IMPLEMENTATION_PLAN.md`)](./IMPLEMENTATION_PLAN.md)** — Vertical-slice engineering plan mapping each layer to concrete files, tests, and fixtures.
+- **[PR-by-PR Implementation Plan (`IMPLEMENTATION_PLAN.md`)](./IMPLEMENTATION_PLAN.md)** — Historical vertical-slice delivery record for the six architecture layers.
 - **[ADR-001: Deterministic-First & Cited AI Boundary](./adr/ADR-001-deterministic-first-cited-ai.md)**
 - **[ADR-002: Dual Representation, Consistency QA & Word Round-Trip](./adr/ADR-002-dual-representation-and-doc-hygiene.md)**
 - **[ADR-003: Multi-BU Isolation, Vendor/TPRM & Clause-Scoped Approvals](./adr/ADR-003-multi-bu-vendor-fsm-and-approvals.md)**

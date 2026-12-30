@@ -759,8 +759,8 @@ async function checkHandbook() {
   await visible(page.getByRole("heading", { name: "3. Glossary", exact: true }));
   await visible(page.getByText("Saved review rules"));
   const handbook = await page.locator(".hbBody").innerText();
-  assert.match(handbook, /Sunday, December 27, 2026/);
-  assert.match(handbook, /b7cd569dc3a9e7458a5ec35683f69704a1a717b0/);
+  assert.match(handbook, /Tuesday, December 29, 2026/);
+  assert.match(handbook, /7b5403e145962697f8f46abef069b8e8a3773e02/);
   assert.doesNotMatch(handbook, /npm ci/);
   assert.doesNotMatch(handbook, /5cef933/);
   assert.equal(await page.getByRole("heading", { name: "5.21 Word add-in", exact: true }).count(), 1);

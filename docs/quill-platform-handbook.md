@@ -2,10 +2,12 @@
 
 Quill is a contract-review web app and Microsoft Word add-in. This handbook is for in-house legal readers and for anyone using Quill as a public reference.
 
-**Build walked:** `b7cd569dc3a9e7458a5ec35683f69704a1a717b0`  
-**Commit subject:** Keep the send-dialog filename wrapping without changing its text  
-**Walk date:** Sunday, December 27, 2026  
+**Build walked:** `7b5403e145962697f8f46abef069b8e8a3773e02`  
+**Commit subject:** Add CRM and ticketing sync with confirmed write-back (#93)  
+**Walk date:** Tuesday, December 29, 2026  
 **Walk mode:** local unprotected demo, file-backed, cited AI off  
+**Author:** Sashi Kumar Nagulakonda  
+**Benchmark:** Gavel  
 
 Counts, dates, and dollar amounts below are the labels this walk saw on that seed. A later seed, a later calendar day, or a workspace that already has extra reviews can show different numbers. Read the live screen.
 
@@ -19,12 +21,12 @@ This handbook is for a reader already in the workspace. Open **Home**. The local
 
 Home on this walk showed:
 
-- **Sunday, December 27, 2026**
-- **Good morning, Alex**
+- **Tuesday, December 29, 2026**
+- **Good evening, Alex**
 - Daily brief: **15** Urgent items · **11** Pending approval steps · **1** With counterparties · **7** Open renewals
 - Signed in as **Alex Morgan** · **Local demo**
 
-Use the sidebar to move through Dashboard, Ask Quill, My Work, Contracts, Review Desk, Approvals, Portfolio, and the other workspace pages. Counts below are the labels this walk saw. Read the live screen when a number differs.
+Use the sidebar to move through Dashboard, Ask Quill, Handbook, My Work, Contracts, Review Desk, Drafting Canvas, Intake, Blueprints, Front Door, Mail and drive, Approvals, Vendors, Playbooks, Workflows, Specialists, Portfolio, Obligations, Usage, Reports, Embeds, and Administration. Counts below are the labels this walk saw. Read the live screen when a number differs.
 
 Protected workspaces, Word sideload, and database mode are listed under Related documentation.
 
@@ -52,7 +54,7 @@ These paths ran with AI unset:
 | Playbook library and Word/TXT/JSON import | Starter MSA / NDA / DPA; import works with AI off |
 | Tabular matrix | Deterministic extraction and cited cells |
 | Deal Desk Copilot | Deterministic five-step trace after the intended matter is open |
-| Intake, Blueprints, Front Door, Approvals, Vendors, Workflows, Obligations, Usage | Workspace records |
+| Intake, Blueprints, Front Door, Mail and drive, Approvals, Vendors, Workflows, Specialists, Obligations, Reports, Embeds, Usage | Workspace records |
 | Administration workspace policy | Readable toggles for SLA, escalation, paper deflection, governing law, Privacy / SOX routing, and privilege headers |
 | `/word.html` pane | Same review inspector; Word itself was not connected |
 
@@ -114,8 +116,8 @@ Terms below are labels or concepts the product uses on this commit.
 Main navigation on this walk:
 
 **Workspace:** Home · Dashboard · Ask Quill · Handbook · My Work  
-**Contracts:** Contracts · Review Desk · Intake · Blueprints · Front Door · Approvals · Vendors  
-**Operations:** Playbooks · Workflows · Portfolio · Obligations · Usage · Reports · Administration  
+**Contracts:** Contracts · Review Desk · Drafting Canvas · Intake · Blueprints · Front Door · Mail and drive · Approvals · Vendors  
+**Operations:** Playbooks · Workflows · Specialists · Portfolio · Obligations · Usage · Reports · Embeds · Administration  
 
 Header: **Search contracts** (`⌘ K`), **Ask Quill**, notifications.
 
@@ -137,10 +139,10 @@ Each procedure uses labels from the running app. Confirm the live numbers.
 2. Read the date and greeting.
 3. Use the Daily brief chips to open Urgent items, Pending approval steps, With counterparties, or Open renewals.
 4. Open a row under **Today’s priorities**, **Renewal deadlines**, **Recent contracts**, or **Returned drafts**.
-5. **Show all 11 priorities** expands the Home list on this seed.
+5. **Show all 13 priorities** expands the Home list on this seed.
 6. **Upload** and **New contract** start a new matter. PDF and image intake shows an extraction preview; confirm the text before it becomes the matter.
 
-This walk’s Home priorities included Aster Grove · Voice Recognition API License (**Returned**, Check hidden redlines), Pineglass Studio · Exam Accessibility SOW (**Returned**), Halvorsen Analytics · Candidate Analytics MSA (**Overdue**), and Northstar Cloud · Exam Hosting SOW #1 (**Overdue**). Renewals: Dec 31 Exam Hosting MSA, Jan 4 Test Kit Fulfillment Agreement, Jan 12 Recruiting Portal Subscription, Jan 21 Research Archive License.
+This walk’s Home priorities included Aster Grove · Voice Recognition API License (**Returned**, Check hidden redlines), Pineglass Studio · Exam Accessibility SOW (**Returned**), Halvorsen Analytics · Candidate Analytics MSA (**Overdue**), and Northstar Cloud · Exam Hosting SOW #1 (**Overdue**). Renewals: Jan 2 Exam Hosting MSA, Jan 6 Test Kit Fulfillment Agreement, Jan 14 Recruiting Portal Subscription, Jan 23 Research Archive License.
 
 ### 5.2 Repository search
 
@@ -149,14 +151,14 @@ This walk’s Home priorities included Aster Grove · Voice Recognition API Lice
 3. Optional: **Expiry urgency**, custom tags (`amendment`, `auto-renew`, `dpa`, `license`, `our-paper`, `regulated-data`, `saas`, `sow`), or **Save view**.
 4. Type a query. Open a hit to jump to the matter, template, counterparty, or owner.
 
-Empty query on this walk: **54 results · 2026-12-27 · recorded workspace data only** · Matters 25 · Templates 10 · Counterparties 13 · Owners 6.  
+Empty query on this walk: **54 results · 2026-12-29 · recorded workspace data only** · Matters 25 · Templates 10 · Counterparties 13 · Owners 6.
 Query `Northstar`: **11 results** · Matters 6 · Templates 0 · Counterparties 2 · Owners 3. Hits included Exam Hosting SOW #1, the sample Master Services Agreement, Exam Hosting DPA, Exam Hosting MSA, Amendment #1, and Research Compute Subscription.
 
 The same faceted search is on Portfolio → **Search & Copilot**. Cross-contract Q&A on that tab is **Multi-Document Cited Q&A** with **Ask Portfolio**.
 
 ### 5.3 Dashboard and My Work
 
-**Dashboard** is the portfolio overview. This walk: **25** Total contracts · **11 of 25 active** · Portfolio value **$10.2M** · High risk **9** · Contracts pending approval **5**. Playbook alignment on that screen was **48%** · **14 of 29 clauses within policy**. Treat those as workspace counts from scored clauses.
+**Dashboard** is the portfolio overview. This walk: **25** Total contracts · **11 of 25 active** · Portfolio value **$10.2M** · High risk **9** · Contracts pending approval **5**. Playbook alignment on that screen was **48%** · **14 of 29 clauses within policy**. The Dashboard heading on this walk read **Portfolio overview · Dec 30, 2026**. Treat those as workspace counts from scored clauses.
 
 **My Work** is the task queue, prioritized by deadlines, review flags, and contract risk. Tabs: **Assigned to me** and **All work**. This walk, Assigned to me: **4** Open items · **1** Overdue · **1** Due soon · **2** High risk.
 
@@ -177,7 +179,7 @@ The same faceted search is on Portfolio → **Search & Copilot**. Cross-contract
 6. Read **Scope disclosure** before relying on the pass.
 7. **Provenance · N governed actions** opens the matter log.
 
-Sample MSA on this walk, before any extra decision: Client · Balanced · Review Entire Document. Scorecard **6 flagged · 1 pending · 2 passed**. TASKS 9. Suggestions 6 · Changes 1 · Comments 2 · Checks 0. Ranked issues: Revise the liability cap 100, Clarify deliverable ownership 94, Make indemnity mutual 86, Extend payment terms 78, Extend confidentiality period 72, Adjust renewal notice 64, Adjust the cure period 32. Why it matters on payment: “Stated term is 12 months. Liability is limited to fees paid in the prior 3 months.” Payment text showed fifteen (15) proposed to thirty (30).
+Sample MSA on this walk, before any extra decision: Client · Balanced · Review Entire Document. Scorecard **6 flagged · 1 pending · 2 passed**. TASKS 9. Suggestions 6 · Changes 1 · Comments 2 · Checks 0. Ranked issues: Revise the liability cap 100, Clarify deliverable ownership 94, Make indemnity mutual 86, Extend payment terms 78, Extend confidentiality period 72, Adjust renewal notice 64, Adjust the cure period 32. Why it matters on payment: “This payment clause sets when undisputed amounts are due.” Exposure on that payment issue: “Exposure is not stated.” Payment text showed fifteen (15) proposed to thirty (30). Scope disclosure: “Inspected 24 of 24 paragraphs · Mode: entire · Deterministic review”.
 
 ### 5.6 Run Review document
 
@@ -213,7 +215,7 @@ Playbook rules run first. Optional AI findings appear only when cited AI is on, 
 5. Leave **Save as sent round** unchecked unless you intend to snapshot the round.
 6. **Download DOCX**.
 
-Sample MSA on this walk: “1 tracked change · internal comments removed · Word author/revision metadata cleaned”. File `Meridian_Studio_LLC_Master_Services_Agreement_Redline_20261227.docx`. “2 internal comments stay out of this copy.” Cover email To: Meridian Studio LLC. “No business requester is recorded on this matter, so no Cc is added.” Preview: 6 revision spans · 0 comments. Outstanding: 1 tracked · 6 proposed · 2 open threads.
+Sample MSA on this walk: “1 tracked change · internal comments removed · Word author/revision metadata cleaned”. File `Meridian_Studio_LLC_Master_Services_Agreement_Redline_20261229.docx`. “2 internal comments stay out of this copy.” Cover email To: Meridian Studio LLC. “No business requester is recorded on this matter, so no Cc is added.” Preview: 6 revision spans · 0 comments. Outstanding: 1 tracked · 6 proposed · 2 open threads.
 
 The date stamp follows the walk day. A later day produces a later `YYYYMMDD` suffix.
 
@@ -227,7 +229,7 @@ The date stamp follows the walk day. A later day produces a later `YYYYMMDD` suf
 6. Decide with **Accept**, **Counter**, or **Escalate** only after verifying the source passages. The dialog states: “Paragraph matching is approximate. Verify the source passages before deciding.”
 7. **Upload returned Word draft** ingests a real return as the next Word version. **Try demo return** loads the simulated return. **Summarize redlines** lists tracked or returned markup. The counterparty stays in Microsoft Word. Quill does not watch an email inbox.
 
-Aster Grove · Voice Recognition API License on this walk: “1 counterparty edit changed text outside Word Track Changes in Aster Grove revisions.docx (Round 1 · Availability credits · Word v2).” Inspect: Amount changed from 99.9% to 99.5%. Preferred · Hold sent position. 1 unresolved hidden · 0 unresolved tracked. Returned Dec 25, 12:02 PM ET.
+Aster Grove · Voice Recognition API License on this walk: “1 counterparty edit changed text outside Word Track Changes in Aster Grove revisions.docx (Round 1 · Availability credits · Word v2).” Inspect: Amount changed from 99.9% to 99.5%. Preferred · Hold sent position. 1 unresolved hidden · 0 unresolved tracked. Returned Dec 28, 10:58 AM ET.
 
 ### 5.10 Portfolio morning brief and risk map
 
@@ -245,7 +247,7 @@ Morning brief: **18 today**. Queues: 7 Nearing Est. Deal Close Date, 4 Overdue a
 
 Risk map: All matters 25 · Needs me 6 · Waiting on others 6 · Sent & signed 13. “15 of 25 filtered contracts have both a score and value. Bubble size follows recorded contract value. The X axis is logarithmic. No market-standard statistics are shown.”
 
-Halvorsen Analytics · Candidate Analytics MSA: Escalate early · $2,400,000 Recorded · 97/100 · Assessment Platforms · SaaS / Data Analytics · Waiting on: Approvers · 4 d overdue.
+This walk’s morning brief date line: **Tuesday, December 29, 2026 · recorded matter fields only**. Halvorsen Analytics · Candidate Analytics MSA overdue approvals on that brief showed **2 d overdue**.
 
 ### 5.11 Contract families
 
@@ -283,7 +285,7 @@ The tab help text: “Extraction is deterministic and works with AI off. Locked 
 4. Scroll **Past negotiation decisions** and **Counterparty profiles**.
 5. **Inspect** or **Reset memory** on a profile. **Propose update** starts an owner-gated playbook change. Nothing in the playbook changes until an owner approves a release.
 
-This walk, Last 7 days: **8 gap(s) · 12 completed review(s)** · Current playbook MSA starter v1. Blind spots: Scope of services 9 of 12; Data processing 4 of 12; Service levels 3 of 12; Assurance 3 of 12; Scope & Fees 2 of 12. Stale positions: Renewal notice fallback accepted in 4 of 12; Cure period 2 of 12; Liability cap 2 of 12. Past negotiation decisions: **170**. Northstar Cloud Services, LLC: **39 decision(s)**; payment fallback_1, 20 days; renewal fallback_1, 60 days.
+This walk, Last 7 days: **10 gap(s) · 12 completed review(s)** · Current playbook MSA starter v1. Blind spots included Scope of services 9 of 12 and Data processing 4 of 12. Stale positions included Renewal notice fallback accepted in 4 of 12 and Cure period 2 of 12. Past negotiation decisions: **170**. Northstar Cloud Services, LLC: **39 decision(s)**.
 
 The report states: “Counts come from completed reviews in this workspace. Playbook changes stay human-approved.”
 
@@ -323,7 +325,7 @@ Open the intended matter before you run Copilot so the citation and the memory l
 
 **Blueprints** lists Deal summary, DPA check, and Amendment generator under All, My, Org, and Community. Drop a transcript, pricing PDF, or email thread, then **Propose fields**. Each proposal quotes the dropped files. Review the values, then **Confirm and open draft intake**. Generate stays on the intake form. Missing or conflicting values stay unresolved. This path works with cited AI off.
 
-**Front Door** is the inbound packet inbox. Deterministic rules create a review when a contract is attached and skip automated renewal invoices. Tasks Created and Tasks Skipped keep the audit. The review board uses recorded lifecycle state and Currently with, including Needs Human Review and Agents working.
+**Front Door** is the inbound packet inbox. Deterministic rules create a review when a contract is attached and skip automated renewal invoices. This walk: Inbox **3** · Tasks Created **24** · Tasks Skipped **0** · Agents working **1**. A questionnaire with no contract attached showed **Needs Human Review**. The review board uses recorded lifecycle state and Currently with, including Needs Human Review and Agents working.
 
 **Mail and drive** lists connected Outlook, Gmail, SharePoint, and Google Drive files. **Open in intake** sends a PDF through Review and Confirm and opens a DOCX as a review. **Prepare draft reply** keeps the wording in Quill until **Confirm reply**. Slack and Teams cards wrap a pending approval and its signed approval link. Confirming a reply or card records it. Quill does not send mail or chat from this workspace, and it does not archive the original file. This path works with cited AI off.
 
@@ -333,7 +335,7 @@ Open the intended matter before you run Copilot so the citation and the memory l
 
 **Vendors**: **12** vendor profiles · **3** business units. Cards show risk, owner, criticality, security review, SOC 2 expiry, ISO expiry, data categories, sub-processors, DPA requirement, annual spend, and linked matters. Owners and reviewers can add or edit a vendor. Each matter Lifecycle page and Review Desk header shows one vendor and contract record: directory TPRM fields plus term, value, auto-renewal, governing law, and liability cap, each cited from the contract or marked Unconfirmed. A vendor matched from the contract stays distinct from a recorded directory vendor. Activation still requires a confirmed directory vendor.
 
-**Obligations**: **Post-Signature Obligations & Renewal Alerts**. **Standing Alert Rules** lists the workspace rules with Active or Paused pills. Owners can write a plain-English rule, set category, lead days, minimum value, notify roles, and an assigned owner. **Extract & Schedule Watch** uses accepted terms and confirmed dates. Tracked duties include SLA credits, insurance-certificate renewals, quarterly business reviews, and surviving confidentiality and indemnity, with recurring cadence when the clause states one. **Cash-flow rollup** projects upcoming commitment and renewal spend from recorded fee amounts, billing frequency, escalators, and dates. Missing or conflicting inputs stay unresolved. Horizon’s opt-out queue uses the saved renewal lead days. This walk: **10 triggered** standing alerts, including Exam Hosting MSA opt-out deadline Dec 31, 2026.
+**Obligations**: **Post-Signature Obligations & Renewal Alerts**. **Standing Alert Rules** lists the workspace rules with Active or Paused pills. This walk: **3 saved** standing rules. Owners can write a plain-English rule, set category, lead days, minimum value, notify roles, and an assigned owner. **Extract & Schedule Watch** uses accepted terms and confirmed dates. Tracked duties include SLA credits, insurance-certificate renewals, quarterly business reviews, and surviving confidentiality and indemnity, with recurring cadence when the clause states one. **Cash-flow rollup** projects upcoming commitment and renewal spend from recorded fee amounts, billing frequency, escalators, and dates. Missing or conflicting inputs stay unresolved. This walk’s cash-flow card: Upcoming commitment **$3,970,200 known · 2 unresolved** · Upcoming renewal spend **$3,646,400**. Horizon’s opt-out queue uses the saved renewal lead days. This walk: **10 triggered** standing alerts, including Exam Hosting MSA opt-out deadline Jan 2, 2027.
 
 ### 5.18 Usage
 
@@ -356,7 +358,7 @@ Read those tiles as counts from this demo workspace. They are not a business ROI
 5. **Workspace policy**: turnaround SLA, early-escalation thresholds, third-party-paper deflection, vetted Fallback 1 governing-law acceptance, Privacy / DPO and Finance / SOX routing, and privilege headers on internal notes. Saved settings apply to deterministic review and escalation with AI off.
 6. **Native Model Context Protocol (MCP) Server**: JSON-RPC 2.0 · Read-Only Verified Tools. Tools listed: `quill_check_consistency`, `quill_check_hygiene`, `quill_evaluate_playbook`, `quill_review`, `quill_brief_qa`, `quill_cited_qa`, `quill_lifecycle`, `quill_matrix_extract`, `quill_prefill_workflow`, `quill_verify_provenance`. Streamable HTTP: `POST /api/mcp` (or `POST /mcp`). Versioned HTTP is `GET /api/v1`. These tools talk to this Quill server. Connect Salesforce, HubSpot, or Jira from Administration. Slack and Teams approval cards live on **Mail and drive**.
 7. **HMAC-SHA256 Signed Lifecycle Webhooks**: `POST /api/v1/webhooks`.
-8. **CRM and ticketing sync**: Connect Salesforce, HubSpot, Jira, or the local record. First pass pulls recorded deal value, account tier, and close date. Write-back of review status and the executed package waits for confirmation. While the CRM is disconnected, risk math uses recorded Quill fields.
+8. **CRM and ticketing sync**: Connect Salesforce, HubSpot, Jira, or the local record. This walk showed **Disconnected**. First pass pulls recorded deal value, account tier, and close date. Write-back of review status and the executed package waits for confirmation. While the CRM is disconnected, risk math uses recorded Quill fields.
 
 Protected-mode Administration also covers people, retention, activity, and cited-AI toggles. See [ACCESS.md](ACCESS.md).
 
@@ -378,7 +380,15 @@ Text PDFs extract locally. Scanned PDFs and PNG/JPEG images use local OCR when T
 
 ### 5.24 Specialist agents and exception briefs
 
-Open **Specialists**. Choose a matter and a preset: Sales Contract, Mutual NDA, Procurement, Privacy / DPA, or Vendor Screening. Each preset stores Instructions, a Knowledge playbook pointer, workspace Memories, and Connectors that read recorded workspace data. **Run specialist** uses the deterministic first pass with AI off. An in-playbook review clears. A playbook breach opens an exception brief with the clause diff, the cited clause, and recorded counterparty memory. **Approve and send** prepares a draft. Quill does not send that draft. **Take over** opens the matter on Review Desk.
+Open **Specialists**. Choose a matter and a preset: Sales Contract Agent, Mutual NDA Agent, Procurement Agent, Privacy / DPA Agent, or Vendor Screening Agent. Each preset stores Instructions, a Knowledge playbook pointer, workspace Memories, and Connectors that read recorded workspace data. **Run specialist** uses the deterministic first pass with AI off. An in-playbook review clears. A playbook breach opens an exception brief with the clause diff, the cited clause, and recorded counterparty memory. **Approve and send** prepares a draft. Quill does not send that draft. **Take over** opens the matter on Review Desk.
+
+### 5.25 Drafting Canvas
+
+Open **Drafting Canvas**. This walk opened the sample Master Services Agreement. The canvas showed **Drafting canvas · v1**, **JURISDICTIONS** New York, **LOCALE** EN-US, **COMPANY PROFILE** Northstar Labs, Inc. · Meridian Studio LLC, and **Local drafting · AI off**. Deterministic rewrite, missing-term insert, and comment drafts work with cited AI off. Type `/` for contracts and `@` for people.
+
+### 5.26 Embeds
+
+Open **Embeds**. The page title is **Embeddable widgets**. This walk listed **Contract summary**, **Cited question**, and **Mutual NDA intake**. Each widget calls the versioned API and keeps the same citation rules. The Word pane stays the Office embed.
 
 ---
 
@@ -479,8 +489,11 @@ If those names disagree, close Copilot, reopen the intended matter, and run it a
 
 ## 8. Related documentation
 
-- [README.md](../README.md) — product overview and quick start
+- [README.md](../README.md) — product overview and clone path
+- [QUICKSTART.md](QUICKSTART.md) — clone, run with `QUILL_AI_KEY` unset, and try the first walk
 - [ACCESS.md](ACCESS.md) — local demo versus protected workspace
 - [WORD.md](WORD.md) — Word add-in runbook
+- [API.md](API.md) — versioned REST API and MCP
+- [EMBEDS.md](EMBEDS.md) — hosted widgets
 - [POSTGRES.md](POSTGRES.md) and [RECOVERY.md](RECOVERY.md) — database setup and recovery
-- [architecture/README.md](architecture/README.md) — architecture notes and ADRs
+- [architecture/README.md](architecture/README.md) — architecture of this build and ADRs
