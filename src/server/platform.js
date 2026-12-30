@@ -44,6 +44,8 @@ export const V1_ENDPOINTS = [
   { method: "POST", path: "/api/v1/obligations", purpose: "Extract obligations, update a tracked duty, or save owner-authored standing alert rules." },
   { method: "GET", path: "/api/v1/provenance", purpose: "Read the hash-chained provenance ledger." },
   { method: "GET", path: "/api/v1/webhooks", purpose: "List webhook subscriptions." },
+  { method: "GET", path: "/api/v1/intake", purpose: "List intake workflows a hosted widget can render." },
+  { method: "POST", path: "/api/v1/intake", purpose: "Preview intake answers, or save a draft after confirmed: true." },
 ];
 
 export function apiCatalog({ mcpTools = [] } = {}) {
@@ -51,7 +53,7 @@ export function apiCatalog({ mcpTools = [] } = {}) {
     apiVersion: API_VERSION,
     citationPolicy: "Answers and findings quote recorded workspace or handbook text. Unverified spans are dropped.",
     aiPolicy: "Deterministic review, playbook evaluation, cited Q&A, and lifecycle work with QUILL_AI_KEY unset. Cited AI stays off until an owner enables it and a provider is configured.",
-    embeds: "Word and browser embeds are outside this API.",
+    embeds: "Hosted widgets at /embed.html call this API and keep the same citation rules. The Word pane stays the Office embed.",
     endpoints: V1_ENDPOINTS,
     mcp: {
       http: ["POST /mcp", "POST /api/mcp"],

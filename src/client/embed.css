@@ -1,0 +1,113 @@
+@font-face {
+  font-family: Inter;
+  src: url("@fontsource-variable/inter/files/inter-latin-wght-normal.woff2") format("woff2");
+  font-weight: 100 900;
+  font-display: swap;
+}
+.embedShell {
+  min-height: 100dvh;
+  margin: 0;
+  padding: 20px 16px 32px;
+  background: #e4ebee;
+  color: #12202a;
+  font: 450 14px/1.5 Inter, system-ui, sans-serif;
+}
+.embedBrand {
+  margin: 0 0 8px;
+  color: #0f5c59;
+  font-weight: 700;
+}
+.embedShell h1 {
+  margin: 0 0 8px;
+  font-size: 24px;
+  line-height: 1.25;
+}
+.embedMeta,
+.embedNote {
+  color: #3d4c57;
+}
+.embedForm,
+.embedList,
+.embedAnswer {
+  display: grid;
+  gap: 10px;
+}
+.embedForm label {
+  display: grid;
+  gap: 4px;
+}
+.embedForm input,
+.embedForm select {
+  min-height: 44px;
+  padding: 8px 10px;
+  border: 1px solid #c5d0d6;
+  border-radius: 8px;
+  font: inherit;
+  background: white;
+}
+.embedActions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+.embedPrimary,
+.embedSecondary {
+  min-height: 44px;
+  min-width: 44px;
+  padding: 8px 14px;
+  border-radius: 8px;
+  font: inherit;
+  cursor: pointer;
+}
+.embedPrimary {
+  border: 0;
+  background: #0f5c59;
+  color: white;
+}
+.embedSecondary {
+  border: 1px solid #c5d0d6;
+  background: white;
+  color: #12202a;
+}
+.embedPrimary:focus-visible,
+.embedSecondary:focus-visible,
+.embedForm input:focus-visible,
+.embedForm select:focus-visible {
+  outline: 2px solid #0f5c59;
+  outline-offset: 2px;
+}
+.embedList {
+  margin: 12px 0 0;
+  padding: 0;
+  list-style: none;
+}
+.embedList li,
+.embedAnswer {
+  padding: 12px;
+  background: white;
+  border: 1px solid #d5dee3;
+  border-radius: 10px;
+}
+.embedList blockquote {
+  margin: 8px 0 0;
+  padding-left: 10px;
+  border-left: 3px solid #0f5c59;
+}
+.embedError {
+  color: #9b1c1c;
+}
+.embedsPage iframe {
+  width: 100%;
+  min-height: 640px;
+  border: 1px solid #d5dee3;
+  border-radius: 12px;
+  background: white;
+}
+.embedsPage pre {
+  overflow: auto;
+  padding: 12px;
+  background: white;
+  border: 1px solid #d5dee3;
+  border-radius: 10px;
+  white-space: pre-wrap;
+}

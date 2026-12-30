@@ -192,6 +192,7 @@ Verified on Linux for two-browser collaboration, scoped rules, conflict and role
 ## Documentation
 
 - [docs/API.md](docs/API.md) — versioned REST API and MCP tools for review, playbook evaluation, cited Q&A, and matter lifecycle
+- [docs/EMBEDS.md](docs/EMBEDS.md) — hosted read-only and intake widgets, citation rules, and the embed contract
 - [docs/quill-platform-handbook.md](docs/quill-platform-handbook.md) — glossary, step-by-step capabilities, and demo-portfolio walkthroughs. The same handbook is in the web app under **Handbook**.
 - [docs/architecture/README.md](docs/architecture/README.md) — 6-layer AI-native CLM reference architecture, unified domain model, implementation plan, and ADRs
 - [docs/WORKFLOW_RUNTIME.md](docs/WORKFLOW_RUNTIME.md) — Local, DBOS, and Temporal workflow runtimes, including clean-clone setup for the live adapters

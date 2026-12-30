@@ -4,7 +4,7 @@ This document describes the versioned HTTP API and the Model Context Protocol (M
 
 Quill does not connect Slack, Teams, a CRM, or a procurement system. A client talks to this server over HTTP or stdio.
 
-Embeds, including the Word task pane and any hosted iframe, are outside this API.
+Hosted widgets at `/embed.html` call this API and keep the same citation rules. The Word task pane stays the Office embed. See [EMBEDS.md](EMBEDS.md).
 
 ## Start the server
 
@@ -49,6 +49,8 @@ Protected workspaces require a session cookie. See [ACCESS.md](ACCESS.md).
 | POST | `/api/v1/obligations` | Extract obligations, update a tracked duty, or save owner-authored standing alert rules |
 | GET | `/api/v1/provenance` | Read the hash-chained provenance ledger |
 | GET/POST | `/api/v1/webhooks` | List or register signed lifecycle webhooks |
+| GET | `/api/v1/intake` | List intake workflows a hosted widget can render |
+| POST | `/api/v1/intake` | Preview intake answers. Save a draft only after `confirmed: true` |
 
 Workspace blueprint routes sit beside guided intake. `GET /api/blueprints` lists the catalog. `POST /api/blueprints/autofill` proposes intake fields from dropped files and does not create a session. `POST /api/blueprints/confirm` opens a draft intake only after `confirmed: true`. These routes work with `QUILL_AI_KEY` unset.
 
@@ -182,5 +184,5 @@ curl -s -X POST http://127.0.0.1:4180/mcp \
 - It does not send email or approval links.
 - It records a signature envelope on Issue. A signature request is sent only when DocuSign or Adobe Sign credentials are configured.
 - It does not connect Slack, Teams, CRM, or procurement tools.
-- It does not host Word or browser embeds.
+- Hosted widgets call this API from `/embed.html`. The Word pane stays the Office embed.
 - It does not invent sources when a citation cannot be verified.

@@ -1420,6 +1420,8 @@ export function createHandler(options) {
           getVendors,
           getWorkspacePolicy,
           getWorkflowSessions,
+          getWorkflows,
+          saveWorkflowSessions: (sessions) => store.writeCollection("workflow-sessions", sessions),
           getMemory,
           getObligations,
           getStandingRules,
@@ -3441,7 +3443,8 @@ export function createHandler(options) {
       check(/^(localhost|127\.0\.0\.1)(:\d+)?$/.test(req.headers.host), "Open on localhost", 403);
       const route = url.pathname;
       if (!route.startsWith("/api/") && route !== "/mcp") {
-        if (route !== "/word.html") res.setHeader("X-Frame-Options", "SAMEORIGIN");
+        if (route !== "/word.html" && route !== "/embed.html") res.setHeader("X-Frame-Options", "SAMEORIGIN");
+        if (route === "/embed.html") res.setHeader("Content-Security-Policy", "frame-ancestors *");
         const target = route === "/" ? "index.html" : route.slice(1);
         if (!/^[\w.-]+\.(html|js|css|woff2?|png|svg|xml)$/.test(target) || !fs.existsSync(`dist/${target}`))
           return res.writeHead(404).end();

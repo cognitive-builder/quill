@@ -56,6 +56,7 @@ import PolicyToggles from "./policy-toggles.jsx";
 import DraftingCanvas from "./drafting.jsx";
 import UsagePage from "./usage.jsx";
 import Specialists from "./specialists.jsx";
+import EmbedsPage from "./embeds-page.jsx";
 
 const groups = [
   [
@@ -91,6 +92,7 @@ const groups = [
       ["obligations", "Obligations", CalendarClock, Operations],
       ["usage", "Usage", Activity, UsagePage],
       ["reports", "Reports", ChartNoAxesCombined, Operations],
+      ["embeds", "Embeds", PanelRightOpen, EmbedsPage],
       ["admin", "Administration", Settings2, Administration],
     ],
   ],

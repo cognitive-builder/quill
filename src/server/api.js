@@ -38,6 +38,8 @@ import {
   reviewSnapshot,
 } from "./platform.js";
 import { MCP_TOOLS } from "./mcp.js";
+import { createWorkflowSession, evaluateWorkflowSession } from "../domain/workflows.js";
+import { publicIntakeWorkflow } from "../domain/embeds.js";
 
 export const WEBHOOK_EVENTS = [
   "review.state_changed",
@@ -290,6 +292,8 @@ export async function handleV1Api({
   getVendors,
   getWorkspacePolicy = () => ({}),
   getWorkflowSessions,
+  getWorkflows,
+  saveWorkflowSessions,
   getMemory,
   getObligations,
   getStandingRules = () => readStandingRules(null),
@@ -378,6 +382,67 @@ export async function handleV1Api({
     check(typeof answerQuestion === "function", "Cited Q&A is unavailable.", 500);
     const answered = await answerQuestion({ body: body || {}, actor });
     return json(answered);
+  }
+
+  if (route === "/api/v1/intake") {
+    check(typeof getWorkflows === "function", "Intake is unavailable.", 500);
+    const workflows = getWorkflows();
+    if (req.method === "GET") {
+      return json({
+        apiVersion: "v1",
+        workflows: workflows.map(publicIntakeWorkflow),
+      });
+    }
+    if (post) {
+      store.authorize(actor, "import");
+      const workflowId = typeof body?.workflowId === "string" && body.workflowId.trim()
+        ? body.workflowId.trim()
+        : "wf-mutual-nda";
+      const workflow = workflows.find((row) => row.id === workflowId);
+      check(workflow, "Workflow not found.", 404);
+      const answers = body?.answers ?? body?.variables ?? {};
+      check(answers && typeof answers === "object" && !Array.isArray(answers), "Provide intake answers as an object.");
+      const evaluation = evaluateWorkflowSession(workflow, answers, { globalPolicy: getWorkspacePolicy() });
+      if (body?.confirmed !== true) {
+        return json({
+          apiVersion: "v1",
+          confirmed: false,
+          created: false,
+          workflowId: workflow.id,
+          status: evaluation.status,
+          missingVariables: evaluation.missingVariables,
+          deflection: evaluation.deflection,
+          session: null,
+        });
+      }
+      check(
+        !evaluation.missingVariables.length,
+        `Add ${evaluation.missingVariables.join(", ")} before confirming.`,
+      );
+      check(typeof saveWorkflowSessions === "function", "Intake writer is unavailable.", 500);
+      const session = createWorkflowSession(workflow, answers, {
+        createdBy: actor?.name || "Alex Morgan",
+        draft: true,
+        globalPolicy: getWorkspacePolicy(),
+      });
+      const sessions = typeof getWorkflowSessions === "function" ? getWorkflowSessions() : [];
+      saveWorkflowSessions([session, ...sessions]);
+      store.log(actor, `Saved embed intake ${session.id}`);
+      return json({
+        apiVersion: "v1",
+        confirmed: true,
+        created: true,
+        workflowId: workflow.id,
+        status: session.status,
+        missingVariables: session.missingVariables,
+        deflection: session.deflection,
+        session: {
+          id: session.id,
+          status: session.status,
+          continuationUrl: session.continuationUrl,
+        },
+      });
+    }
   }
 
   // GET /api/v1/contracts
