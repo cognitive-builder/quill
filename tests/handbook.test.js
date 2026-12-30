@@ -28,6 +28,7 @@ test("handbook parser keeps glossary, procedures and scenarios from the source f
   assert.ok(numbered.includes("5.21 Word add-in"));
   assert.ok(numbered.includes("5.22 PDF, scan, and image intake"));
   assert.ok(numbered.includes("5.23 Compare, share, and hygiene"));
+  assert.ok(numbered.includes("5.24 Specialist agents and exception briefs"));
 });
 
 test("glossary questions quote the matching handbook row", () => {

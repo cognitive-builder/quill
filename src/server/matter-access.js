@@ -19,6 +19,7 @@ const ledgerWriters = new Set([
   "/api/lifecycle",
   "/api/approvals",
   "/api/copilot",
+  "/api/specialists",
   "/api/v1/obligations",
 ]);
 

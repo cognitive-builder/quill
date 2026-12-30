@@ -373,6 +373,10 @@ Text PDFs extract locally. Scanned PDFs and PNG/JPEG images use local OCR when T
 
 **Compare** opens version compare. **Share** opens a second browser seat on the same local server. Pre-signature hygiene flags unfilled placeholders, legal-entity mismatches, and missing referenced exhibits with AI off. Defined-term and cross-reference checks sit with those drafting checks.
 
+### 5.24 Specialist agents and exception briefs
+
+Open **Specialists**. Choose a matter and a preset: Sales Contract, Mutual NDA, Procurement, Privacy / DPA, or Vendor Screening. Each preset stores Instructions, a Knowledge playbook pointer, workspace Memories, and Connectors that read recorded workspace data. **Run specialist** uses the deterministic first pass with AI off. An in-playbook review clears. A playbook breach opens an exception brief with the clause diff, the cited clause, and recorded counterparty memory. **Approve and send** prepares a draft. Quill does not send that draft. **Take over** opens the matter on Review Desk.
+
 ---
 
 ## 6. Scenario walkthroughs

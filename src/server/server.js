@@ -146,6 +146,14 @@ import {
   workspacePlaybook,
 } from "../domain/memory.js";
 import { runDealDeskCopilot } from "../domain/agent.js";
+import {
+  draftApproveAndSend,
+  readSpecialistCatalog,
+  rememberRun,
+  runSpecialistReview,
+  takeOverBrief,
+  validateSpecialist,
+} from "../domain/specialists.js";
 import { managesMatter, mayDecide } from "../domain/assignments.js";
 import {
   COLLABORATION_COLLECTION,
@@ -257,7 +265,7 @@ const bodyLimits = {
   "/api/assist": 8192, "/api/comment-draft": 8192, "/api/approvals/email": 16_384,
   "/api/guest": 2_200_000, "/api/collaboration": 16_384,
   "/api/business-units": 32_768, "/api/workspace-policy": 8_192, "/api/portfolio/qa": 32_768, "/api/v1/webhooks": 32_768,
-  "/api/cover-email": 64_000, "/api/workflows/lint": 100_000,
+  "/api/cover-email": 64_000, "/api/workflows/lint": 100_000, "/api/specialists": 32_768,
   "/api/search/views": 8_192, "/api/search/tags": 4_096,
   "/api/families": 128_000, "/api/memory": 128_000,
   "/api/workflows": 200_000, "/api/workflows/sessions": 200_000, "/api/workflows/sessions/update": 200_000,
@@ -419,6 +427,8 @@ export function createHandler(options) {
   };
   const getObligations = () => store.readCollection("obligations", []);
   const getStandingRules = () => readStandingRules(store.readCollection("standing-rules", null));
+  const getSpecialists = () => readSpecialistCatalog(store.readCollection("specialists", null));
+  const getSpecialistRuns = () => store.readCollection("specialist-runs", []);
   const getSearchViews = () => store.readCollection("search-views", []);
   // Reading provenance must not initialize the ledger. Document-scoped
   // PostgreSQL catalogs can load the collection, but they cannot write it.
@@ -1423,6 +1433,77 @@ export function createHandler(options) {
       if (req.method === "GET" && route === "/api/list") {
         const items = [...store.reviewIndex()];
         return json(items.sort((a, b) => b.updatedAt.localeCompare(a.updatedAt)));
+      }
+      if (req.method === "GET" && route === "/api/specialists") {
+        const visible = new Set([...store.reviewIndex()].map((item) => item.id));
+        return json({
+          catalog: getSpecialists(),
+          runs: getSpecialistRuns().filter((run) => visible.has(run.docId)),
+          connectors: [
+            { id: "playbooks", label: "Workspace playbooks", dispatch: false },
+            { id: "memory", label: "Counterparty memory", dispatch: false },
+            { id: "vendors", label: "Vendor directory", dispatch: false },
+            { id: "repository", label: "Workspace repository", dispatch: false },
+          ],
+        });
+      }
+      if (post && route === "/api/specialists") {
+        const user = store.require(req);
+        if (body.type === "save") {
+          store.authorize(user, "run");
+          const preset = validateSpecialist(body.preset || body);
+          const catalog = getSpecialists().map((item) => (item.id === preset.id ? preset : item));
+          store.writeCollection("specialists", catalog);
+          store.log(user, `Saved specialist ${preset.name}`);
+          return json({ catalog, runs: getSpecialistRuns() });
+        }
+        if (body.type === "run") {
+          store.authorize(user, "run");
+          check(typeof body.docId === "string" && store.has(body.docId), "Document not found", 404);
+          const preset = getSpecialists().find((item) => item.id === body.presetId);
+          check(preset, "Choose a specialist agent.");
+          const doc = store.load(body.docId);
+          const run = runSpecialistReview({
+            preset,
+            doc,
+            vendors: getVendors(),
+            memoryStore: getMemory(),
+            savedPlaybooks: [...store.savedPolicies()],
+          });
+          const runs = rememberRun(getSpecialistRuns(), run);
+          store.writeCollection("specialist-runs", runs);
+          store.log(user, `${preset.name} reviewed ${doc.title || doc.id}`, doc.id);
+          recordProvenance({
+            docId: doc.id,
+            eventType: "specialist.run",
+            actor: user.name || "Reviewer",
+            model: "deterministic",
+            input: preset.instructions,
+            outputSummary: run.summary,
+            citations: run.brief?.citations || [],
+          });
+          return json({ run, runs });
+        }
+        if (body.type === "approve_draft" || body.type === "take_over") {
+          store.authorize(user, "run");
+          const current = getSpecialistRuns().find((item) => item.id === body.runId);
+          check(current, "Specialist run not found.", 404);
+          check(store.has(current.docId), "Document not found", 404);
+          const run = body.type === "approve_draft"
+            ? draftApproveAndSend(current, { senderName: user.name || "Legal Team" })
+            : takeOverBrief(current, { actor: user.name || "Reviewer" });
+          const runs = rememberRun(getSpecialistRuns(), run);
+          store.writeCollection("specialist-runs", runs);
+          store.log(
+            user,
+            body.type === "approve_draft"
+              ? `Drafted specialist reply · ${run.title}`
+              : `Took over specialist brief · ${run.title}`,
+            run.docId,
+          );
+          return json({ run, runs });
+        }
+        check(false, "Unknown specialist action.");
       }
       if (req.method === "GET" && (route === "/api/policies" || route === "/api/playbooks")) {
         const items = [];
