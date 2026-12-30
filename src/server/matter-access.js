@@ -17,6 +17,7 @@ const ledgerWriters = new Set([
   "/api/action",
   "/api/first-pass",
   "/api/lifecycle",
+  "/api/esignature",
   "/api/approvals",
   "/api/copilot",
   "/api/specialists",
@@ -213,7 +214,8 @@ function checkCollection(scope, name, write) {
     permit(
       ledgerWriters.has(scope.route) ||
         scope.route === "/api/provenance" ||
-        /^\/api\/v1\/contracts\/[^/]+$/.test(scope.route),
+        /^\/api\/v1\/contracts\/[^/]+$/.test(scope.route) ||
+        /^\/api\/v1\/contracts\/[^/]+\/esignature$/.test(scope.route),
     );
   }
 }

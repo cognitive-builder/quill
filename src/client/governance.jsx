@@ -23,6 +23,7 @@ import { NegotiationTimeline } from "./timeline.jsx";
 import { resolveEffectivePolicy } from "../domain/vendors.js";
 import { VendorMatterRecord } from "./vendor-record.jsx";
 import { CollaborationCard } from "./collaboration.jsx";
+import { SignatureEnvelopeCard } from "./esignature.jsx";
 import "./workflow-pages.css";
 
 const tabs = [
@@ -793,7 +794,7 @@ function Lifecycle({ id, data, approvalsOpen, canEdit, busy, run }) {
         )}
         {["ready_for_signature", "out_for_signature", "signed"].includes(state) && (
           <p className="clmSub">
-            Signature is a tracking stage only. Signing takes place outside Quill. Quill does not send a signature request.
+            Ready for Signature, Out for Signature, and Signed stay tracking stages. Prepare envelope records the packet. Issue signature envelope is a separate confirmed action.
           </p>
         )}
         <div className="wpActions">
@@ -915,6 +916,7 @@ function Lifecycle({ id, data, approvalsOpen, canEdit, busy, run }) {
           <NegotiationTimeline doc={doc} />
         </div>
       )}
+      <SignatureEnvelopeCard id={id} state={state} canEdit={canEdit} revision={data} />
       <CollaborationCard id={id} canManage={canEdit} revision={data} />
       {confirming && (
         <ActivateContractDialog
