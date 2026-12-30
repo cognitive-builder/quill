@@ -1,0 +1,105 @@
+.nlReportsCard {
+  display: grid;
+  gap: 12px;
+}
+.nlReportsLead {
+  margin: 0;
+}
+.nlReportsForm {
+  display: grid;
+  gap: 6px;
+}
+.nlReportsLabel {
+  font-size: 13px;
+  font-weight: 650;
+}
+.nlReportsExamples {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+.nlReportsExamples .outline {
+  min-height: 44px;
+  text-align: left;
+  white-space: normal;
+}
+.nlReportsAbstain {
+  margin: 0;
+  padding: 10px 12px;
+  border: 1px solid var(--line);
+  border-radius: 10px;
+  background: #fff4d6;
+  color: #8a5a00;
+}
+.nlReportsResult {
+  display: grid;
+  gap: 10px;
+}
+.nlReportsChart {
+  display: grid;
+  gap: 8px;
+}
+.nlReportsBar {
+  display: grid;
+  grid-template-columns: minmax(88px, 160px) minmax(0, 1fr) auto;
+  gap: 8px;
+  align-items: center;
+}
+.nlReportsBarLabel,
+.nlReportsBarValue {
+  font-size: 12px;
+  font-variant-numeric: tabular-nums;
+}
+.nlReportsBarLabel {
+  overflow-wrap: anywhere;
+}
+.nlReportsBarTrack {
+  display: block;
+  height: 12px;
+  border-radius: 999px;
+  background: #e4ebee;
+}
+.nlReportsBarFill {
+  display: block;
+  height: 100%;
+  border-radius: 999px;
+  background: #0f5c59;
+}
+.nlReportsBarFill.unresolved {
+  background: repeating-linear-gradient(
+    -45deg,
+    #0f5c59,
+    #0f5c59 4px,
+    #8fb8b6 4px,
+    #8fb8b6 8px
+  );
+}
+.nlReportsTableWrap {
+  overflow-x: auto;
+}
+.nlReportsTable {
+  width: 100%;
+  border-collapse: collapse;
+  font-size: 13px;
+}
+.nlReportsTable caption {
+  text-align: left;
+  font-weight: 650;
+  margin-bottom: 8px;
+}
+.nlReportsTable th,
+.nlReportsTable td {
+  text-align: left;
+  padding: 8px 6px;
+  border-bottom: 1px solid var(--line);
+  vertical-align: top;
+}
+.nlReportsTable td {
+  font-variant-numeric: tabular-nums;
+}
+@media (max-width: 640px) {
+  .nlReportsBar {
+    grid-template-columns: 1fr;
+    gap: 4px;
+  }
+}

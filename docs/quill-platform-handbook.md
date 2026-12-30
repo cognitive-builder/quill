@@ -339,7 +339,7 @@ Open the intended matter before you run Copilot so the citation and the memory l
 
 ### 5.19 Reports
 
-**Reports** shows workspace tiles computed from recorded fields: Avg Turnaround Cycle, BU SLA Compliance, Playbook alignment, Self-Service Deflection, and a BU × Clause Family Deviation Heatmap. The page states that turnaround and SLA use only contracts with a dated start and a recorded signature, execution, or activation, and that the heatmap is “derived strictly from workspace records.”
+**Reports** shows workspace tiles computed from recorded fields: Avg Turnaround Cycle, BU SLA Compliance, Playbook alignment, Self-Service Deflection, and a BU × Clause Family Deviation Heatmap. The page states that turnaround and SLA use only contracts with a dated start and a recorded signature, execution, or activation, and that the heatmap is “derived strictly from workspace records.” **Ask a question** turns a portfolio question into a chart and CSV from those same records. Missing amounts stay unresolved. Market, forecast, and unsupported questions abstain.
 
 Read those tiles as counts from this demo workspace. They are not a business ROI result.
 

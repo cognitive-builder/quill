@@ -1,5 +1,5 @@
 import { useEffect, useState } from "react";
-import { CalendarClock, BarChart3, ShieldCheck, Webhook, Download, Check, Terminal } from "lucide-react";
+import { CalendarClock, BarChart3, ShieldCheck, Webhook, Download, Check, Terminal, MessageSquareText } from "lucide-react";
 import { response, useDesk } from "./ui.jsx";
 import { taskRoute } from "./navigation.js";
 import Assignment from "./assignment.jsx";
@@ -8,6 +8,7 @@ import { mayDecide } from "../domain/assignments.js";
 import StandingRulesPanel from "./standing-rules.jsx";
 import CashFlowPanel from "./cash-flow.jsx";
 import { OBLIGATION_CATEGORY_LABELS } from "../domain/obligations.js";
+import NaturalLanguageReports from "./nl-reports.jsx";
 
 const CLAUSE_LABELS = {
   liability: "Liability",
@@ -139,7 +140,7 @@ function RoiSummary({ roi }) {
 export default function OperationsPage() {
   const { route, navigate } = useDesk();
   const reports = route.view === "reports";
-  const report = route.tab === "provenance" ? "provenance" : "roi";
+  const report = route.tab === "provenance" ? "provenance" : route.tab === "ask" ? "ask" : "roi";
   const tab = reports ? report : route.view === "admin" ? "ecosystem" : "obligations";
 
   return (
@@ -148,6 +149,7 @@ export default function OperationsPage() {
         <div className="clmTabs" role="tablist" aria-label="Reports">
           {[
             ["roi", "Review outcomes", BarChart3],
+            ["ask", "Ask a question", MessageSquareText],
             ["provenance", "Hash-Chained Provenance", ShieldCheck],
           ].map(([key, label, TabIcon]) => (
             <button
@@ -213,7 +215,8 @@ function OperationsPanel({ tab }) {
   const matter = tab === "obligations" && (target || route.filter === "matter");
   // Keep the matter-scoped payload when the URL already names the contract, so
   // protected assignment controls still receive that matter's accounts.
-  const endpoint = target && route.id ? `${ENDPOINTS[tab]}?docId=${encodeURIComponent(route.id)}`
+  const endpoint = tab === "ask" ? null
+    : target && route.id ? `${ENDPOINTS[tab]}?docId=${encodeURIComponent(route.id)}`
     : target ? ENDPOINTS[tab]
     : matter ? `${ENDPOINTS[tab]}?docId=${encodeURIComponent(doc.id)}`
     : protectedMode && !renewals && tab === "obligations" ? `${ENDPOINTS[tab]}?contextId=${encodeURIComponent(doc.id)}`
@@ -232,6 +235,10 @@ function OperationsPanel({ tab }) {
   useEffect(() => {
     const controller = new AbortController();
     setError("");
+    if (!endpoint) {
+      setData({});
+      return () => controller.abort();
+    }
     response(endpoint, { signal: controller.signal })
       .then((result) => {
         if (!controller.signal.aborted) setData(result);
@@ -389,7 +396,7 @@ function OperationsPanel({ tab }) {
       return !renewals || (o.category === "renewal" && ["open", "in_progress"].includes(o.status));
     });
     return (
-      <div role={tab === "roi" || tab === "provenance" ? "tabpanel" : undefined}>
+      <div role={tab === "roi" || tab === "ask" || tab === "provenance" ? "tabpanel" : undefined}>
         {tab === "obligations" && (
           <div style={{ display: "grid", gap: 12 }}>
             {matter || renewals ? (
@@ -571,6 +578,8 @@ function OperationsPanel({ tab }) {
             </div>
           </div>
         )}
+
+        {tab === "ask" && <NaturalLanguageReports />}
 
         {tab === "roi" && roiData && (
           <div style={{ display: "grid", gap: 14 }}>

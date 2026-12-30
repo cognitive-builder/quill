@@ -22,6 +22,7 @@ import {
 import { buildCashFlowRollup } from "../domain/cashflow.js";
 import { computeLegalOpsRoi } from "../domain/analytics.js";
 import { computeUsageDashboard } from "../domain/usage.js";
+import { answerReportQuestion } from "../domain/reports.js";
 import {
   exportProvenanceJson,
   exportProvenanceMarkdown,
@@ -571,6 +572,25 @@ export async function handleV1Api({
       baselineCycleDays: baseline,
     });
     return json({ apiVersion: "v1", roi });
+  }
+
+  // GET/POST /api/v1/analytics/reports
+  if (route === "/api/v1/analytics/reports" && (req.method === "GET" || post)) {
+    const question = post ? body?.question : url.searchParams.get("question");
+    const report = answerReportQuestion(question, {
+      docs: [...store.documents()],
+      businessUnits: getBusinessUnits(),
+      vendors: getVendors(),
+      obligations: getObligations(),
+    });
+    if (url.searchParams.get("format") === "csv") {
+      res.writeHead(200, {
+        "Content-Type": "text/csv; charset=utf-8",
+        "Content-Disposition": 'attachment; filename="quill-report.csv"',
+      });
+      return res.end(report.csv);
+    }
+    return json({ apiVersion: "v1", report });
   }
 
   // GET /api/v1/analytics/usage
