@@ -175,7 +175,6 @@ test("protected guest links never grant a workspace seat", async (t) => {
     encoding: "utf8",
     input: owner.password + "\n",
     env: { ...process.env, QUILL_DATA: config.folder, QUILL_KEY_FILE: config.keyFile },
-    cwd: "/Users/shashi/Workspace/quill-wt-guest-collab-aee1",
   });
   assert.equal(init.status, 0, init.stderr || init.stdout);
   const handler = createHandler(config);
