@@ -50,6 +50,7 @@ Quill helps legal and commercial teams inspect a draft, apply playbook-driven pr
 | Word add-in | Office.js task pane: 30-second Desktop/Online/web setup, Chat with numbered citations and placeholder warnings, drag-and-drop context files, Approve and add comment, CURRENT vs PROPOSED batch review, live Sync • with the web desk, bidirectional sync, selection check, Word-audience comments, the same 3-mode review scope as the web desk, and the same TASKS, PLAYBOOK, and PRECEDENT inspector. Deterministic pane tools work with AI off |
 | Workspace policy | Administration shows plain-English toggles for turnaround SLA, early-escalation thresholds, third-party-paper deflection, vetted Fallback 1 governing-law acceptance, Privacy / DPO and Finance / SOX routing, and privilege headers on internal notes. Saved settings drive deterministic review and escalation with AI off. Business units may still override numeric thresholds. |
 | Workspace access | Loopback demo mode, or protected local workspace with owner, reviewer, and viewer roles, matter grants, private and shared playbooks and matrices, sessions, encryption, retention, and activity log — see [docs/ACCESS.md](docs/ACCESS.md) |
+| CRM and ticketing sync | Connect Salesforce, HubSpot, Jira, or the local record. First pass pulls recorded deal value, account tier, and close date into the matter. Write-back of review status and the executed package waits for confirmation. While the CRM is disconnected, risk math uses recorded Quill fields. Sync works with `QUILL_AI_KEY` unset |
 
 ## Workflow
 

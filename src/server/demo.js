@@ -16,6 +16,7 @@ import { seedDemoSurfaces } from "../domain/surfaces.js";
 import { briefCalendarDay } from "../domain/portfolio.js";
 import { demoMatterTags } from "../domain/repository.js";
 import { createMemoryStore, syncMemoryFromWorkspace } from "../domain/memory.js";
+import { emptyCrmState, seedCrmRecords } from "../domain/crm.js";
 import { create, update } from "./state.js";
 
 const client = "Meridian Global, Inc.";
@@ -486,6 +487,10 @@ export function seedDemoWorkspace(store, now = new Date()) {
     surfaces: seedDemoSurfaces(now),
     matrices: [demoMatrix(records.map(({ doc }) => doc), at(0))],
     memory: syncMemoryFromWorkspace(createMemoryStore(), records.map(({ doc }) => doc), { now }),
+    "crm-sync": {
+      ...emptyCrmState(),
+      records: seedCrmRecords(records.map(({ doc }) => doc), vendors),
+    },
     "demo-seed": { version: 1, completedAt: at(0), documentCount: records.length },
   };
   for (const [name, data] of Object.entries(collections)) writeNew(store, store.collectionFile(name), data);

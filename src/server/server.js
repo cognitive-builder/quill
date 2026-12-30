@@ -195,6 +195,17 @@ import {
   issueEnvelope,
   prepareEnvelope,
 } from "../domain/esignature.js";
+import {
+  CRM_COLLECTION,
+  connectCrm,
+  crmMatterSnapshot,
+  crmWorkspaceSnapshot,
+  disconnectCrm,
+  pullRecordedDealFields,
+  readCrmState,
+  seedCrmRecords,
+  writeBackCrm,
+} from "../domain/crm.js";
 import { applyStandingLeadDays, readStandingRules, reconcileObligations, scheduleRenewalWatch } from "../domain/obligations.js";
 import {
   appendProvenanceEntry,
@@ -287,7 +298,7 @@ const bodyLimits = {
   "/api/login": 4096, "/api/logout": 4096, "/api/access": 4096, "/api/ai": 4096,
   "/api/assignments": 4096, "/api/notifications": 4096,
   "/api/assist": 8192, "/api/comment-draft": 8192, "/api/approvals/email": 16_384,
-  "/api/guest": 2_200_000, "/api/collaboration": 16_384, "/api/esignature": 16_384,
+  "/api/guest": 2_200_000, "/api/collaboration": 16_384, "/api/esignature": 16_384, "/api/crm": 16_384,
   "/api/business-units": 32_768, "/api/workspace-policy": 8_192, "/api/portfolio/qa": 32_768, "/api/v1/webhooks": 32_768,
   "/api/cover-email": 64_000, "/api/workflows/lint": 100_000, "/api/specialists": 32_768,
   "/api/search/views": 8_192, "/api/search/tags": 4_096,
@@ -334,7 +345,7 @@ function requestCatalog(url) {
   return {
     includeObligations: route.startsWith("/api/v1/contracts/") ||
       ["/api/notifications", "/api/v1/obligations", "/api/assignments",
-      "/api/matter-access", "/api/access", "/api/lifecycle", "/api/esignature", "/api/portfolio",
+      "/api/matter-access", "/api/access", "/api/lifecycle", "/api/esignature", "/api/crm", "/api/portfolio",
       "/api/search", "/api/search/views", "/api/portfolio/qa"].includes(route),
   };
 }
@@ -476,6 +487,17 @@ export function createHandler(options) {
   const getProvenance = () => store.readCollection("provenance", createProvenanceLedger);
   const getWebhooks = () => store.readCollection("webhooks", []);
   const getWebhookDeliveries = () => store.readCollection("webhook-deliveries", []);
+  const getCrmState = () => readCrmState(store.readCollection(CRM_COLLECTION, null));
+  const saveCrmState = (state) => {
+    store.writeCollection(CRM_COLLECTION, state);
+    return state;
+  };
+  const workspaceDocs = () => [...store.documents()];
+  const ensureCrmRecords = (state = getCrmState()) => {
+    const current = readCrmState(state);
+    const seeded = seedCrmRecords(workspaceDocs(), getVendors());
+    return { ...current, records: { ...seeded, ...current.records } };
+  };
   const recordProvenance = (entry) => {
     const next = appendProvenanceEntry(getProvenance(), entry);
     store.writeCollection("provenance", next);
@@ -526,25 +548,26 @@ export function createHandler(options) {
       "Another reviewer updated this document. Check the changes and retry.",
       409,
     );
-    const playbook = playbookFor({ ...current, settings: { ...(current.settings || {}), ...(body.settings || {}) } }, user);
+    const pulledCurrent = pullCrmBeforeFirstPass(docId);
+    const playbook = playbookFor({ ...pulledCurrent, settings: { ...(pulledCurrent.settings || {}), ...(body.settings || {}) } }, user);
     const linked = loadLinkedProject(docId);
     const settings = applyProjectSettings(
       {
-        ...(current.settings || {}),
+        ...(pulledCurrent.settings || {}),
         ...(body.settings || {}),
         playbook,
-        playbookId: body.settings?.playbookId || current.settings?.playbookId || playbook.id,
+        playbookId: body.settings?.playbookId || pulledCurrent.settings?.playbookId || playbook.id,
         playbookVersion: playbook.version,
         workspacePolicy: resolveEffectivePolicy(
           getWorkspacePolicy(),
-          getBusinessUnits().find((b) => b.id === current.businessUnitId) || null,
+          getBusinessUnits().find((b) => b.id === pulledCurrent.businessUnitId) || null,
         ),
       },
       linked.project,
       linked.attachments,
     );
     const enabled = store.aiEnabled() && Boolean(provider);
-    const traced = await runFirstPassTrace(current, { type: "run", settings, ...(body.ruleId && { ruleId: body.ruleId }) }, {
+    const traced = await runFirstPassTrace(pulledCurrent, { type: "run", settings, ...(body.ruleId && { ruleId: body.ruleId }) }, {
       enabled,
       paceMs: 0,
       attachments: linked.attachments,
@@ -553,7 +576,7 @@ export function createHandler(options) {
         ? (request) => complete(provider, request, { timeoutMs, secrets })
         : undefined,
       collectPlaybook: () =>
-        collectPlaybookFindings(current, playbook, settings, {
+        collectPlaybookFindings(pulledCurrent, playbook, settings, {
           enabled,
           complete: enabled
             ? (request) => complete(provider, { ...request, schema: playbookRunSchema }, { timeoutMs, secrets })
@@ -638,8 +661,14 @@ export function createHandler(options) {
             "Enter a real calendar date for the estimated deal close.");
         }
       }
+      if (Object.hasOwn(body.dealVariables, "accountTier")) {
+        const tier = body.dealVariables.accountTier;
+        check(tier == null || tier === "" || ["Strategic", "Growth", "Standard"].includes(tier),
+          "Choose Strategic, Growth, or Standard, or clear the account tier.");
+      }
       const nextVariables = { ...(doc.dealVariables || {}), ...body.dealVariables };
       if (nextVariables.estimatedCloseDate === "") nextVariables.estimatedCloseDate = null;
+      if (nextVariables.accountTier === "") nextVariables.accountTier = null;
       doc = { ...doc, dealVariables: nextVariables };
     }
     const inputs = approvalInputs(doc);
@@ -773,6 +802,83 @@ export function createHandler(options) {
     });
     store.log(user, `esignature · ${next.status}`, docId);
     return signaturePayload(doc);
+  }
+  function crmPayload(doc = null) {
+    const state = ensureCrmRecords();
+    return doc ? crmMatterSnapshot(doc, state, env) : crmWorkspaceSnapshot(state, env);
+  }
+  function pullCrmIntoMatter(doc, { now = new Date(store.now()).toISOString() } = {}) {
+    const pulled = pullRecordedDealFields(doc, ensureCrmRecords(), { now });
+    if (pulled.pulled) {
+      saveCrmState(pulled.state);
+      save(pulled.doc);
+    }
+    return pulled;
+  }
+  function pullCrmBeforeFirstPass(docId) {
+    const current = store.load(docId);
+    const pulled = pullCrmIntoMatter(current);
+    return pulled.pulled ? store.load(docId) : current;
+  }
+  async function applyWorkspaceCrm(user, body = {}) {
+    check(user.role === "owner", "Only owners can manage this workspace.", 403);
+    const now = new Date(store.now()).toISOString();
+    if (body.type === "connect") {
+      const next = connectCrm(ensureCrmRecords(), body, {
+        docs: workspaceDocs(),
+        vendors: getVendors(),
+        now,
+      });
+      saveCrmState(next);
+      store.log(user, `crm · connect ${next.provider}`);
+      return crmPayload();
+    }
+    if (body.type === "disconnect") {
+      saveCrmState(disconnectCrm(getCrmState()));
+      store.log(user, "crm · disconnect");
+      return crmPayload();
+    }
+    check(false, "Unknown CRM action.");
+  }
+  async function applyMatterCrm(user, docId, body = {}) {
+    store.authorize(user, "round");
+    check(store.has(docId), "Document not found", 404);
+    const doc = store.load(docId);
+    check(managesMatter(user, doc.ownerUsername), "Only the matter or workspace owner can pull CRM fields or write back review status.", 403);
+    const actorName = user.name || body.author || "Alex Morgan";
+    const now = new Date(store.now()).toISOString();
+    if (body.type === "pull") {
+      check(getCrmState().connected, "Connect a CRM before pulling recorded deal fields.", 409);
+      const pulled = pullCrmIntoMatter(doc, { now });
+      recordProvenance({
+        docId,
+        eventType: "crm.pull",
+        actor: actorName,
+        outputSummary: "Pulled recorded deal value, account tier, and close date",
+      });
+      store.log(user, "crm · pull", docId);
+      return crmPayload(store.load(docId));
+    }
+    if (body.type === "writeback") {
+      const result = await writeBackCrm(doc, ensureCrmRecords(), body, {
+        env,
+        fetchImpl: options.crmFetch || globalThis.fetch,
+        actor: actorName,
+        now,
+      });
+      saveCrmState(result.state);
+      recordProvenance({
+        docId,
+        eventType: "crm.writeback",
+        actor: actorName,
+        outputSummary: result.writeback.executedPackage
+          ? "Wrote back review status and the executed package"
+          : "Wrote back review status",
+      });
+      store.log(user, "crm · writeback", docId);
+      return crmPayload(doc);
+    }
+    check(false, "Unknown CRM action.");
   }
   const logDeliveries = (deliveries) => {
     if (deliveries.length) {
@@ -1364,6 +1470,17 @@ export function createHandler(options) {
         }
         return json(signaturePayload(doc));
       }
+      if (route === "/api/crm" && (post || req.method === "GET")) {
+        const matterId = url.searchParams.get("id");
+        if (!matterId) {
+          if (post) return json(await applyWorkspaceCrm(actor, body || {}));
+          return json(crmPayload());
+        }
+        check(store.has(matterId), "Document not found", 404);
+        const doc = store.load(matterId);
+        if (post) return json(await applyMatterCrm(actor, matterId, body || {}));
+        return json(crmPayload(doc));
+      }
       if (route === "/api/collaboration" && (post || req.method === "GET")) {
         const id = url.searchParams.get("id") || "sample";
         check(store.has(id), "Document not found", 404);
@@ -1476,6 +1593,10 @@ export function createHandler(options) {
           applyLifecycle: ({ docId, body: lifeBody, actor: user }) => applyMatterLifecycle(user, docId, lifeBody),
           loadEsignature: (doc) => signaturePayload(doc),
           applyEsignature: ({ docId, body: signBody, actor: user }) => applyMatterEsignature(user, docId, signBody),
+          loadCrm: (doc) => crmPayload(doc),
+          applyCrm: ({ docId, body: crmBody, actor: user }) => applyMatterCrm(user, docId, crmBody),
+          loadCrmWorkspace: () => crmPayload(),
+          applyCrmWorkspace: ({ body: crmBody, actor: user }) => applyWorkspaceCrm(user, crmBody),
           answerQuestion: async ({ body: qaBody }) => {
             const enabled = store.aiEnabled() && Boolean(provider);
             return answerCitedQuestion({
@@ -2333,6 +2454,7 @@ export function createHandler(options) {
             policy,
             dealVariables: doc.dealVariables || {},
             dealMetrics: extractDealMetrics(doc),
+            crm: crmPayload(doc),
             vendorRecord: buildVendorMatterRecord(doc, {
               vendor,
               vendorSource: inputs.vendorSource,
@@ -3061,8 +3183,14 @@ export function createHandler(options) {
                 "Enter a real calendar date for the estimated deal close.");
             }
           }
+          if (Object.hasOwn(body.dealVariables, "accountTier")) {
+            const tier = body.dealVariables.accountTier;
+            check(tier == null || tier === "" || ["Strategic", "Growth", "Standard"].includes(tier),
+              "Choose Strategic, Growth, or Standard, or clear the account tier.");
+          }
           const nextVariables = { ...(doc.dealVariables || {}), ...body.dealVariables };
           if (nextVariables.estimatedCloseDate === "") nextVariables.estimatedCloseDate = null;
+          if (nextVariables.accountTier === "") nextVariables.accountTier = null;
           doc = { ...doc, dealVariables: nextVariables };
         }
         const inputs = approvalInputs(doc);
@@ -3390,6 +3518,7 @@ export function createHandler(options) {
           };
         }
         if (action.type === "run") {
+          pullCrmBeforeFirstPass(id);
           const { enabled, run, inputs: { current, playbook, linked } } = modelRequest(user, () => ({
             current: currentReview(),
             playbook: resolvePlaybook(action.settings || {}, savedPlaybooks(action.settings, user)),

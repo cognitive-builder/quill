@@ -9,6 +9,7 @@ import StandingRulesPanel from "./standing-rules.jsx";
 import CashFlowPanel from "./cash-flow.jsx";
 import { OBLIGATION_CATEGORY_LABELS } from "../domain/obligations.js";
 import NaturalLanguageReports from "./nl-reports.jsx";
+import { CrmConnectionCard } from "./crm.jsx";
 
 const CLAUSE_LABELS = {
   liability: "Liability",
@@ -708,6 +709,7 @@ function OperationsPanel({ tab }) {
 
         {tab === "ecosystem" && (
           <div style={{ display: "grid", gap: 12 }}>
+            <CrmConnectionCard role={role} />
             <div className="clmCard tinted">
               <div className="clmCardHead">
                 <strong>
@@ -722,8 +724,8 @@ function OperationsPanel({ tab }) {
               </p>
               <p className="clmSub" style={{ margin: 0 }}>
                 Versioned HTTP: <code className="hashChip">GET /api/v1</code> lists review, playbook,
-                cited Q&amp;A, and lifecycle routes. These tools read this workspace. They do not connect
-                Slack, Teams, or a CRM. Approval cards for Slack and Teams live on Mail and drive.
+                cited Q&amp;A, lifecycle, and CRM routes. These tools read this workspace. Connect
+                Salesforce, HubSpot, or Jira from the CRM card. Approval cards for Slack and Teams live on Mail and drive.
               </p>
               <div className="row" style={{ gap: 6, flexWrap: "wrap" }}>
                 {MCP_TOOL_NAMES.map((t) => (

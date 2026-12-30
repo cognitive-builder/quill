@@ -1,0 +1,46 @@
+.crmCard {
+  display: grid;
+  gap: 12px;
+}
+.crmFacts {
+  display: grid;
+  gap: 10px;
+  margin: 0;
+}
+.crmFacts div {
+  display: grid;
+  gap: 2px;
+}
+.crmFacts dt {
+  color: #3d4c57;
+  font-size: 12.5px;
+}
+.crmFacts dd {
+  margin: 0;
+  font-variant-numeric: tabular-nums;
+}
+.crmForm {
+  display: grid;
+  gap: 10px;
+}
+.crmForm label {
+  display: grid;
+  gap: 4px;
+  font-size: 13px;
+}
+.crmForm select {
+  min-height: 44px;
+  padding: 8px 10px;
+  border: 1px solid #c5d0d6;
+  border-radius: 8px;
+  font: inherit;
+}
+.crmCard button {
+  min-width: 44px;
+  min-height: 44px;
+}
+@media (min-width: 720px) {
+  .crmFacts {
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+  }
+}

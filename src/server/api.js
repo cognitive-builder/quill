@@ -309,6 +309,10 @@ export async function handleV1Api({
   applyLifecycle,
   loadEsignature,
   applyEsignature,
+  loadCrm,
+  applyCrm,
+  loadCrmWorkspace,
+  applyCrmWorkspace,
   answerQuestion,
   aiEnabled = false,
 }) {
@@ -360,6 +364,32 @@ export async function handleV1Api({
       const next = store.load(contractId);
       const nextContext = typeof loadLifecycleContext === "function" ? loadLifecycleContext(next) : {};
       return json(lifecycleSnapshot(next, nextContext));
+    }
+  }
+
+  if (route === "/api/v1/crm") {
+    if (req.method === "GET") {
+      check(typeof loadCrmWorkspace === "function", "CRM reader is unavailable.", 500);
+      return json(loadCrmWorkspace());
+    }
+    if (post) {
+      check(typeof applyCrmWorkspace === "function", "CRM writer is unavailable.", 500);
+      return json(await applyCrmWorkspace({ body: body || {}, actor }));
+    }
+  }
+
+  const crmMatch = route.match(/^\/api\/v1\/contracts\/([^/]+)\/crm$/);
+  if (crmMatch) {
+    const contractId = decodeURIComponent(crmMatch[1]);
+    check(store.has(contractId), "Contract not found", 404);
+    const doc = store.load(contractId);
+    if (req.method === "GET") {
+      check(typeof loadCrm === "function", "CRM reader is unavailable.", 500);
+      return json(loadCrm(doc));
+    }
+    if (post) {
+      check(typeof applyCrm === "function", "CRM writer is unavailable.", 500);
+      return json(await applyCrm({ docId: contractId, body: body || {}, actor }));
     }
   }
 

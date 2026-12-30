@@ -2,7 +2,7 @@
 
 This document describes the versioned HTTP API and the Model Context Protocol (MCP) server that ship with Quill. Both surfaces read and write the same local workspace as the web desk. They use the same citation checks and the same AI-off default.
 
-The versioned API does not send Slack, Teams, CRM, or procurement traffic. A client talks to this server over HTTP or stdio. The workspace **Mail and drive** page can open a connected mailbox or drive file and can prepare Slack or Teams approval cards. Those cards wrap a signed approval record. Quill does not post them until counsel confirms, and this workspace records the confirmation without sending.
+Quill can connect Salesforce, HubSpot, or Jira for recorded deal-field pull and confirmed write-back. The versioned API does not send Slack, Teams, or procurement traffic. A client talks to this server over HTTP or stdio. The workspace **Mail and drive** page can open a connected mailbox or drive file and can prepare Slack or Teams approval cards. Those cards wrap a signed approval record. Quill does not post them until counsel confirms, and this workspace records the confirmation without sending.
 
 Hosted widgets at `/embed.html` call this API and keep the same citation rules. The Word task pane stays the Office embed. See [EMBEDS.md](EMBEDS.md).
 
@@ -183,6 +183,6 @@ curl -s -X POST http://127.0.0.1:4180/mcp \
 
 - It does not send email or approval links.
 - It records a signature envelope on Issue. A signature request is sent only when DocuSign or Adobe Sign credentials are configured.
-- It does not send Slack, Teams, CRM, or procurement traffic. Workspace approval cards stay on **Mail and drive**.
+- CRM and ticketing sync pull recorded deal value, account tier, and close date. Write-back of review status and the executed package waits for confirmation. Slack, Teams, and procurement tools stay outside this API. Workspace approval cards stay on **Mail and drive**.
 - Hosted widgets call this API from `/embed.html`. The Word pane stays the Office embed.
 - It does not invent sources when a citation cannot be verified.

@@ -24,6 +24,7 @@ import { resolveEffectivePolicy } from "../domain/vendors.js";
 import { VendorMatterRecord } from "./vendor-record.jsx";
 import { CollaborationCard } from "./collaboration.jsx";
 import { SignatureEnvelopeCard } from "./esignature.jsx";
+import { CrmMatterCard } from "./crm.jsx";
 import "./workflow-pages.css";
 
 const tabs = [
@@ -732,6 +733,7 @@ function Lifecycle({ id, data, approvalsOpen, canEdit, busy, run }) {
   const [vendor, setVendor] = useState(inferred ? "" : data.vendor?.id || "");
   const [value, setValue] = useState(data.dealVariables?.contractValueUsd ?? "");
   const [closeDate, setCloseDate] = useState(data.dealVariables?.estimatedCloseDate || "");
+  const [accountTier, setAccountTier] = useState(data.dealVariables?.accountTier || "");
   const [tags, setTags] = useState((data.tags || []).join(", "));
   const { lifecycle, gate } = data;
   const { state } = lifecycle;
@@ -755,6 +757,7 @@ function Lifecycle({ id, data, approvalsOpen, canEdit, busy, run }) {
         dealVariables: {
           contractValueUsd: value === "" ? null : Number(value),
           estimatedCloseDate: closeDate || null,
+          accountTier: accountTier || null,
         },
         tags: tags.split(",").map((item) => item.trim()).filter(Boolean),
       },
@@ -916,6 +919,16 @@ function Lifecycle({ id, data, approvalsOpen, canEdit, busy, run }) {
           <NegotiationTimeline doc={doc} />
         </div>
       )}
+      <CrmMatterCard
+        id={id}
+        canEdit={canEdit}
+        revision={data}
+        onPulled={(next) => {
+          if (next?.recorded?.dealValueUsd != null) setValue(next.recorded.dealValueUsd);
+          if (next?.recorded?.closeDate) setCloseDate(next.recorded.closeDate);
+          if (next?.recorded?.accountTier) setAccountTier(next.recorded.accountTier);
+        }}
+      />
       <SignatureEnvelopeCard id={id} state={state} canEdit={canEdit} revision={data} />
       <CollaborationCard id={id} canManage={canEdit} revision={data} />
       {confirming && (
@@ -997,6 +1010,18 @@ function Lifecycle({ id, data, approvalsOpen, canEdit, busy, run }) {
               />
               <span className="clmSub">
                 {closeDate ? "Recorded close date used by the Horizon morning brief." : "Close date not recorded."}
+              </span>
+            </label>
+            <label>
+              Account tier
+              <select value={accountTier} disabled={disabled} onChange={(e) => setAccountTier(e.target.value)}>
+                <option value="">Not recorded</option>
+                <option value="Strategic">Strategic</option>
+                <option value="Growth">Growth</option>
+                <option value="Standard">Standard</option>
+              </select>
+              <span className="clmSub">
+                {accountTier ? "Recorded account tier stays on this matter." : "Account tier is recorded on the matter or pulled from the CRM."}
               </span>
             </label>
             <label>

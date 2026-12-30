@@ -157,5 +157,6 @@ test("HTTP ingest opens PDF preview and DOCX review, and cards wrap signed appro
   assert.equal(posted.card.dispatched, false);
 
   const catalog = await getJson("/api/v1");
-  assert.doesNotMatch(JSON.stringify(catalog), /Slack|Teams|CRM|procurement/i);
+  assert.doesNotMatch(JSON.stringify(catalog), /Slack|Teams|procurement/i);
+  assert.ok(catalog.endpoints.some((row) => row.path === "/api/v1/crm"));
 });
