@@ -281,6 +281,7 @@ test("shared endpoints are guarded only for partial views and audit appends keep
     "/api/memory",
     "/api/v1/provenance",
     "/api/v1/webhooks",
+    "/api/surfaces",
     "/mcp",
     "/api/mcp",
   ];
