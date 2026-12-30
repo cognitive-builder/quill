@@ -22,6 +22,7 @@ import { LogicConditionBadge, ElapsedBadge, decisionRecordLabel } from "./approv
 import { NegotiationTimeline } from "./timeline.jsx";
 import { resolveEffectivePolicy } from "../domain/vendors.js";
 import { VendorMatterRecord } from "./vendor-record.jsx";
+import { CollaborationCard } from "./collaboration.jsx";
 import "./workflow-pages.css";
 
 const tabs = [
@@ -914,6 +915,7 @@ function Lifecycle({ id, data, approvalsOpen, canEdit, busy, run }) {
           <NegotiationTimeline doc={doc} />
         </div>
       )}
+      <CollaborationCard id={id} canManage={canEdit} revision={data} />
       {confirming && (
         <ActivateContractDialog
           gate={gate}

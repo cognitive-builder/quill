@@ -137,6 +137,22 @@ import {
 } from "../domain/memory.js";
 import { runDealDeskCopilot } from "../domain/agent.js";
 import { managesMatter, mayDecide } from "../domain/assignments.js";
+import {
+  COLLABORATION_COLLECTION,
+  assignCollaborator,
+  decodeGuestUpload,
+  emptyCollaboration,
+  guestUploadFile,
+  guestView,
+  mintGuestLink,
+  normalizeCollaboration,
+  publicCollaboration,
+  recordGuestSignoff,
+  recordGuestUpload,
+  removeCollaborator,
+  revokeGuestLink,
+  verifyGuestToken,
+} from "../domain/collaboration.js";
 import { applyStandingLeadDays, readStandingRules, reconcileObligations, scheduleRenewalWatch } from "../domain/obligations.js";
 import {
   appendProvenanceEntry,
@@ -229,6 +245,7 @@ const bodyLimits = {
   "/api/login": 4096, "/api/logout": 4096, "/api/access": 4096, "/api/ai": 4096,
   "/api/assignments": 4096, "/api/notifications": 4096,
   "/api/assist": 8192, "/api/comment-draft": 8192, "/api/approvals/email": 16_384,
+  "/api/guest": 2_200_000, "/api/collaboration": 16_384,
   "/api/business-units": 32_768, "/api/workspace-policy": 8_192, "/api/portfolio/qa": 32_768, "/api/v1/webhooks": 32_768,
   "/api/cover-email": 64_000, "/api/workflows/lint": 100_000,
   "/api/search/views": 8_192, "/api/search/tags": 4_096,
@@ -1070,6 +1087,12 @@ export function createHandler(options) {
           throw err;
         }
       }
+      if (req.method === "GET" && route === "/api/guest") {
+        return json(readGuestPortal(url.searchParams.get("token")));
+      }
+      if (post && route === "/api/guest") {
+        return json(writeGuestPortal(body));
+      }
       if (post && route === "/api/approvals/email") {
         const nowMs = store.now();
         emailApprovalFailures = emailApprovalFailures.filter((at) => at > nowMs - 60_000);
@@ -1120,8 +1143,133 @@ export function createHandler(options) {
       return json({ error: e.status ? e.message : "Unable to process document." }, e.status || 400);
     }
 
+    function collaborationRecord(docId) {
+      const all = store.readCollection(COLLABORATION_COLLECTION, {});
+      return normalizeCollaboration(all[docId] || emptyCollaboration());
+    }
+    function saveCollaboration(docId, record) {
+      const all = { ...store.readCollection(COLLABORATION_COLLECTION, {}) };
+      all[docId] = record;
+      store.writeCollection(COLLABORATION_COLLECTION, all);
+      return record;
+    }
+    function matterIsRestricted(docId) {
+      if (!store.protectedMode) return false;
+      return Object.hasOwn(store.readCollection("matter-permissions", {}), docId);
+    }
+    function guestVendorName(doc) {
+      const vendorId = doc.vendorId || doc.dealVariables?.vendorId;
+      if (!vendorId) return null;
+      const vendors = store.readCollection("vendors", []);
+      const vendor = Array.isArray(vendors) ? vendors.find((row) => row.id === vendorId) : null;
+      return vendor?.legalName || null;
+    }
+    function resolveGuestLink(token) {
+      const nowMs = store.now();
+      const secret = store.approvalSecret();
+      const claims = verifyGuestToken(token, { secret, now: nowMs });
+      check(store.has(claims.reviewId), "Document not found", 404);
+      check(!matterIsRestricted(claims.reviewId), "Restricted matters require a decision in the workspace.", 403);
+      const record = collaborationRecord(claims.reviewId);
+      const link = record.links.find((row) => row.id === claims.linkId);
+      check(link && !link.revoked, "This guest link is no longer active.", 409);
+      verifyGuestToken(token, {
+        secret,
+        now: nowMs,
+        expectedDigest: link.digest,
+        revoked: Boolean(link.revoked),
+      });
+      const doc = store.load(claims.reviewId);
+      return { claims, record, link, doc };
+    }
+    function readGuestPortal(token) {
+      const value = typeof token === "string" ? token : "";
+      try {
+        const { claims, record, doc } = resolveGuestLink(value);
+        return guestView(doc, record, claims, { vendorName: guestVendorName(doc) });
+      } catch (err) {
+        throw err;
+      }
+    }
+    function writeGuestPortal(body) {
+      const token = typeof body?.token === "string" ? body.token : "";
+      const { claims, record, doc } = resolveGuestLink(token);
+      if (body.type === "upload") {
+        check(claims.scope === "upload", "This guest link cannot upload files.", 403);
+        const bytes = decodeGuestUpload(body.data);
+        const saved = recordGuestUpload(record, {
+          linkId: claims.linkId,
+          guestName: claims.guestName,
+          name: body.name,
+          type: body.mime,
+          bytes,
+        });
+        store.write(guestUploadFile(doc.id, saved.upload.id, store.protectedMode), {
+          id: saved.upload.id,
+          reviewId: doc.id,
+          name: saved.upload.name,
+          type: saved.upload.type,
+          data: bytes.toString("base64"),
+        });
+        saveCollaboration(doc.id, saved.record);
+        store.log({ name: claims.guestName, role: "guest" }, "Guest uploaded a file", doc.id);
+        return guestView(doc, saved.record, claims, { vendorName: guestVendorName(doc) });
+      }
+      if (body.type === "signoff") {
+        check(claims.scope === "signoff", "This guest link cannot record a sign-off.", 403);
+        const saved = recordGuestSignoff(record, {
+          linkId: claims.linkId,
+          guestName: claims.guestName,
+          role: claims.role,
+          note: body.note,
+        });
+        saveCollaboration(doc.id, saved.record);
+        store.log({ name: claims.guestName, role: "guest" }, "Guest recorded a sign-off", doc.id);
+        return guestView(doc, saved.record, claims, { vendorName: guestVendorName(doc) });
+      }
+      check(false, "Unknown guest action.");
+    }
+
     async function authorized(actor, route, post) {
       checkMatterRoute(store, actor, route);
+      if (route === "/api/collaboration" && (post || req.method === "GET")) {
+        const id = url.searchParams.get("id") || "sample";
+        check(store.has(id), "Document not found", 404);
+        const doc = store.load(id);
+        const manages = managesMatter(actor, doc.ownerUsername) || (!store.protectedMode && actor.role !== "viewer");
+        if (post) {
+          check(manages, "Only the matter or workspace owner can manage collaboration.", 403);
+          check(!matterIsRestricted(id), "Restricted matters keep collaboration inside the workspace.", 403);
+          let record = collaborationRecord(id);
+          let guestLink = null;
+          if (body.type === "assignRole") {
+            const assigned = assignCollaborator(record, body);
+            record = assigned.record;
+          } else if (body.type === "removeRole") {
+            record = removeCollaborator(record, body.personId).record;
+          } else if (body.type === "mintLink") {
+            const ttlHours = body.ttlHours == null ? 72 : Number(body.ttlHours);
+            const minted = mintGuestLink(record, {
+              reviewId: id,
+              personId: body.personId,
+              scope: body.scope,
+              secret: store.approvalSecret(),
+              ttlMs: ttlHours * 3600_000,
+              now: store.now(),
+            });
+            record = minted.record;
+            guestLink = { token: minted.token, expiresAt: minted.expiresAt, linkId: minted.link.id };
+          } else if (body.type === "revokeLink") {
+            record = revokeGuestLink(record, body.linkId).record;
+          } else {
+            check(false, "Unknown collaboration action.");
+          }
+          saveCollaboration(id, record);
+          store.log(actor, `collaboration:${body.type}`, id);
+          return json({ ...publicCollaboration(record, store.now()), ...(guestLink && { guestLink }) });
+        }
+        return json(publicCollaboration(collaborationRecord(id), store.now()));
+      }
       if (route === "/api/matter-access" && (post || req.method === "GET")) {
         const result = matterPermissions(store, store.require(req, true), body);
         if (body) await withdrawAssignments([store.load(body.docId)]);
@@ -3038,7 +3186,7 @@ export function createHandler(options) {
       check(!req.headers.origin || req.headers.origin === origin, "Open this workspace directly.", 403);
       check(!req.headers["sec-fetch-site"] || req.headers["sec-fetch-site"] === "same-origin",
         "Use this workspace directly.", 403);
-      if (req.method === "POST" && store.protectedMode && !["/api/login", "/api/logout"].includes(route)) {
+      if (req.method === "POST" && store.protectedMode && !["/api/login", "/api/logout", "/api/guest"].includes(route)) {
         // Avoid buffering an anonymous import. Re-check the full session
         // against current account data under the lock after the upload.
         check(store.sessions.has(store.token(req)), "Sign in to this workspace.", 401);

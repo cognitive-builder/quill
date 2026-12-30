@@ -1,0 +1,111 @@
+.guestPortal {
+  min-height: 100dvh;
+  background: #f6f7fb;
+  color: #192742;
+  padding: 24px 16px 48px;
+}
+.guestPortalMain {
+  max-width: 760px;
+  margin: 0 auto;
+  display: grid;
+  gap: 16px;
+}
+.guestPortal h1 {
+  margin: 0;
+  font-size: 28px;
+  line-height: 1.25;
+  text-wrap: balance;
+}
+.guestPortal .clmCard,
+.collaborationCard {
+  display: grid;
+  gap: 12px;
+  padding: 18px;
+  background: white;
+  border: 1px solid #e1e6ef;
+  border-radius: 12px;
+}
+.guestMeta,
+.collaborationCard .clmSub {
+  color: #3d4c57;
+  font-size: 13px;
+}
+.guestClause {
+  padding: 10px 0;
+  border-top: 1px solid #e1e6ef;
+  white-space: pre-wrap;
+}
+.guestClause:first-of-type {
+  border-top: 0;
+}
+.collaborationRoles {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(220px, 100%), 1fr));
+  gap: 12px;
+}
+.collaborationRoles section {
+  display: grid;
+  gap: 8px;
+  padding: 12px;
+  border: 1px solid #e1e6ef;
+  border-radius: 10px;
+}
+.collaborationRoles h4,
+.collaborationCard h3,
+.guestPortal h2 {
+  margin: 0;
+}
+.collaborationList {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+  display: grid;
+  gap: 8px;
+}
+.collaborationList li {
+  display: flex;
+  justify-content: space-between;
+  gap: 8px;
+  align-items: center;
+  flex-wrap: wrap;
+}
+.collaborationForm {
+  display: grid;
+  gap: 10px;
+}
+.collaborationForm label,
+.guestPortal label {
+  display: grid;
+  gap: 4px;
+  font-size: 13px;
+}
+.collaborationForm input,
+.collaborationForm select,
+.guestPortal input,
+.guestPortal textarea {
+  min-height: 44px;
+  padding: 8px 10px;
+  border: 1px solid #c5d0d6;
+  border-radius: 8px;
+  font: inherit;
+}
+.guestPortal textarea {
+  min-height: 88px;
+}
+.collaborationCard button,
+.guestPortal button {
+  min-width: 44px;
+  min-height: 44px;
+}
+.guestPortal .boardLink,
+.collaborationCard .boardLink {
+  overflow-wrap: anywhere;
+}
+@media (max-width: 720px) {
+  .guestPortal {
+    padding: 16px 12px 32px;
+  }
+  .guestPortal h1 {
+    font-size: 24px;
+  }
+}

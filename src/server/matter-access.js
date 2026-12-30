@@ -86,6 +86,16 @@ export function matterPermissions(store, actor, body) {
         );
         store.write(store.docFile(docId), { ...doc, approvals });
       }
+      const collaboration = { ...store.readCollection("matter-collaboration", {}) };
+      if (collaboration[docId]?.links?.some((link) => !link.revoked)) {
+        collaboration[docId] = {
+          ...collaboration[docId],
+          links: collaboration[docId].links.map((link) =>
+            link.revoked ? link : { ...link, revoked: true, digest: null },
+          ),
+        };
+        store.writeCollection("matter-collaboration", collaboration);
+      }
       acl[docId] = [...grants];
     } else delete acl[docId];
     store.writeCollection(ACL, acl);
@@ -256,6 +266,11 @@ export function installMatterAccess(store) {
     if (file === store.collectionFile(ACL) || file === "access.enc") return false;
     if (!scope.hidden.size) return true;
     if (file.startsWith("doc-")) return !scope.hidden.has(file.slice(4, -4));
+    if (file.startsWith("guest-")) {
+      const rest = file.slice(6, file.endsWith(".enc") ? -4 : -5);
+      const split = rest.indexOf("--");
+      return split > 0 && !scope.hidden.has(rest.slice(0, split));
+    }
     if (file.startsWith("project-")) return !projects(scope).ids.has(file.slice(8, -4));
     if (file.startsWith("attach-")) return !projects(scope).files.has(file);
     return true;

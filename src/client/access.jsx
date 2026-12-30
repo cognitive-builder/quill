@@ -1,5 +1,6 @@
 import { Fragment, useEffect, useRef, useState } from "react";
 import { Feather, LockKeyhole, LogOut, Trash2, X } from "lucide-react";
+import { GuestPortal } from "./collaboration.jsx";
 import "./access.css";
 
 async function api(path, data) {
@@ -421,6 +422,7 @@ export default function Access({ children }) {
       );
     channel.current?.postMessage("refresh");
   }
+  if (new URLSearchParams(location.search).get("view") === "guest") return <GuestPortal />;
   if (session?.role)
     return (
       <Fragment key={`${session.protectedMode}:${session.username}:${session.role}`}>
