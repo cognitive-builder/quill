@@ -18,6 +18,7 @@ import {
   FileUp,
   GitCompareArrows,
   House,
+  Layers,
   LayoutDashboard,
   ListChecks,
   Menu,
@@ -45,6 +46,7 @@ import Portfolio from "./portfolio.jsx";
 import Operations from "./operations.jsx";
 import Governance, { EmailApprovalPage } from "./governance.jsx";
 import Intake from "./intake.jsx";
+import Blueprints from "./blueprints.jsx";
 import { Playbooks } from "./playbook-library.jsx";
 import Handbook from "./handbook.jsx";
 import PolicyToggles from "./policy-toggles.jsx";
@@ -69,6 +71,7 @@ const groups = [
       ["review", "Review Desk", PenLine],
       ["draft", "Drafting Canvas", NotebookPen, DraftingCanvas],
       ["intake", "Intake", FileInput, Intake],
+      ["blueprints", "Blueprints", Layers, Blueprints],
       ["approvals", "Approvals", CheckCheck, Governance],
       ["vendors", "Vendors", Building2, Governance],
     ],
