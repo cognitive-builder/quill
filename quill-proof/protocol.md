@@ -1,11 +1,6 @@
----
-cursor:
-  subagentId: "bc-2baede07-bf63-5a2c-8923-5bc7edfbee1d"
----
-
 # Pilot and reliability protocol · no trials conducted
 
-This operationalizes the [approved proof plan](https://cursor.com/canvas/store-f8bfa6a6-4165-472e-90a7-4d17a06ffcbd/32653503-f36d-4164-9ada-91a50dbe5c6c). The files are synthetic pilot material. No authorization for customer data, outreach, external transmission, procurement or account creation is implied.
+This operationalizes the proof plan for this synthetic kit. The files are synthetic pilot material. No authorization for customer data, outreach, external transmission, procurement or account creation is implied.
 
 ## Freeze before starting
 

@@ -2,6 +2,8 @@
 
 This document describes the versioned HTTP API and the Model Context Protocol (MCP) server that ship with Quill. Both surfaces read and write the same local workspace as the web desk. They use the same citation checks and the same AI-off default.
 
+Clone https://github.com/cognitive-builder/quill to run this server locally. Leave `QUILL_AI_KEY` unset unless you are opting into cited AI. First-walk steps: [QUICKSTART.md](QUICKSTART.md).
+
 Quill can connect Salesforce, HubSpot, or Jira for recorded deal-field pull and confirmed write-back. The versioned API does not send Slack, Teams, or procurement traffic. A client talks to this server over HTTP or stdio. The workspace **Mail and drive** page can open a connected mailbox or drive file and can prepare Slack or Teams approval cards. Those cards wrap a signed approval record. Quill does not post them until counsel confirms, and this workspace records the confirmation without sending.
 
 Hosted widgets at `/embed.html` call this API and keep the same citation rules. The Word task pane stays the Office embed. See [EMBEDS.md](EMBEDS.md).

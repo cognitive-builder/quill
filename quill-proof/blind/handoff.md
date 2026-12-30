@@ -1,8 +1,3 @@
----
-cursor:
-  subagentId: "bc-2baede07-bf63-5a2c-8923-5bc7edfbee1d"
----
-
 # Prepare a handoff · synthetic
 
 Trial ID: ______ · Assigned workspace: the prepared `schedule.docx` review

@@ -1,6 +1,8 @@
 # Quill · PR-by-PR Vertical-Slice Implementation Plan
 
-This plan turns the 6-layer reference architecture into **six clean, reviewable, independently testable vertical-slice PRs** targeting `main`. Every PR ships pure domain logic (`src/domain/`), server endpoints (`src/server/`), interactive Web Desk UI (`src/client/`), synthetic multi-BU fixtures, unit + integration tests (`tests/`), and updated docs.
+This plan is the historical delivery record for the 6-layer reference architecture. Those slices, and the later Wave 3 platform work, are on `main`. Read [README.md](README.md) for the architecture of the current build. Clone https://github.com/cognitive-builder/quill and start with [QUICKSTART.md](../QUICKSTART.md).
+
+The original plan turned the architecture into **six clean, reviewable, independently testable vertical-slice PRs** targeting `main`. Every PR shipped pure domain logic (`src/domain/`), server endpoints (`src/server/`), interactive Web Desk UI (`src/client/`), synthetic multi-BU fixtures, unit + integration tests (`tests/`), and updated docs.
 
 ---
 
