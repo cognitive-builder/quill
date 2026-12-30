@@ -1727,6 +1727,8 @@ try {
     "Dashboard",
     "My Work",
     "Intake",
+    "Blueprints",
+    "Front Door",
     "Workflows",
     "Vendors",
     "Approvals",
