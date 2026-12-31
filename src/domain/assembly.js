@@ -212,6 +212,13 @@ export async function generatePacket(workflow, session, { clauses = DEFAULT_CLAU
   const vars = session?.variables || {};
   const artifacts = [];
   for (const tpl of workflow.templates || []) {
+    const lint = lintTemplate(tpl.body || "");
+    if (!lint.valid) {
+      throw Object.assign(
+        new Error(`Template '${tpl.name || tpl.id}' failed template check: ${lint.errors.map((e) => e.message).join(" ")}`),
+        { status: 400, errors: lint.errors },
+      );
+    }
     if (tpl.generateWhen && !evaluateCondition(tpl.generateWhen, vars)) continue;
     if (tpl.generateMultipleFor) {
       const list = getPath(vars, tpl.generateMultipleFor);

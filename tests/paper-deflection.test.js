@@ -135,7 +135,9 @@ test("HTTP workflow API handles headless pre-fill, kickout -> Review Desk creati
   const reopen = await post("workflows/sessions/update", {
     sessionId: ndaRes.data.session.id, expectedRevision: 2, draft: true,
   });
-  assert.equal(reopen.status, 409);
+  assert.equal(reopen.status, 200);
+  assert.equal(reopen.data.session.status, "in_progress");
+  assert.equal(reopen.data.session.generatedArtifacts.length, 1);
 
   const pushed = await post("workflows/sessions/push", {
     sessionId: ndaRes.data.session.id,

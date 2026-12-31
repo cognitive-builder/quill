@@ -523,12 +523,16 @@ export function updateWorkflowSession(workflow, session, patchVars = {}, { busin
   const merged = { ...session.variables, ...patchVars };
   if (!merged.businessUnitId && session.businessUnitId) merged.businessUnitId = session.businessUnitId;
   if (businessUnit === undefined && merged.businessUnitId === session.businessUnitId) businessUnit = savedUnit(session);
-  return {
+  const next = {
     ...session,
     ...sessionAnswers(workflow, session.id, merged, { businessUnit, draft, globalPolicy }),
     revision: (session.revision || 1) + 1,
     updatedAt: new Date().toISOString(),
   };
+  // A draft edit keeps the last assembled packet until counsel regenerates.
+  if (draft && session.generatedArtifacts?.length) next.generatedArtifacts = session.generatedArtifacts;
+  if (draft && session.completedAt) next.completedAt = session.completedAt;
+  return next;
 }
 
 export function pushSessionToWorkflow(sourceSession, targetWorkflow, { createdBy = "Alex Morgan", businessUnit, globalPolicy } = {}) {
@@ -760,6 +764,142 @@ export function seedWorkflows() {
             "",
             "{{ number_iterator() }}. Service Commitments",
             "Provider shall maintain 99.9% monthly uptime and deliver services consistent with Meridian security standards.",
+          ].join("\n"),
+        },
+      ],
+    }),
+
+    validateWorkflowTemplate({
+      id: "wf-commercial-packet",
+      name: "Commercial packet",
+      description:
+        "One questionnaire assembles a governed packet: Mutual NDA, optional DPA and order form, and a counsel cover memo held for legal review.",
+      version: 1,
+      csvTables: {
+        venues:
+          "state,courts,noticeEmail\nNew York,New York County NY,legal-ny@meridianglobal.example\nDelaware,New Castle County DE,legal-de@meridianglobal.example\nCalifornia,Santa Clara County CA,legal-ca@meridianglobal.example",
+      },
+      deflectionRules: [],
+      questions: [
+        { id: "q1", variable: "counterpartyName", type: "text", label: "Counterparty legal name", required: true },
+        { id: "q2", variable: "purpose", type: "text", label: "Business purpose", required: true },
+        { id: "q3", variable: "effectiveDate", type: "date", label: "Effective date (YYYY-MM-DD)", required: true },
+        {
+          id: "q4",
+          variable: "governingLaw",
+          type: "single_select",
+          label: "Governing law",
+          choices: ["New York", "Delaware", "California"],
+          required: true,
+        },
+        { id: "q5", variable: "confidentialityYears", type: "number", label: "Survival term (years)", required: true },
+        { id: "q6", variable: "includeDpa", type: "boolean", label: "Include a data processing addendum?", required: true },
+        { id: "q7", variable: "includeOrderForm", type: "boolean", label: "Include an order form?", required: true },
+        {
+          id: "q8",
+          variable: "contractValueUsd",
+          type: "number",
+          label: "Order value (USD)",
+          showIf: { variable: "includeOrderForm", op: "eq", value: true },
+          required: true,
+        },
+        {
+          id: "q9",
+          variable: "paymentDays",
+          type: "number",
+          label: "Payment terms (days)",
+          showIf: { variable: "includeOrderForm", op: "eq", value: true },
+          required: true,
+        },
+        {
+          id: "q10",
+          variable: "signatories",
+          type: "repeating_item",
+          label: "Authorized Signatories",
+          required: true,
+          attributes: [
+            { variable: "fullName", type: "text", label: "Full name", required: true },
+            { variable: "title", type: "text", label: "Title", required: true },
+            { variable: "email", type: "email", label: "Email", required: true },
+          ],
+        },
+      ],
+      calculations: [
+        { variable: "noticeDeadlineDate", formula: "addBusinessDays(effectiveDate, 10)" },
+        { variable: "venueCourts", formula: "lookupCsv('venues', 'state', governingLaw, 'courts')" },
+        { variable: "legalNoticeEmail", formula: "lookupCsv('venues', 'state', governingLaw, 'noticeEmail')" },
+        { variable: "signatoryCount", formula: "countItems(signatories)" },
+      ],
+      templates: [
+        {
+          id: "tpl-packet-nda",
+          name: "Mutual NDA",
+          outputTitleTemplate: "{{ counterpartyName }}_Mutual_NDA_{{ effectiveDate }}.docx",
+          outputMode: "docx",
+          hideFromRequester: false,
+          generateWhen: "true",
+          body: [
+            "MUTUAL NON-DISCLOSURE AGREEMENT",
+            "",
+            'This Mutual Non-Disclosure Agreement ("Agreement") is effective as of {{ effectiveDate }} between Meridian Global, Inc. ("Meridian") and {{ counterpartyName }} ("Counterparty") for the purpose of {{ purpose }}.',
+            "",
+            "{{ number_iterator() }}. Confidentiality Obligation",
+            "Each receiving party shall protect the disclosing party's Confidential Information using at least reasonable care for {{ confidentialityYears }} years following disclosure.",
+            "",
+            "{{ number_iterator() }}. Breach Notice & Governing Law",
+            "Notice of any suspected unauthorized disclosure must be delivered to {{ legalNoticeEmail }} by {{ noticeDeadlineDate }} (10 business days). This Agreement is governed by the laws of {{ governingLaw }}, with exclusive venue in {{ venueCourts }}.",
+            "",
+            "{{ number_iterator() }}. Execution ({{ signatoryCount }} Signatories)",
+            "{% for sig in signatories %}Signatory: {{ sig.fullName }}, {{ sig.title }} ({{ sig.email }}){% endfor %}",
+          ].join("\n"),
+        },
+        {
+          id: "tpl-packet-dpa",
+          name: "Data processing addendum",
+          outputTitleTemplate: "{{ counterpartyName }}_DPA_{{ effectiveDate }}.docx",
+          outputMode: "docx",
+          hideFromRequester: false,
+          generateWhen: "includeDpa == true",
+          body: [
+            "DATA PROCESSING ADDENDUM",
+            "",
+            "This Data Processing Addendum is effective as of {{ effectiveDate }} between Meridian Global, Inc. and {{ counterpartyName }}.",
+            "",
+            "{{ number_iterator() }}. Processing Purpose",
+            "Processor shall process personal data only to perform the services described as {{ purpose }}.",
+            "",
+            "{{ number_iterator() }}. Governing Law",
+            "This Addendum is governed by the laws of {{ governingLaw }}.",
+          ].join("\n"),
+        },
+        {
+          id: "tpl-packet-order",
+          name: "Commercial order form",
+          outputTitleTemplate: "{{ counterpartyName }}_Order_Form_{{ effectiveDate }}.docx",
+          outputMode: "docx",
+          hideFromRequester: false,
+          generateWhen: "includeOrderForm == true",
+          body: [
+            "MERIDIAN COMMERCIAL ORDER FORM",
+            "",
+            "This Order Form is entered into as of {{ effectiveDate }} between Meridian Global, Inc. and {{ counterpartyName }}.",
+            "",
+            "{{ number_iterator() }}. Fees",
+            "Total Contract Value: USD {{ contractValueUsd }}. Invoices are payable Net {{ paymentDays }} days.",
+          ].join("\n"),
+        },
+        {
+          id: "tpl-packet-counsel-cover",
+          name: "Counsel cover memo",
+          outputTitleTemplate: "{{ counterpartyName }}_Counsel_Cover_{{ effectiveDate }}.docx",
+          outputMode: "docx",
+          hideFromRequester: true,
+          generateWhen: "true",
+          body: [
+            "COUNSEL COVER MEMO",
+            "",
+            "Packet for {{ counterpartyName }} effective {{ effectiveDate }}. Purpose: {{ purpose }}. Governing law: {{ governingLaw }}.",
+            "Counsel reviews this memo with the assembled packet before release.",
           ].join("\n"),
         },
       ],

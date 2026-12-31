@@ -58,6 +58,8 @@ Workspace blueprint routes sit beside guided intake. `GET /api/blueprints` lists
 
 Workspace reverse-tagging sits beside the workflow builder. `POST /api/workflows/reverse-tag` reads a golden DOCX and drafts variables plus a questionnaire. The draft stays unsaved. `POST /api/workflows/reverse-tag/save` writes the workflow only after `confirmed: true`. Quotes come from the uploaded document. These routes work with `QUILL_AI_KEY` unset.
 
+Data Manager sits beside guided intake. `GET /api/workflows/sessions` lists saved sessions. `POST /api/workflows/sessions/update` edits an unlinked session and regenerates its documents when the answers are complete. `POST /api/workflows/sessions/push` copies shared variable names into another workflow as a draft. One questionnaire can assemble a governed packet: matching templates generate, and counsel-held documents stay marked `hideFromRequester`. These routes work with `QUILL_AI_KEY` unset.
+
 POST bodies use `Content-Type: application/json`.
 
 ### Review

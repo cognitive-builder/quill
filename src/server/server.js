@@ -2222,14 +2222,12 @@ export function createHandler(options) {
         const generate = session.status === "ready" && session.deflection.action !== "offer_our_paper" &&
           body.generate !== false && (!updatingIntake || body.regenerate !== false);
         if (updatingIntake) {
-          // Keep the original Data Manager regeneration API for unlinked packets.
+          // Counsel can edit an unlinked saved session and regenerate its packet.
           const packet = source.generatedArtifacts?.length;
           check(body.expectedRevision !== undefined || (packet && generate && !body.openAsReview),
             "Provide the saved intake's expectedRevision.", 409);
-          if (source.completedAt || packet || ["completed", "generated", "escalated"].includes(source.status)) {
-            check(packet && (generate || session.status === "kicked_out"),
-              "This intake is complete. Reuse its details to start a new draft.", 409);
-          }
+          check(!source.linkedReviewId,
+            "This intake already has a linked review. Open it or reuse the details.", 409);
         }
         let artifacts = [];
         let createdDoc;

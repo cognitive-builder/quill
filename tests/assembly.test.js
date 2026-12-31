@@ -88,3 +88,34 @@ test("generatePacket produces valid round-trippable OOXML DOCX files and support
   assert.match(fullText, /USD 70000/); // defaultLiabilityCapUsd = contractValueUsd * 2
   assert.match(fullText, /Net 45 days/);
 });
+
+test("one commercial questionnaire assembles a governed packet and holds the counsel memo", async () => {
+  const packet = seedWorkflows().find((wf) => wf.id === "wf-commercial-packet");
+  const session = createWorkflowSession(packet, {
+    counterpartyName: "Northstar Cloud Services, LLC",
+    purpose: "Exam hosting evaluation",
+    effectiveDate: "2026-07-01",
+    governingLaw: "Delaware",
+    confidentialityYears: 3,
+    includeDpa: true,
+    includeOrderForm: true,
+    contractValueUsd: 48000,
+    paymentDays: 30,
+    signatories: [{ fullName: "Alex Morgan", title: "VP Legal", email: "alex@meridian.example" }],
+  });
+  const artifacts = await generatePacket(packet, session);
+  assert.equal(artifacts.length, 4);
+  assert.deepEqual(
+    artifacts.map((item) => item.name),
+    ["Mutual NDA", "Data processing addendum", "Commercial order form", "Counsel cover memo"],
+  );
+  assert.equal(artifacts.find((item) => item.name === "Counsel cover memo")?.hideFromRequester, true);
+  const withoutOrder = await generatePacket(packet, {
+    ...session,
+    variables: { ...session.variables, includeDpa: false, includeOrderForm: false },
+  });
+  assert.deepEqual(
+    withoutOrder.map((item) => item.name),
+    ["Mutual NDA", "Counsel cover memo"],
+  );
+});
