@@ -1,5 +1,5 @@
-import { useMemo, useState } from "react";
-import { ArrowDown, ArrowUp, Plus, Save, Trash2, Workflow } from "lucide-react";
+import { useMemo, useRef, useState } from "react";
+import { ArrowDown, ArrowUp, FileUp, Plus, Save, Trash2, Upload, Workflow } from "lucide-react";
 import { QUESTION_TYPES } from "../domain/workflows.js";
 
 const TYPE_LABELS = {
@@ -207,6 +207,16 @@ async function api(path, body) {
   return data;
 }
 
+function toBase64(buffer) {
+  const bytes = new Uint8Array(buffer);
+  let binary = "";
+  const chunk = 0x8000;
+  for (let i = 0; i < bytes.length; i += chunk) {
+    binary += String.fromCharCode(...bytes.subarray(i, i + chunk));
+  }
+  return btoa(binary);
+}
+
 export default function WorkflowBuilder({ workflows, canBuild, busy, onSaved, onPreview }) {
   const [selectedId, setSelectedId] = useState(workflows[0]?.id || "new");
   const selected = workflows.find((wf) => wf.id === selectedId);
@@ -214,6 +224,11 @@ export default function WorkflowBuilder({ workflows, canBuild, busy, onSaved, on
   const [error, setError] = useState("");
   const [notice, setNotice] = useState("");
   const [saving, setSaving] = useState(false);
+  const [goldenFile, setGoldenFile] = useState(null);
+  const [proposal, setProposal] = useState(null);
+  const [drafting, setDrafting] = useState(false);
+  const [dragOver, setDragOver] = useState(false);
+  const fileInput = useRef(null);
   const variables = useMemo(
     () => draft.questions.map((q) => q.variable.trim()).filter(Boolean),
     [draft.questions],
@@ -223,6 +238,7 @@ export default function WorkflowBuilder({ workflows, canBuild, busy, onSaved, on
     setSelectedId(id);
     setError("");
     setNotice("");
+    setProposal(null);
     const workflow = workflows.find((wf) => wf.id === id);
     setDraft(workflow ? draftFromWorkflow(workflow) : emptyDraft());
   }
@@ -248,6 +264,36 @@ export default function WorkflowBuilder({ workflows, canBuild, busy, onSaved, on
     });
   }
 
+  async function takeGolden(file) {
+    if (!file) return;
+    if (!/\.docx$/i.test(file.name)) {
+      setError("Choose a Word document (.docx).");
+      return;
+    }
+    setError("");
+    setNotice("");
+    setProposal(null);
+    setGoldenFile({ name: file.name, dataBase64: toBase64(await file.arrayBuffer()) });
+  }
+
+  async function draftFromDocument() {
+    if (!canBuild || drafting || busy || saving || !goldenFile) return;
+    setDrafting(true);
+    setError("");
+    setNotice("");
+    try {
+      const next = await api("/api/workflows/reverse-tag", { file: goldenFile });
+      setProposal(next);
+      setSelectedId("new");
+      setDraft(draftFromWorkflow(next.workflow));
+      setNotice(`Drafted ${next.fields.length} fields from ${next.source.name}. Review them, then save.`);
+    } catch (e) {
+      setError(e.message);
+    } finally {
+      setDrafting(false);
+    }
+  }
+
   async function save() {
     if (!canBuild || saving || busy) return;
     setSaving(true);
@@ -255,6 +301,7 @@ export default function WorkflowBuilder({ workflows, canBuild, busy, onSaved, on
     setNotice("");
     try {
       const payload = toTemplate(draft);
+      if (proposal && !workflows.some((wf) => wf.id === payload.id)) payload.version = 1;
       for (const tpl of payload.templates) {
         const lint = await api("/api/workflows/lint", { template: tpl.body });
         if (!lint.valid) {
@@ -263,8 +310,11 @@ export default function WorkflowBuilder({ workflows, canBuild, busy, onSaved, on
           );
         }
       }
-      const saved = await api("/api/workflows", payload);
+      const saved = proposal
+        ? (await api("/api/workflows/reverse-tag/save", { proposal, workflow: payload, confirmed: true })).workflow
+        : await api("/api/workflows", payload);
       setNotice(`Saved ${saved.name}. Intake now uses this definition.`);
+      setProposal(null);
       onSaved?.(saved);
       setSelectedId(saved.id);
       setDraft(draftFromWorkflow(saved));
@@ -277,6 +327,91 @@ export default function WorkflowBuilder({ workflows, canBuild, busy, onSaved, on
 
   return (
     <div className="wpBuilder">
+      {canBuild && (
+        <section className="clmCard wpReverseTag" aria-labelledby="wp-reverse-title">
+          <div className="clmCardHead">
+            <h2 id="wp-reverse-title">Start from a document</h2>
+          </div>
+          <p className="clmSub">
+            Upload a golden DOCX. Quill drafts variables and a questionnaire for your review. Save the workflow after you
+            check the fields.
+          </p>
+          <div
+            className={"wpReverseDrop" + (dragOver ? " isOver" : "")}
+            onDragOver={(event) => {
+              event.preventDefault();
+              setDragOver(true);
+            }}
+            onDragLeave={() => setDragOver(false)}
+            onDrop={(event) => {
+              event.preventDefault();
+              setDragOver(false);
+              takeGolden(event.dataTransfer.files?.[0]);
+            }}
+          >
+            <Upload aria-hidden="true" />
+            <p>Drop a golden DOCX here, or choose a file.</p>
+            <button
+              type="button"
+              className="outline"
+              disabled={busy || saving || drafting}
+              onClick={() => fileInput.current?.click()}
+            >
+              <FileUp aria-hidden="true" /> Choose DOCX
+            </button>
+            <input
+              ref={fileInput}
+              id="wp-golden-docx"
+              type="file"
+              hidden
+              aria-label="Golden DOCX"
+              accept=".docx,application/vnd.openxmlformats-officedocument.wordprocessingml.document"
+              onChange={(event) => {
+                takeGolden(event.target.files?.[0]);
+                event.target.value = "";
+              }}
+            />
+          </div>
+          {goldenFile && (
+            <p className="wpReverseFile" role="status">
+              Ready to draft from {goldenFile.name}.
+            </p>
+          )}
+          <div className="wpActions">
+            <button
+              type="button"
+              className="primary"
+              disabled={!goldenFile || busy || saving || drafting}
+              onClick={draftFromDocument}
+            >
+              {drafting ? "Drafting fields…" : "Draft fields"}
+            </button>
+          </div>
+          {proposal && (
+            <div className="wpReverseReview">
+              <h3>Drafted fields</h3>
+              <p className="clmSub">
+                These fields stay in this review until you save. Edit labels, types, and the tagged template below.
+              </p>
+              {proposal.fields.length ? (
+                <ul className="wpReverseFields">
+                  {proposal.fields.map((field) => (
+                    <li key={field.variable}>
+                      <strong>{field.label}</strong>
+                      <span>
+                        {field.variable} · {TYPE_LABELS[field.type] || field.type}
+                      </span>
+                      {field.quote && <small>Quoted from the document: {field.quote}</small>}
+                    </li>
+                  ))}
+                </ul>
+              ) : (
+                <p role="status">Add intake fields for this document, then save.</p>
+              )}
+            </div>
+          )}
+        </section>
+      )}
       <aside className="clmCard wpBuilderList">
         <div className="clmCardHead">
           <h2>Workflows</h2>

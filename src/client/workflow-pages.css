@@ -329,6 +329,52 @@
   gap: 18px;
   align-items: start;
 }
+.workflowPage .wpReverseTag {
+  grid-column: 1 / -1;
+}
+.workflowPage .wpReverseDrop {
+  display: grid;
+  justify-items: start;
+  gap: 10px;
+  padding: 16px;
+  border: 1px dashed var(--line);
+  border-radius: 10px;
+  background: #fbfcfe;
+}
+.workflowPage .wpReverseDrop.isOver {
+  border-color: var(--blue);
+  background: #f5f8ff;
+}
+.workflowPage .wpReverseDrop button,
+.workflowPage .wpReverseTag .wpActions button,
+.workflowPage .wpBuilderEditor > .primary {
+  min-height: 44px;
+}
+.workflowPage .wpReverseFile,
+.workflowPage .wpReverseFields small {
+  color: var(--muted);
+  font-size: 12.5px;
+  line-height: 1.5;
+}
+.workflowPage .wpReverseFields {
+  display: grid;
+  gap: 10px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+.workflowPage .wpReverseFields li {
+  display: grid;
+  gap: 4px;
+  padding: 12px;
+  border: 1px solid var(--line);
+  border-radius: 10px;
+  background: #fbfcfe;
+}
+.workflowPage .wpReverseReview {
+  display: grid;
+  gap: 10px;
+}
 .workflowPage .wpBuilderList,
 .workflowPage .wpBuilderEditor,
 .workflowPage .wpBuilderFields,
@@ -368,6 +414,9 @@
 @container (max-width: 810px) {
   .workflowPage .wpBuilder {
     grid-template-columns: minmax(0, 1fr);
+  }
+  .workflowPage .wpReverseTag {
+    grid-column: auto;
   }
   .workflowPage .wpIntake {
     grid-template-columns: minmax(0, 1fr);

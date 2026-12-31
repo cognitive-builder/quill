@@ -101,6 +101,7 @@ import {
   validateBlueprint,
 } from "../domain/blueprints.js";
 import { generatePacket, lintTemplate, textToClauses } from "../domain/assembly.js";
+import { confirmReverseTag, proposeReverseTag } from "../domain/reverse-tag.js";
 import {
   applyCitedAiTriage,
   applyPacketDecision,
@@ -304,6 +305,7 @@ const bodyLimits = {
   "/api/search/views": 8_192, "/api/search/tags": 4_096,
   "/api/families": 128_000, "/api/memory": 128_000,
   "/api/workflows": 200_000, "/api/workflows/sessions": 200_000, "/api/workflows/sessions/update": 200_000,
+  "/api/workflows/reverse-tag": 28_000_000, "/api/workflows/reverse-tag/save": 200_000,
   "/api/blueprints": 200_000, "/api/blueprints/autofill": 28_000_000, "/api/blueprints/confirm": 200_000,
   "/api/front-door": 64_000, "/api/surfaces": 64_000,
   "/api/playbooks/generate": 200_000, "/api/playbooks/import": 28_000_000, "/api/projects": 200_000,
@@ -1926,6 +1928,31 @@ export function createHandler(options) {
           });
         }
         store.log(user, `Confirmed blueprint ${book.id} into draft intake ${confirmed.session.id}`);
+        return json(confirmed);
+      }
+      if (post && route === "/api/workflows/reverse-tag") {
+        const user = store.require(req, true);
+        const proposal = await unlocked(user, () =>
+          proposeReverseTag({
+            file: body.file,
+            existingWorkflows: getWorkflows(),
+          }));
+        store.log(user, `Drafted reverse-tag fields from ${proposal.source?.name || "DOCX"}`);
+        return json(proposal);
+      }
+      if (post && route === "/api/workflows/reverse-tag/save") {
+        const user = store.require(req, true);
+        const confirmed = confirmReverseTag({
+          proposal: body.proposal,
+          workflow: body.workflow,
+          confirmed: body.confirmed === true,
+        });
+        const wf = confirmed.workflow;
+        const list = getWorkflows();
+        const idx = list.findIndex((item) => item.id === wf.id);
+        const next = idx >= 0 ? list.map((item, i) => (i === idx ? wf : item)) : [...list, wf];
+        store.writeCollection("workflows", next);
+        store.log(user, `Saved reverse-tagged workflow ${wf.id}`);
         return json(confirmed);
       }
       if (post && route === "/api/workflows") {
