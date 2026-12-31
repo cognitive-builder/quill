@@ -132,7 +132,8 @@ test("incomplete, explicitly saved and copied high-value answers are not submiss
 
 test("workflow templates validate typed fields, variable names, Show-if, and repeating items", () => {
   const starters = seedWorkflows();
-  assert.equal(starters.length, 3);
+  assert.equal(starters.length, 4);
+  assert.equal(starters[3].id, "wf-commercial-packet");
   assert.ok(starters.every((wf) => wf.questions.every((q) => q.variable && q.type && q.label)));
 
   const custom = validateWorkflowTemplate({

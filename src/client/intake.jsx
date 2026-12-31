@@ -9,6 +9,7 @@ import {
   FileText,
   Building2,
   Workflow,
+  Layers,
 } from "lucide-react";
 import { writeDocx } from "../domain/docx.js";
 import { computeSessionVariables, evaluateCondition } from "../domain/workflows.js";
@@ -32,7 +33,20 @@ const starters = {
     icon: Building2,
     summary: "Review subscription value and data protection needs.",
   },
+  "wf-commercial-packet": {
+    name: "Commercial packet",
+    icon: Layers,
+    summary: "Assemble an NDA, optional DPA and order form, and a counsel cover memo.",
+  },
 };
+
+function linkedReview(session) {
+  return Boolean(session?.linkedReviewId);
+}
+
+function canReviseSession(session) {
+  return Boolean(session) && !linkedReview(session);
+}
 
 function completed(session) {
   // Older pushes could evaluate to kicked_out without ever creating a review.
@@ -155,6 +169,8 @@ const example = {
   paperOrigin: "our_paper",
   contractValueUsd: 35000,
   includesRegulatedData: false,
+  includeDpa: true,
+  includeOrderForm: true,
   lineItems: [{ description: "Annual Platform Subscription", amount: 35000 }],
   paymentDays: 30,
   signatories: [
@@ -211,7 +227,15 @@ export default function IntakePage() {
       const item = artifacts?.length ? { ...saved, generatedArtifacts: artifacts } : saved;
       setSessions((list) => [item, ...(list || []).filter((s) => s.id !== saved.id)]);
       if (location.search === origin) {
-        toast(action === "/push" ? "New draft created" : body.draft ? "Draft saved" : sessionStatus(saved));
+        toast(
+          action === "/push"
+            ? "Shared variables pushed"
+            : body.draft
+              ? "Draft saved"
+              : session?.generatedArtifacts?.length && saved.generatedArtifacts?.length
+                ? "Documents regenerated"
+                : sessionStatus(saved),
+        );
         open(saved, action !== "/push");
       }
     } catch (e) {
@@ -230,7 +254,7 @@ export default function IntakePage() {
       <nav className="clmTabs" aria-label="Intake">
         {[
           ["run", "Starter workflows", FilePlus2],
-          ["sessions", "Sessions", History],
+          ["sessions", "Data Manager", History],
           ["builder", "Builder", Workflow],
           ["lint", "Template check", CheckCircle2],
         ].map(([key, label, TabIcon]) => (
@@ -270,7 +294,7 @@ export default function IntakePage() {
             <div className="clmCardHead wpError" role="alert">
               {linkError}
               <button type="button" onClick={() => go("sessions")}>
-                Browse sessions
+                Open Data Manager
               </button>
             </div>
           ) : (
@@ -309,6 +333,7 @@ export default function IntakePage() {
         (sessionState || (
           <Sessions
             sessions={sessions}
+            workflows={workflows || []}
             canEdit={canEdit}
             busy={busy || stale}
             open={open}
@@ -373,7 +398,7 @@ function IntakeSnapshot({ session, workflow, fields, units, canEdit, busy, copy 
       </section>
       <section className="clmCard wpSubmit">
         <h3>{starters[workflow.id]?.name || workflow.name}</h3>
-        <IntakeResult session={session} />
+        <IntakeResult session={session} counsel={canEdit} />
         {canEdit && (
           <button type="button" className="outline" disabled={busy} onClick={() => copy(session)}>
             Reuse details in new intake
@@ -509,8 +534,13 @@ function IntakeForm(props) {
   const blocked = busy || unknownUnit || Boolean(unknownChoice);
   const isNda = workflowId === "wf-mutual-nda";
   const isOrder = workflowId === "wf-vendor-order";
+  const isPacket = workflowId === "wf-commercial-packet";
   const counterpartyTerms = isOrder && fields.paperOrigin === "counterparty";
-  if (completed(session) && current && !invalidList) {
+  const revising = Boolean(session && completed(session) && canReviseSession(session) && canEdit);
+  if (completed(session) && linkedReview(session) && current && !invalidList) {
+    return <IntakeSnapshot {...{ session, workflow: current, fields, units, canEdit, busy, copy }} />;
+  }
+  if (completed(session) && !canEdit && current && !invalidList) {
     return <IntakeSnapshot {...{ session, workflow: current, fields, units, canEdit, busy, copy }} />;
   }
   const pristine = Object.keys(changes).length === 0;
@@ -582,7 +612,7 @@ function IntakeForm(props) {
         <form className="wpIntake" onSubmit={runWorkflow}>
           <fieldset className="clmCard" disabled={busy || !canEdit}>
             <div className="clmCardHead">
-              <h2>{session ? "Saved intake" : "Contract details"}</h2>
+              <h2>{revising ? "Edit session" : session ? "Saved intake" : "Contract details"}</h2>
               {session && (
                 <span className="clmSub">
                   Revision {session.revision} · {shortTime(session.updatedAt)}
@@ -751,13 +781,18 @@ function IntakeForm(props) {
             {pristine && session?.status === "ready" && session.deflection?.action === "offer_our_paper" && (
               <IntakeResult
                 session={session}
+                counsel={canEdit}
                 onUseStandard={canEdit && !busy ? () => change({ paperOrigin: "our_paper" }) : null}
               />
+            )}
+            {pristine && session?.generatedArtifacts?.length > 0 && session.deflection?.action !== "offer_our_paper" && (
+              <IntakeResult session={session} counsel={canEdit} />
             )}
             {canEdit ? (
               <>
                 <button className="primary" type="submit" disabled={blocked}>
-                  <FilePlus2 /> {isNda ? "Generate NDA" : "Submit intake"}
+                  <FilePlus2 />{" "}
+                  {revising ? "Regenerate documents" : isNda ? "Generate NDA" : isPacket ? "Assemble packet" : "Submit intake"}
                 </button>
                 {!counterpartyTerms && (
                   <button className="outline" type="submit" value="review" disabled={blocked}>
@@ -767,6 +802,11 @@ function IntakeForm(props) {
                 <button type="submit" value="draft" formNoValidate disabled={blocked}>
                   Save draft
                 </button>
+                {session && (
+                  <button type="button" className="outline" disabled={busy} onClick={() => copy(session)}>
+                    Reuse details in new intake
+                  </button>
+                )}
               </>
             ) : (
               <p className="clmSub">View only · Reviewers and owners can submit intakes.</p>
@@ -778,9 +818,10 @@ function IntakeForm(props) {
   );
 }
 
-function IntakeResult({ session, onUseStandard = null }) {
+function IntakeResult({ session, onUseStandard = null, counsel = false }) {
   const { openDoc, toast } = useDesk();
   const artifacts = session.generatedArtifacts || [];
+  const visible = artifacts.filter((art) => counsel || !art.hideFromRequester);
   return (
     <div className="wpResult" role="status">
       <strong>
@@ -800,38 +841,49 @@ function IntakeResult({ session, onUseStandard = null }) {
         </button>
       ) : (
         !artifacts.length &&
-        completed(session) && <p className="clmSub">No documents were generated for this intake.</p>
+        completed(session) && <p className="clmSub">Documents appear here after assembly.</p>
       )}
-      {artifacts
-        .filter((art) => !art.hideFromRequester)
-        .map((art, i) => (
-          <div className="clmFeedRow" key={i}>
-            <span>{art.name || art.fileName}</span>
-            {(art.doc || art.docxBase64) && (
-              <button
-                type="button"
-                className="outline"
-                onClick={() => downloadDocx(art).catch((e) => toast(e.message))}
-              >
-                <Download /> Download DOCX
-              </button>
-            )}
-          </div>
-        ))}
+      {visible.length > 1 && <p className="clmSub">Packet documents</p>}
+      {visible.map((art, i) => (
+        <div className="clmFeedRow" key={i}>
+          <span>
+            {art.name || art.fileName}
+            {art.hideFromRequester ? " · Held for counsel" : ""}
+          </span>
+          {(art.doc || art.docxBase64) && (
+            <button
+              type="button"
+              className="outline"
+              onClick={() => downloadDocx(art).catch((e) => toast(e.message))}
+            >
+              <Download /> Download DOCX
+            </button>
+          )}
+        </div>
+      ))}
     </div>
   );
 }
 
-function Sessions({ sessions, canEdit, busy, open, copy, start }) {
+function Sessions({ sessions, workflows, canEdit, busy, open, copy, start }) {
   const { openDoc } = useDesk();
   const [query, setQuery] = useState("");
+  const [workflowFilter, setWorkflowFilter] = useState("");
+  const [targets, setTargets] = useState({});
   const title = (s) => starters[s.workflowId]?.name || s.workflowName;
-  const visible = sessions.filter((s) =>
-    [s.variables?.counterpartyName, title(s), s.createdBy]
+  const visible = sessions.filter((s) => {
+    if (workflowFilter && s.workflowId !== workflowFilter) return false;
+    const haystack = [
+      s.variables?.counterpartyName,
+      s.variables?.purpose,
+      s.variables?.governingLaw,
+      title(s),
+      s.createdBy,
+    ]
       .join(" ")
-      .toLowerCase()
-      .includes(query.trim().toLowerCase()),
-  );
+      .toLowerCase();
+    return haystack.includes(query.trim().toLowerCase());
+  });
   return (
     <>
       <div className="clmCard wpToolbar">
@@ -841,8 +893,19 @@ function Sessions({ sessions, canEdit, busy, open, copy, start }) {
             type="search"
             value={query}
             onChange={(e) => setQuery(e.target.value)}
-            placeholder="Counterparty, workflow or requester"
+            placeholder="Counterparty, purpose, workflow or requester"
           />
+        </label>
+        <label>
+          Workflow
+          <select value={workflowFilter} onChange={(e) => setWorkflowFilter(e.target.value)}>
+            <option value="">All workflows</option>
+            {workflows.map((wf) => (
+              <option key={wf.id} value={wf.id}>
+                {starters[wf.id]?.name || wf.name}
+              </option>
+            ))}
+          </select>
         </label>
         {canEdit && (
           <button type="button" className="primary" disabled={busy} onClick={start}>
@@ -852,11 +915,15 @@ function Sessions({ sessions, canEdit, busy, open, copy, start }) {
       </div>
       {!visible.length && (
         <div className="clmCard wpEmpty">
-          {sessions.length ? "No sessions match your search." : "No intake sessions yet."}
+          {sessions.length
+            ? "Try another counterparty, purpose, workflow, or requester."
+            : "Start an intake to record the first session."}
         </div>
       )}
       {visible.map((s) => {
-        const target = s.workflowId === "wf-mutual-nda" ? "wf-vendor-order" : "wf-enterprise-saas";
+        const others = workflows.filter((wf) => wf.id !== s.workflowId);
+        const targetId = targets[s.id] || others[0]?.id || "";
+        const revise = canEdit && canReviseSession(s);
         return (
           <article className="clmCard" key={s.id}>
             <div className="clmCardHead">
@@ -872,10 +939,11 @@ function Sessions({ sessions, canEdit, busy, open, copy, start }) {
             <p className="clmSub">
               {s.createdBy} · {shortTime(s.updatedAt)} · Revision {s.revision} · Documents:{" "}
               {s.generatedArtifacts?.length || 0}
+              {s.variables?.purpose ? ` · ${s.variables.purpose}` : ""}
             </p>
             <div className="wpActions">
               <button type="button" className="outline" disabled={busy} onClick={() => open(s)}>
-                {canEdit && !completed(s) ? "Resume intake" : "View intake"}
+                {revise ? (completed(s) ? "Edit session" : "Resume intake") : "View intake"}
               </button>
               {s.linkedReviewId && (
                 <button type="button" className="outline" onClick={() => openDoc(s.linkedReviewId)}>
@@ -887,10 +955,27 @@ function Sessions({ sessions, canEdit, busy, open, copy, start }) {
                   <button type="button" className="outline" disabled={busy} onClick={() => copy(s)}>
                     Reuse details in new intake
                   </button>
-                  {Object.hasOwn(starters, s.workflowId) && target !== s.workflowId && (
-                    <button type="button" disabled={busy} onClick={() => copy(s, target)}>
-                      Copy to {starters[target].name} <ArrowRight />
-                    </button>
+                  {others.length > 0 && (
+                    <>
+                      <label className="wpPushTarget">
+                        Push into
+                        <select
+                          aria-label={`Push ${s.variables?.counterpartyName || "session"} into another workflow`}
+                          disabled={busy}
+                          value={targetId}
+                          onChange={(e) => setTargets((old) => ({ ...old, [s.id]: e.target.value }))}
+                        >
+                          {others.map((wf) => (
+                            <option key={wf.id} value={wf.id}>
+                              {starters[wf.id]?.name || wf.name}
+                            </option>
+                          ))}
+                        </select>
+                      </label>
+                      <button type="button" disabled={busy || !targetId} onClick={() => copy(s, targetId)}>
+                        Push shared variables <ArrowRight />
+                      </button>
+                    </>
                   )}
                 </>
               )}

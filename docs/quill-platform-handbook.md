@@ -319,9 +319,9 @@ Open the intended matter before you run Copilot so the citation and the memory l
 
 ### 5.16 Intake and workflows
 
-**Intake** offers starter workflows: Mutual NDA, Vendor order form, Enterprise SaaS. Fill contract details or **Use sample details**, then **Generate NDA**, **Submit and create review**, or **Save draft**. Home **Saved intakes** resumes a draft.
+**Intake** offers starter workflows: Mutual NDA, Vendor order form, Enterprise SaaS, and Commercial packet. Fill contract details or **Use sample details**, then **Generate NDA**, **Assemble packet**, **Submit and create review**, or **Save draft**. Home **Saved intakes** resumes a draft. Commercial packet assembles a governed packet from one questionnaire: Mutual NDA, optional data processing addendum and order form, and a counsel cover memo held for legal.
 
-**Workflows** lists sessions. This walk: **Sessions 24**. A row can **View intake**, **Open linked review**, **Reuse details in new intake**, or **Copy to Enterprise SaaS**. Low-value third-party paper can route onto the standard order form; high-value or regulated-data agreements route to Review Desk.
+**Data Manager** lists sessions. This walk: **Sessions 24**. Counsel can **Edit session**, **Regenerate documents**, download packet files, **Reuse details in new intake**, or **Push shared variables** into another workflow. A linked review stays on **View intake**. Low-value third-party paper can route onto the standard order form; high-value or regulated-data agreements route to Review Desk.
 
 **Blueprints** lists Deal summary, DPA check, and Amendment generator under All, My, Org, and Community. Drop a transcript, pricing PDF, or email thread, then **Propose fields**. Each proposal quotes the dropped files. Review the values, then **Confirm and open draft intake**. Generate stays on the intake form. Missing or conflicting values stay unresolved. This path works with cited AI off.
 

@@ -1531,6 +1531,45 @@ async function checkIntake(page) {
   console.log("Legacy and canonical links resume the same intake and lead to a single generated review ✓");
 }
 
+async function checkDataManager(page) {
+  const answers = {
+    counterpartyName: "Packet Counterparty LLC",
+    purpose: "Joint evaluation",
+    effectiveDate: "2026-08-15",
+    governingLaw: "Delaware",
+    confidentialityYears: 3,
+    includeDpa: true,
+    includeOrderForm: false,
+    signatories: [{ fullName: "Alex Morgan", title: "VP Legal", email: "alex@meridian.example" }],
+  };
+  const { session } = await post("workflows/sessions", {
+    workflowId: "wf-commercial-packet",
+    businessUnitId: "bu-assessment-platforms",
+    variables: answers,
+  });
+  assert.equal(session.generatedArtifacts.length, 3);
+  await page.goto(`${origin}/?view=intake&tab=sessions`);
+  await heading(page, "Packet Counterparty LLC · Commercial packet");
+  await click(page, "Edit session");
+  await heading(page, "Edit session");
+  const form = page.locator(".wpIntake");
+  await visible(form.getByText("Counsel cover memo · Held for counsel"));
+  await form.getByLabel("Business purpose").fill("Revised joint evaluation");
+  await click(form, "Regenerate documents");
+  await visible(form.getByText(/Revision 2/));
+  await page.goto(`${origin}/?view=intake&tab=sessions`);
+  const card = page.locator("article.clmCard").filter({ hasText: "Packet Counterparty LLC" });
+  await card.getByLabel("Push Packet Counterparty LLC into another workflow").selectOption("wf-mutual-nda");
+  await click(card, "Push shared variables");
+  await heading(page, "Saved intake");
+  assert.equal(await form.getByLabel("Counterparty legal name").inputValue(), "Packet Counterparty LLC");
+  assert.equal(await form.getByLabel("Business purpose").inputValue(), "Revised joint evaluation");
+  await page.setViewportSize({ width: 390, height: 844 });
+  await noOverflow(page);
+  await page.setViewportSize({ width: 1440, height: 900 });
+  console.log("Data Manager edits a saved packet, regenerates documents, and pushes shared variables ✓");
+}
+
 async function checkWorkflowBuilder(page) {
   await page.goto(`${origin}/?view=intake&tab=builder`);
   const builder = page.locator(".wpBuilder");
@@ -2199,6 +2238,7 @@ try {
   await checkDefinedTermConsistency(a);
   await checkPresignatureHygiene(a);
   await checkIntake(a);
+  await checkDataManager(a);
   await checkWorkflowBuilder(a);
   await checkPlaybookLadders(a);
   await checkPlaybookImport(a);
